@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>tizi</title>
+    <meta name="name" content="tizi" />
+    <meta name="author" content="tizi" />
+    <meta
+      name="description"
+      content="tizi: All-in-one End-to-End Encrypted Node.js chat platform with multi-database support, custom context menus, stickers, GIFs, roles, permissions, and Compound Folds UI."
+    />
+    <meta
+      name="keywords"
+      content="tizi, cinny, e2ee, encrypted chat, websocket, nodejs, sqlite, postgresql, mysql, folds"
+    />
+
+    <meta property="og:title" content="tizi" />
+    <meta property="og:url" content="https://cinny.in" />
+    <meta property="og:image" content="https://cinny.in/assets/favicon-48x48.png" />
+    <meta
+      property="og:description"
+      content="tizi: All-in-one End-to-End Encrypted Node.js chat platform with multi-database support, custom context menus, stickers, GIFs, roles, permissions, and Compound Folds UI."
+    />
+    <meta name="theme-color" content="#0D0E14" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --tizi-font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        --tizi-font-body: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        --tizi-font-mono: 'JetBrains Mono', monospace;
+        --cpd-space-1x: 4px;
+        --cpd-space-2x: 8px;
+        --cpd-space-3x: 12px;
+        --cpd-space-4x: 16px;
+        --cpd-space-6x: 24px;
+        --cpd-color-bg-canvas-default: var(--tizi-bg-canvas, #171923);
+        --cpd-color-bg-subtle-primary: var(--tizi-bg-sidebar, #12141C);
+        --cpd-color-bg-subtle-secondary: var(--tizi-bg-elevated, #1E212E);
+        --cpd-color-border-interactive-secondary: var(--tizi-border-subtle, rgba(255, 255, 255, 0.08));
+        --cpd-color-text-primary: var(--tizi-text-primary, #F3F4F6);
+        --cpd-color-text-secondary: var(--tizi-text-secondary, #9CA3AF);
+        --cpd-color-accent: var(--tizi-accent, #0DBD8B);
+      }
+
+      body {
+        font-family: var(--tizi-font-body);
+        background-color: var(--tizi-bg-app, #090A0F);
+        color: var(--tizi-text-primary, #F3F4F6);
+        letter-spacing: 0.005em;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      h1, h2, h3, h4, h5, h6 {
+        font-family: var(--tizi-font-display);
+        text-wrap: balance;
+      }
+
+      a[href],
+      button:not(:disabled),
+      [role="button"]:not([aria-disabled="true"]),
+      [role="tab"]:not([aria-disabled="true"]),
+      [role="menuitem"]:not([aria-disabled="true"]),
+      summary,
+      select:not(:disabled),
+      label[for],
+      input[type="checkbox"]:not(:disabled),
+      input[type="radio"]:not(:disabled) {
+        cursor: pointer;
+      }
+
+      button:disabled,
+      select:disabled,
+      input:disabled,
+      [aria-disabled="true"] {
+        cursor: not-allowed;
+      }
+
+      button:focus-visible,
+      a:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      [role="button"]:focus-visible,
+      [role="tab"]:focus-visible,
+      [role="menuitem"]:focus-visible {
+        outline: 2px solid var(--tizi-accent, #0DBD8B) !important;
+        outline-offset: 2px !important;
+      }
+
+      .tizi-composer-textarea {
+        scrollbar-width: none !important;
+        -ms-overflow-style: none !important;
+      }
+      .tizi-composer-textarea::-webkit-scrollbar {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+      }
+      .tizi-composer-textarea:focus,
+      .tizi-composer-textarea:focus-visible {
+        outline: none !important;
+      }
+
+      .tizi-resizer-handle {
+        position: relative;
+        width: 5px;
+        flex-shrink: 0;
+        cursor: col-resize;
+        background: transparent;
+        transition: background-color 120ms ease;
+        z-index: 30;
+        user-select: none;
+      }
+      .tizi-resizer-handle:hover,
+      .tizi-resizer-handle[data-dragging="true"] {
+        background-color: var(--tizi-accent, #0DBD8B);
+      }
+
+      .tizi-tabular {
+        font-variant-numeric: tabular-nums;
+        font-family: var(--tizi-font-mono);
+      }
+
+      .tizi-msg-row .tizi-msg-actionbar {
+        opacity: 0;
+        pointer-events: none;
+        transform: translateY(2px);
+        transition: opacity 120ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      .tizi-msg-row:hover .tizi-msg-actionbar,
+      .tizi-msg-row:focus-within .tizi-msg-actionbar,
+      .tizi-msg-row[data-hovered="true"] .tizi-msg-actionbar {
+        opacity: 1;
+        pointer-events: auto;
+        transform: translateY(0);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+      }
+    </style>
+
+    <link id="favicon" rel="shortcut icon" href="./public/favicon.ico" />
+
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="application-name" content="tizi" />
+    <meta name="apple-mobile-web-app-title" content="tizi" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <link
+      rel="apple-touch-icon"
+      sizes="57x57"
+      href="./public/res/apple/apple-touch-icon-57x57.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="60x60"
+      href="./public/res/apple/apple-touch-icon-60x60.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="72x72"
+      href="./public/res/apple/apple-touch-icon-72x72.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="76x76"
+      href="./public/res/apple/apple-touch-icon-76x76.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="114x114"
+      href="./public/res/apple/apple-touch-icon-114x114.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="120x120"
+      href="./public/res/apple/apple-touch-icon-120x120.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="144x144"
+      href="./public/res/apple/apple-touch-icon-144x144.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="152x152"
+      href="./public/res/apple/apple-touch-icon-152x152.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="167x167"
+      href="./public/res/apple/apple-touch-icon-167x167.png"
+    />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="./public/res/apple/apple-touch-icon-180x180.png"
+    />
+  </head>
+  <body id="appBody">
+    <script>
+      window.global ||= window;
+    </script>
+    <div id="root"></div>
+    <div id="portalContainer"></div>
+    <script type="module" src="./src/index.tsx"></script>
+  </body>
+</html>

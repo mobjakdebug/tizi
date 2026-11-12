@@ -1,0 +1,3154 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AttachmentMetadata,
+  BootstrapResponse,
+  CallParticipantState,
+  CustomContextMenuTarget,
+  DatabaseDriverType,
+  DatabaseMigrationReceipt,
+  DatabaseStatusInfo,
+  DeviceEcdhKeyBundle,
+  DiscoverableRoomSummary,
+  DiscoverableSpaceSummary,
+  GifItem,
+  JoinRequestItem,
+  PaginatedEventsResponse,
+  PollData,
+  RolePermissions,
+  RoomItem,
+  ServerRole,
+  ServerSecurityPolicy,
+  SpaceItem,
+  StickerItem,
+  TimelineEvent,
+  UserProfile,
+  VerificationLog,
+  WebRtcSignalPacket,
+} from '../../shared/types';
+import { computeEffectivePermissions, DEFAULT_SERVER_ROLES } from '../../shared/mediaCatalog';
+import {
+  DecryptedEventResult,
+  decryptRoomEvent,
+  encryptRoomEvent,
+  generateDeviceEcdhKeyBundle,
+  parseSlashCommand,
+} from '../../crypto/e2ee';
+import { configClass, varsClass } from 'folds';
+import { ButterTheme, DarkTheme, LightTheme, SilverTheme, Theme } from '../hooks/useTheme';
+
+export type MessageLayoutMode = 'modern' | 'compact' | 'bubble';
+export type NavTab = 'home' | 'direct' | 'space' | 'explore' | 'inbox' | 'search' | 'admin';
+
+export interface SavedAccountSession {
+  token: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+}
+
+export function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function sha256File(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+interface CinnyNodeContextValue {
+  loading: boolean;
+  authenticated: boolean;
+  authToken: string | null;
+  savedAccounts: SavedAccountSession[];
+  wsConnected: boolean;
+  currentUser: UserProfile | null;
+  users: UserProfile[];
+  spaces: SpaceItem[];
+  rooms: RoomItem[];
+  roles: ServerRole[];
+  stickers: StickerItem[];
+  gifs: GifItem[];
+  dbStatus: DatabaseStatusInfo | null;
+  securityPolicy: ServerSecurityPolicy | null;
+  joinRequests: JoinRequestItem[];
+  discoverableSpaces: DiscoverableSpaceSummary[];
+  discoverableRooms: DiscoverableRoomSummary[];
+  effectivePermissions: RolePermissions;
+  eventsByRoom: Record<string, TimelineEvent[]>;
+  decryptedMap: Record<string, DecryptedEventResult>;
+  verificationLogs: VerificationLog[];
+  selectedSpaceId: string | null;
+  selectedRoomId: string;
+  activeTab: NavTab;
+  showMembersDrawer: boolean;
+  messageLayout: MessageLayoutMode;
+  activeTheme: Theme;
+  themeId: string;
+  replyingToEvent: TimelineEvent | null;
+  editingEvent: { eventId: string; text: string } | null;
+  forwardingEvent: TimelineEvent | null;
+  inspectedEvent: TimelineEvent | null;
+  verifyingUser: UserProfile | null;
+  viewingProfileUser: UserProfile | null;
+  isSettingsOpen: boolean;
+  isCreateRoomOpen: boolean;
+  isCreateSpaceOpen: boolean;
+  isRoomSettingsOpen: boolean;
+  isSpaceSettingsOpen: boolean;
+  isAccountSwitcherOpen: boolean;
+  isSessionSecurityOpen: boolean;
+  isQuickSwitcherOpen: boolean;
+  typingByRoom: Record<string, string[]>;
+  callsByRoom: Record<string, CallParticipantState[]>;
+  contextMenu: CustomContextMenuTarget | null;
+
+  // Auth Actions
+  registerAccount: (params: {
+    username: string;
+    displayName?: string;
+    password: string;
+    avatarColor?: string;
+    bio?: string;
+    registrationKey?: string;
+    joinReason?: string;
+  }) => Promise<void>;
+  loginAccount: (params: { username: string; password: string }) => Promise<void>;
+  resetPasswordAccount: (params: { username: string; newPassword: string }) => Promise<void>;
+  switchAccount: (token: string) => Promise<void>;
+  removeSavedAccount: (userId: string) => void;
+  logoutAccount: () => Promise<void>;
+  revokeSessions: (keepCurrent?: boolean) => Promise<number>;
+
+  // Navigation & UI Setters
+  setSelectedSpaceId: (spaceId: string | null) => void;
+  setSelectedRoomId: (roomId: string) => void;
+  setActiveTab: (tab: NavTab) => void;
+  setShowMembersDrawer: React.Dispatch<React.SetStateAction<boolean>>;
+  setMessageLayout: (mode: MessageLayoutMode) => void;
+  setThemeId: (id: string) => void;
+  setReplyingToEvent: (ev: TimelineEvent | null) => void;
+  setEditingEvent: (val: { eventId: string; text: string } | null) => void;
+  setForwardingEvent: (ev: TimelineEvent | null) => void;
+  setInspectedEvent: (ev: TimelineEvent | null) => void;
+  setVerifyingUser: (user: UserProfile | null) => void;
+  setViewingProfileUser: (user: UserProfile | null) => void;
+  setIsSettingsOpen: (open: boolean) => void;
+  setIsCreateRoomOpen: (open: boolean) => void;
+  setIsCreateSpaceOpen: (open: boolean) => void;
+  setIsRoomSettingsOpen: (open: boolean) => void;
+  setIsSpaceSettingsOpen: (open: boolean) => void;
+  setIsAccountSwitcherOpen: (open: boolean) => void;
+  setIsSessionSecurityOpen: (open: boolean) => void;
+  setIsQuickSwitcherOpen: (open: boolean) => void;
+  openContextMenu: (target: CustomContextMenuTarget) => void;
+  closeContextMenu: () => void;
+
+  // Messaging, Media, Rooms, Spaces, Roles, Admin
+  sendMessage: (
+    rawText: string,
+    attachmentFile?: File,
+    stickerData?: StickerItem,
+    gifData?: GifItem
+  ) => Promise<void>;
+  sendVoiceMessage: (
+    dataUrl: string,
+    durationSeconds: number,
+    waveform: number[],
+    mimeType?: string
+  ) => Promise<void>;
+  createPoll: (question: string, options: string[], allowMultiple?: boolean) => Promise<void>;
+  votePoll: (roomId: string, eventId: string, optionId: string) => Promise<void>;
+  closePoll: (roomId: string, eventId: string) => Promise<void>;
+  toggleBookmarkEvent: (roomIdOrEventId: string, maybeEventId?: string) => Promise<void>;
+  forwardMessageToRoom: (event: TimelineEvent, targetRoomId: string) => Promise<void>;
+  joinOrUpdateRoomCall: (
+    roomId: string,
+    state: {
+      muted?: boolean;
+      deafened?: boolean;
+      cameraOn?: boolean;
+      screenSharing?: boolean;
+      speaking?: boolean;
+    }
+  ) => void;
+  leaveRoomCall: (roomId: string) => void;
+  chatFontScale: number;
+  setChatFontScale: (scale: number) => void;
+  messageSpacing: number;
+  setMessageSpacing: (spacing: number) => void;
+  reducedMotion: boolean;
+  setReducedMotion: (val: boolean) => void;
+  highContrast: boolean;
+  setHighContrast: (val: boolean) => void;
+  noiseSuppression: boolean;
+  setNoiseSuppression: (val: boolean) => void;
+  echoCancellation: boolean;
+  setEchoCancellation: (val: boolean) => void;
+  inputVolume: number;
+  setInputVolume: (val: number) => void;
+  outputVolume: number;
+  setOutputVolume: (val: number) => void;
+  accentColor: string;
+  setAccentColor: (val: string) => void;
+  leftPanelWidth: number;
+  setLeftPanelWidth: (val: number) => void;
+  rightDrawerWidth: number;
+  setRightDrawerWidth: (val: number) => void;
+  toggleFavoriteRoom: (roomId: string) => Promise<void>;
+  editMessage: (eventId: string, newPlaintext: string) => Promise<void>;
+  deleteMessage: (eventId: string) => Promise<void>;
+  toggleReaction: (eventId: string, reactionKey: string) => Promise<void>;
+  togglePinEvent: (eventId: string) => Promise<void>;
+  rotateRoomRatchet: (roomId?: string) => Promise<void>;
+  updateRoomTopic: (roomId: string, topic: string, name?: string) => Promise<void>;
+  updateRoomSettings: (roomId: string, patch: Partial<RoomItem>) => Promise<void>;
+  deleteRoomById: (roomId: string) => Promise<void>;
+  createRoom: (params: {
+    name: string;
+    topic: string;
+    category: string;
+    spaceId?: string;
+    isDirect?: boolean;
+    directUserId?: string;
+    joinRule?: 'public' | 'invite' | 'restricted';
+    avatarUrl?: string;
+    bannerGradient?: string;
+    bannerUrl?: string;
+    sortOrder?: number;
+    categoryOrder?: number;
+  }) => Promise<RoomItem | null>;
+  startDirectMessage: (targetUser: UserProfile) => Promise<void>;
+  joinRoom: (roomId: string) => Promise<void>;
+  createSpace: (params: {
+    name: string;
+    topic?: string;
+    avatarText?: string;
+    avatarUrl?: string;
+    bannerGradient?: string;
+    bannerUrl?: string;
+    joinRule?: 'public' | 'invite' | 'restricted';
+  }) => Promise<void>;
+  updateSpaceSettings: (spaceId: string, patch: Partial<SpaceItem>) => Promise<void>;
+  deleteSpaceById: (spaceId: string) => Promise<void>;
+  reorderRoomsAndCategories: (params: {
+    spaceId?: string;
+    roomOrders?: Array<{
+      roomId: string;
+      sortOrder: number;
+      category?: string;
+      categoryOrder?: number;
+    }>;
+    categoryLevels?: Record<string, number>;
+    customCategories?: string[];
+  }) => Promise<void>;
+  updateSecurityPolicy: (patch: Partial<ServerSecurityPolicy>) => Promise<ServerSecurityPolicy | null>;
+  submitJoinRequest: (params: {
+    targetType: 'server' | 'space' | 'room';
+    targetId: string;
+    targetName?: string;
+    reason?: string;
+  }) => Promise<JoinRequestItem | null>;
+  resolveJoinRequest: (requestId: string, decision: 'approved' | 'rejected') => Promise<boolean>;
+  migrateDatabaseEngine: (params: {
+    sourceDriver: DatabaseDriverType;
+    targetDriver: DatabaseDriverType;
+    postgresUrl?: string;
+    mysqlUrl?: string;
+    switchActiveToTarget?: boolean;
+  }) => Promise<{ ok: boolean; message: string; receipt?: DatabaseMigrationReceipt }>;
+  importDatabaseSnapshot: (params: {
+    snapshot: Record<string, unknown>;
+    targetDriver?: DatabaseDriverType;
+  }) => Promise<{ ok: boolean; message: string; receipt?: DatabaseMigrationReceipt }>;
+  verifyUserDevice: (userId: string) => Promise<void>;
+  sendTypingIndicator: (isTyping: boolean) => void;
+  updateCurrentUserProfile: (patch: Partial<UserProfile> & { userId?: string }) => Promise<void>;
+  updateProfile: (patch: Partial<UserProfile> & { userId?: string }) => Promise<void>;
+  adminCreateUser: (params: {
+    username: string;
+    displayName?: string;
+    password?: string;
+    powerLevel?: number;
+    roleIds?: string[];
+  }) => Promise<UserProfile>;
+  logout: () => Promise<void>;
+  deleteUserById: (userId: string) => Promise<void>;
+  upsertRole: (role: ServerRole) => Promise<void>;
+  deleteRoleById: (roleId: string) => Promise<void>;
+  createCustomSticker: (params: {
+    packName: string;
+    name: string;
+    shortcode?: string;
+    svgOrUrl: string;
+  }) => Promise<void>;
+  deleteCustomSticker: (stickerId: string) => Promise<void>;
+  createCustomGif: (params: { title: string; category: string; url: string }) => Promise<void>;
+  deleteCustomGif: (gifId: string) => Promise<void>;
+  configureDatabase: (params: {
+    driver: DatabaseDriverType;
+    postgresUrl?: string;
+    mysqlUrl?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  runAdminSqlQuery: (
+    sql: string
+  ) => Promise<{ columns: string[]; rows: Record<string, unknown>[]; error?: string }>;
+  deviceKeyBundle: DeviceEcdhKeyBundle | null;
+  rotateDeviceEcdhKeys: () => Promise<void>;
+  sendWebRtcSignal: (
+    packet: Omit<WebRtcSignalPacket, 'signalId' | 'timestamp'>
+  ) => Promise<void>;
+  subscribeWebRtcSignals: (listener: (packet: WebRtcSignalPacket) => void) => () => void;
+  roomHasMoreHistory: Record<string, boolean>;
+  loadOlderRoomMessages: (
+    roomId: string,
+    limit?: number
+  ) => Promise<{ loadedCount: number; hasMore: boolean }>;
+}
+
+const CinnyNodeContext = createContext<CinnyNodeContextValue | null>(null);
+
+export interface TiziThemeOption {
+  id: string;
+  label: string;
+  subtitle: string;
+  badge: string;
+  swatch: string;
+  swatchBg: string;
+  swatchSurface: string;
+  swatchText: string;
+  foldsTheme: Theme;
+}
+
+export const TIZI_THEMES: TiziThemeOption[] = [
+  {
+    id: DarkTheme.id,
+    label: 'Stoat Obsidian',
+    subtitle: 'Deep slate & obsidian',
+    badge: 'Deep slate & obsidian',
+    swatch: '#181920',
+    swatchBg: '#181920',
+    swatchSurface: '#1E2028',
+    swatchText: '#F3F4F6',
+    foldsTheme: DarkTheme,
+  },
+  {
+    id: 'oled',
+    label: 'OLED Pitch Black',
+    subtitle: 'True zero-luminance black',
+    badge: 'True zero-luminance black',
+    swatch: '#000000',
+    swatchBg: '#000000',
+    swatchSurface: '#07080C',
+    swatchText: '#FAFAFA',
+    foldsTheme: DarkTheme,
+  },
+  {
+    id: SilverTheme.id,
+    label: 'Nordic Slate',
+    subtitle: 'Cool mineral slate',
+    badge: 'Cool mineral slate',
+    swatch: '#191D26',
+    swatchBg: '#191D26',
+    swatchSurface: '#1F2430',
+    swatchText: '#F8FAFC',
+    foldsTheme: SilverTheme,
+  },
+  {
+    id: LightTheme.id,
+    label: 'Daylight Paper',
+    subtitle: 'Crisp high-contrast light',
+    badge: 'Crisp high-contrast light',
+    swatch: '#F8FAFC',
+    swatchBg: '#F8FAFC',
+    swatchSurface: '#FFFFFF',
+    swatchText: '#0F172A',
+    foldsTheme: LightTheme,
+  },
+  {
+    id: ButterTheme.id,
+    label: 'Warm Espresso',
+    subtitle: 'Warm cream & sepia ink',
+    badge: 'Warm cream & sepia ink',
+    swatch: '#F5F1E6',
+    swatchBg: '#F5F1E6',
+    swatchSurface: '#FCFBF7',
+    swatchText: '#1E1A15',
+    foldsTheme: ButterTheme,
+  },
+];
+
+const THEMES_MAP: Record<string, Theme> = {
+  [DarkTheme.id]: DarkTheme,
+  oled: DarkTheme,
+  [ButterTheme.id]: ButterTheme,
+  [SilverTheme.id]: SilverTheme,
+  [LightTheme.id]: LightTheme,
+};
+
+export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
+  const [loading, setLoading] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authToken, setAuthToken] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('tizi_auth_token');
+    } catch {
+      return null;
+    }
+  });
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountSession[]>(() => {
+    try {
+      const raw = localStorage.getItem('tizi_saved_accounts');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [wsConnected, setWsConnected] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [users, setUsers] = useState<UserProfile[]>([]);
+  const [spaces, setSpaces] = useState<SpaceItem[]>([]);
+  const [rooms, setRooms] = useState<RoomItem[]>([]);
+  const [roles, setRoles] = useState<ServerRole[]>(DEFAULT_SERVER_ROLES);
+  const [stickers, setStickers] = useState<StickerItem[]>([]);
+  const [gifs, setGifs] = useState<GifItem[]>([]);
+  const [dbStatus, setDbStatus] = useState<DatabaseStatusInfo | null>(null);
+  const [securityPolicy, setSecurityPolicy] = useState<ServerSecurityPolicy | null>(null);
+  const [joinRequests, setJoinRequests] = useState<JoinRequestItem[]>([]);
+  const [discoverableSpaces, setDiscoverableSpaces] = useState<DiscoverableSpaceSummary[]>([]);
+  const [discoverableRooms, setDiscoverableRooms] = useState<DiscoverableRoomSummary[]>([]);
+  const [eventsByRoom, setEventsByRoom] = useState<Record<string, TimelineEvent[]>>({});
+  const [decryptedMap, setDecryptedMap] = useState<Record<string, DecryptedEventResult>>({});
+  const [verificationLogs, setVerificationLogs] = useState<VerificationLog[]>([]);
+
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>('space_general');
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('!general:tizi.local');
+  const [activeTab, setActiveTab] = useState<NavTab>('space');
+  const [showMembersDrawer, setShowMembersDrawer] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 960 : true
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth <= 960) {
+        setShowMembersDrawer(false);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const [messageLayout, setMessageLayout] = useState<MessageLayoutMode>(() => {
+    try {
+      const saved = localStorage.getItem('tizi_message_layout');
+      if (saved === 'compact' || saved === 'bubble' || saved === 'modern') return saved;
+      return 'modern';
+    } catch {
+      return 'modern';
+    }
+  });
+  const [themeId, setThemeId] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('tizi_theme_id');
+      if (saved && THEMES_MAP[saved]) return saved;
+      return DarkTheme.id;
+    } catch {
+      return DarkTheme.id;
+    }
+  });
+  const [accentColor, setAccentColor] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem('tizi_accent_color');
+      if (!saved || saved.toUpperCase() === '#E11D48' || saved.toUpperCase() === '#FB7185') {
+        return '#0DBD8B';
+      }
+      return saved;
+    } catch {
+      return '#0DBD8B';
+    }
+  });
+  const [leftPanelWidth, setLeftPanelWidthState] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('tizi_left_panel_width'));
+      return v >= 200 && v <= 420 ? v : 268;
+    } catch {
+      return 268;
+    }
+  });
+  const [rightDrawerWidth, setRightDrawerWidthState] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('tizi_right_drawer_width'));
+      return v >= 220 && v <= 460 ? v : 288;
+    } catch {
+      return 288;
+    }
+  });
+
+  const setLeftPanelWidth = useCallback((val: number) => {
+    const clamped = Math.min(420, Math.max(200, Math.round(val)));
+    setLeftPanelWidthState(clamped);
+    try {
+      localStorage.setItem('tizi_left_panel_width', String(clamped));
+    } catch {}
+  }, []);
+
+  const setRightDrawerWidth = useCallback((val: number) => {
+    const clamped = Math.min(460, Math.max(220, Math.round(val)));
+    setRightDrawerWidthState(clamped);
+    try {
+      localStorage.setItem('tizi_right_drawer_width', String(clamped));
+    } catch {}
+  }, []);
+
+  const [replyingToEvent, setReplyingToEvent] = useState<TimelineEvent | null>(null);
+  const [editingEvent, setEditingEvent] = useState<{ eventId: string; text: string } | null>(null);
+  const [forwardingEvent, setForwardingEvent] = useState<TimelineEvent | null>(null);
+  const [inspectedEvent, setInspectedEvent] = useState<TimelineEvent | null>(null);
+  const [verifyingUser, setVerifyingUser] = useState<UserProfile | null>(null);
+  const [viewingProfileUser, setViewingProfileUser] = useState<UserProfile | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isCreateRoomOpen, setIsCreateRoomOpen] = useState(false);
+  const [isCreateSpaceOpen, setIsCreateSpaceOpen] = useState(false);
+  const [isRoomSettingsOpen, setIsRoomSettingsOpen] = useState(false);
+  const [isSpaceSettingsOpen, setIsSpaceSettingsOpen] = useState(false);
+  const [isAccountSwitcherOpen, setIsAccountSwitcherOpen] = useState(false);
+  const [isSessionSecurityOpen, setIsSessionSecurityOpen] = useState(false);
+  const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
+  const [typingByRoom, setTypingByRoom] = useState<Record<string, string[]>>({});
+  const [callsByRoom, setCallsByRoom] = useState<Record<string, CallParticipantState[]>>({});
+  const [contextMenu, setContextMenu] = useState<CustomContextMenuTarget | null>(null);
+
+  // Persisted Appearance, Accessibility & Voice Preferences
+  const [chatFontScale, setChatFontScale] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('tizi_font_scale'));
+      return v >= 12 && v <= 20 ? v : 15;
+    } catch {
+      return 15;
+    }
+  });
+  const [messageSpacing, setMessageSpacing] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('tizi_msg_spacing');
+      if (raw === null) return 4;
+      const v = Number(raw);
+      return !Number.isNaN(v) && v >= 0 && v <= 16 ? v : 4;
+    } catch {
+      return 4;
+    }
+  });
+  const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tizi_reduced_motion') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [highContrast, setHighContrast] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('tizi_high_contrast') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [noiseSuppression, setNoiseSuppression] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('tizi_noise_suppression');
+      return v !== null ? v === '1' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [echoCancellation, setEchoCancellation] = useState<boolean>(() => {
+    try {
+      const v = localStorage.getItem('tizi_echo_cancellation');
+      return v !== null ? v === '1' : true;
+    } catch {
+      return true;
+    }
+  });
+  const [inputVolume, setInputVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('tizi_input_vol');
+      if (raw === null) return 100;
+      const v = Number(raw);
+      return !Number.isNaN(v) && v >= 0 && v <= 200 ? v : 100;
+    } catch {
+      return 100;
+    }
+  });
+  const [outputVolume, setOutputVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('tizi_output_vol');
+      if (raw === null) return 100;
+      const v = Number(raw);
+      return !Number.isNaN(v) && v >= 0 && v <= 200 ? v : 100;
+    } catch {
+      return 100;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('tizi_theme_id', themeId);
+      localStorage.setItem('tizi_accent_color', accentColor);
+      localStorage.setItem('tizi_message_layout', messageLayout);
+      localStorage.setItem('tizi_font_scale', String(chatFontScale));
+      localStorage.setItem('tizi_msg_spacing', String(messageSpacing));
+      localStorage.setItem('tizi_reduced_motion', reducedMotion ? '1' : '0');
+      localStorage.setItem('tizi_high_contrast', highContrast ? '1' : '0');
+      localStorage.setItem('tizi_noise_suppression', noiseSuppression ? '1' : '0');
+      localStorage.setItem('tizi_echo_cancellation', echoCancellation ? '1' : '0');
+      localStorage.setItem('tizi_input_vol', String(inputVolume));
+      localStorage.setItem('tizi_output_vol', String(outputVolume));
+    } catch {}
+    document.documentElement.style.setProperty('--tizi-chat-font-size', `${chatFontScale}px`);
+    document.documentElement.style.setProperty('--tizi-msg-spacing', `${messageSpacing}px`);
+  }, [
+    themeId,
+    accentColor,
+    messageLayout,
+    chatFontScale,
+    messageSpacing,
+    reducedMotion,
+    highContrast,
+    noiseSuppression,
+    echoCancellation,
+    inputVolume,
+    outputVolume,
+  ]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const webrtcListenersRef = useRef<Set<(packet: WebRtcSignalPacket) => void>>(new Set());
+  const [deviceKeyBundle, setDeviceKeyBundle] = useState<DeviceEcdhKeyBundle | null>(null);
+  const [roomHasMoreHistory, setRoomHasMoreHistory] = useState<Record<string, boolean>>({});
+
+  const activeTheme = THEMES_MAP[themeId] || DarkTheme;
+
+  const effectivePermissions = useMemo<RolePermissions>(() => {
+    if (!currentUser) {
+      return computeEffectivePermissions(0, [], roles);
+    }
+    return computeEffectivePermissions(currentUser.powerLevel, currentUser.roleIds || [], roles);
+  }, [currentUser, roles]);
+
+  useEffect(() => {
+    document.body.className = [configClass, varsClass, ...activeTheme.classNames].join(' ');
+    const root = document.documentElement;
+    root.setAttribute('data-tizi-theme', themeId);
+
+    const isLight = themeId === LightTheme.id;
+    const isButter = themeId === ButterTheme.id;
+    const isSilver = themeId === SilverTheme.id;
+    const isOled = themeId === 'oled';
+
+    const palette = isLight
+      ? {
+          bgApp: '#EEF2F6',
+          bgRail: '#E2E8F0',
+          bgSidebar: '#F8FAFC',
+          bgCanvas: '#FFFFFF',
+          bgElevated: '#F1F5F9',
+          bgComposer: '#F1F5F9',
+          bgPopover: '#FFFFFF',
+          bgHover: 'rgba(15, 23, 42, 0.05)',
+          bgSelected: 'rgba(15, 23, 42, 0.09)',
+          bgChip: 'rgba(15, 23, 42, 0.06)',
+          textPrimary: '#0F172A',
+          textSecondary: '#334155',
+          textMuted: '#64748B',
+          borderSubtle: 'rgba(15, 23, 42, 0.08)',
+          borderStrong: 'rgba(15, 23, 42, 0.16)',
+          shadowFloat: '0 16px 40px rgba(15, 23, 42, 0.12)',
+          stageBg: '#F1F5F9',
+          heroOverlay: 'linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(248, 250, 252, 0.95) 100%)',
+        }
+      : isButter
+      ? {
+          bgApp: '#EAE5D9',
+          bgRail: '#DFD9C9',
+          bgSidebar: '#F5F1E6',
+          bgCanvas: '#FCFBF7',
+          bgElevated: '#EDE8DC',
+          bgComposer: '#EFEAE0',
+          bgPopover: '#FCFBF7',
+          bgHover: 'rgba(41, 34, 24, 0.06)',
+          bgSelected: 'rgba(41, 34, 24, 0.10)',
+          bgChip: 'rgba(41, 34, 24, 0.07)',
+          textPrimary: '#1E1A15',
+          textSecondary: '#4A4238',
+          textMuted: '#786E60',
+          borderSubtle: 'rgba(41, 34, 24, 0.09)',
+          borderStrong: 'rgba(41, 34, 24, 0.17)',
+          shadowFloat: '0 16px 40px rgba(41, 34, 24, 0.12)',
+          stageBg: '#EDE8DC',
+          heroOverlay: 'linear-gradient(180deg, rgba(252, 251, 247, 0.35) 0%, rgba(245, 241, 230, 0.95) 100%)',
+        }
+      : isSilver
+      ? {
+          bgApp: '#111319',
+          bgRail: '#14171F',
+          bgSidebar: '#191D26',
+          bgCanvas: '#1F2430',
+          bgElevated: '#262C3A',
+          bgComposer: '#272D3C',
+          bgPopover: '#1C202B',
+          bgHover: 'rgba(255, 255, 255, 0.06)',
+          bgSelected: 'rgba(255, 255, 255, 0.11)',
+          bgChip: 'rgba(255, 255, 255, 0.08)',
+          textPrimary: '#F8FAFC',
+          textSecondary: '#CBD5E1',
+          textMuted: '#94A3B8',
+          borderSubtle: 'rgba(255, 255, 255, 0.08)',
+          borderStrong: 'rgba(255, 255, 255, 0.15)',
+          shadowFloat: '0 20px 44px rgba(0, 0, 0, 0.45)',
+          stageBg: '#14171F',
+          heroOverlay: 'linear-gradient(180deg, rgba(20, 23, 31, 0.45) 0%, rgba(25, 29, 38, 0.95) 100%)',
+        }
+      : isOled
+      ? {
+          bgApp: '#000000',
+          bgRail: '#000000',
+          bgSidebar: '#050609',
+          bgCanvas: '#08090D',
+          bgElevated: '#101218',
+          bgComposer: '#11131A',
+          bgPopover: '#0C0E14',
+          bgHover: 'rgba(255, 255, 255, 0.06)',
+          bgSelected: 'rgba(255, 255, 255, 0.12)',
+          bgChip: 'rgba(255, 255, 255, 0.08)',
+          textPrimary: '#FAFAFA',
+          textSecondary: '#D4D4D8',
+          textMuted: '#71717A',
+          borderSubtle: 'rgba(255, 255, 255, 0.09)',
+          borderStrong: 'rgba(255, 255, 255, 0.18)',
+          shadowFloat: '0 20px 44px rgba(0, 0, 0, 0.85)',
+          stageBg: '#030406',
+          heroOverlay: 'linear-gradient(180deg, rgba(0, 0, 0, 0.55) 0%, rgba(5, 6, 9, 0.98) 100%)',
+        }
+      : {
+          bgApp: '#0E0F14',
+          bgRail: '#111217',
+          bgSidebar: '#181920',
+          bgCanvas: '#1E2028',
+          bgElevated: '#252731',
+          bgComposer: '#272934',
+          bgPopover: '#1B1C24',
+          bgHover: 'rgba(255, 255, 255, 0.055)',
+          bgSelected: 'rgba(255, 255, 255, 0.11)',
+          bgChip: 'rgba(255, 255, 255, 0.075)',
+          textPrimary: '#F3F4F6',
+          textSecondary: '#D1D5DB',
+          textMuted: '#8E95A5',
+          borderSubtle: 'rgba(255, 255, 255, 0.065)',
+          borderStrong: 'rgba(255, 255, 255, 0.14)',
+          shadowFloat: '0 20px 44px rgba(0, 0, 0, 0.55)',
+          stageBg: '#111217',
+          heroOverlay: 'linear-gradient(180deg, rgba(17, 18, 23, 0.45) 0%, rgba(24, 25, 32, 0.96) 100%)',
+        };
+
+    root.style.setProperty('--tizi-bg-app', palette.bgApp);
+    root.style.setProperty('--tizi-bg-rail', palette.bgRail);
+    root.style.setProperty('--tizi-bg-sidebar', palette.bgSidebar);
+    root.style.setProperty('--tizi-bg-canvas', palette.bgCanvas);
+    root.style.setProperty('--tizi-bg-elevated', palette.bgElevated);
+    root.style.setProperty('--tizi-bg-composer', palette.bgComposer);
+    root.style.setProperty('--tizi-bg-popover', palette.bgPopover);
+    root.style.setProperty('--tizi-bg-hover', palette.bgHover);
+    root.style.setProperty('--tizi-bg-selected', palette.bgSelected);
+    root.style.setProperty('--tizi-bg-chip', palette.bgChip);
+    root.style.setProperty('--tizi-text-primary', palette.textPrimary);
+    root.style.setProperty('--tizi-text-secondary', palette.textSecondary);
+    root.style.setProperty('--tizi-text-muted', palette.textMuted);
+    root.style.setProperty('--tizi-border-subtle', palette.borderSubtle);
+    root.style.setProperty('--tizi-border-strong', palette.borderStrong);
+    root.style.setProperty('--tizi-shadow-float', palette.shadowFloat);
+    root.style.setProperty('--tizi-stage-bg', palette.stageBg);
+    root.style.setProperty('--tizi-hero-overlay', palette.heroOverlay);
+    root.style.setProperty('--tizi-accent', accentColor);
+    root.style.setProperty('--tizi-accent-soft', `${accentColor}22`);
+    root.style.setProperty('--tizi-accent-border', `${accentColor}55`);
+  }, [activeTheme, themeId, accentColor]);
+
+  const persistSavedAccount = useCallback((token: string, user: UserProfile) => {
+    try {
+      localStorage.setItem('tizi_auth_token', token);
+      setAuthToken(token);
+      setSavedAccounts((prev) => {
+        const filtered = prev.filter((a) => a.userId !== user.userId);
+        const next: SavedAccountSession[] = [
+          {
+            token,
+            userId: user.userId,
+            username: user.username,
+            displayName: user.displayName,
+            avatarColor: user.avatarColor,
+          },
+          ...filtered,
+        ];
+        localStorage.setItem('tizi_saved_accounts', JSON.stringify(next));
+        return next;
+      });
+    } catch {}
+  }, []);
+
+  const decryptAndCacheEvents = useCallback(async (events: TimelineEvent[]) => {
+    if (events.length === 0) return;
+    const entries = await Promise.all(
+      events.map(async (ev) => {
+        if (ev.redacted) {
+          return [
+            ev.eventId,
+            {
+              plaintext: '[Message deleted]',
+              verified: true,
+              sessionId: ev.encryptedPayload.sessionId,
+              ratchetIndex: ev.encryptedPayload.ratchetIndex,
+            },
+          ] as const;
+        }
+        const dec = await decryptRoomEvent({
+          payload: ev.encryptedPayload,
+          roomId: ev.roomId,
+          senderId: ev.senderId,
+        });
+        return [
+          ev.eventId,
+          {
+            ...dec,
+            plaintext: dec.verified ? dec.plaintext : ev.plaintextFallback || dec.plaintext,
+          },
+        ] as const;
+      })
+    );
+
+    setDecryptedMap((prev) => {
+      const next = { ...prev };
+      for (const [id, val] of entries) {
+        next[id] = val;
+      }
+      return next;
+    });
+  }, []);
+
+  const applyBootstrap = useCallback(
+    async (data: BootstrapResponse) => {
+      setAuthenticated(data.authenticated);
+      setCurrentUser(data.currentUser);
+      setUsers(data.users);
+      setSpaces(data.spaces);
+      setRooms(data.rooms);
+      setRoles(data.roles || DEFAULT_SERVER_ROLES);
+      setStickers(data.stickers || []);
+      setGifs(data.gifs || []);
+      setDbStatus(data.dbStatus);
+      if (data.securityPolicy) setSecurityPolicy(data.securityPolicy);
+      setJoinRequests(data.joinRequests || []);
+      setDiscoverableSpaces(data.discoverableSpaces || []);
+      setDiscoverableRooms(data.discoverableRooms || []);
+      setEventsByRoom(data.eventsByRoom);
+      if (data.callsByRoom) {
+        setCallsByRoom(data.callsByRoom);
+      }
+      setVerificationLogs(data.verificationLogs);
+
+      if (data.rooms.length > 0) {
+        setSelectedRoomId((prev) =>
+          data.rooms.some((r) => r.roomId === prev) ? prev : data.rooms[0].roomId
+        );
+      } else {
+        setSelectedRoomId('');
+      }
+
+      const allEvents = Object.values(data.eventsByRoom).flat();
+      await decryptAndCacheEvents(allEvents);
+    },
+    [decryptAndCacheEvents]
+  );
+
+  const refreshScopedBootstrap = useCallback(async () => {
+    try {
+      const headers: Record<string, string> = {};
+      const activeTok = localStorage.getItem('tizi_auth_token') || authToken;
+      if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
+      const res = await fetch('/api/bootstrap', { headers });
+      if (res.ok) {
+        const data: BootstrapResponse = await res.json();
+        await applyBootstrap(data);
+      }
+    } catch {}
+  }, [authToken, applyBootstrap]);
+
+  useEffect(() => {
+    let mounted = true;
+    async function loadBootstrap() {
+      try {
+        const headers: Record<string, string> = {};
+        if (authToken) headers.Authorization = `Bearer ${authToken}`;
+        const res = await fetch('/api/bootstrap', { headers });
+        const data: BootstrapResponse = await res.json();
+        if (!mounted) return;
+
+        if (!data.authenticated && authToken) {
+          let storedSaved: SavedAccountSession[] = [];
+          try {
+            const raw = localStorage.getItem('tizi_saved_accounts');
+            if (raw) storedSaved = JSON.parse(raw);
+          } catch {}
+          const matchedAcc =
+            storedSaved.find((a) => a.token === authToken) || storedSaved[0];
+          if (matchedAcc) {
+            const resumeRes = await fetch('/api/auth/resume', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: matchedAcc.token || authToken,
+                username: matchedAcc.username,
+                userId: matchedAcc.userId,
+                displayName: matchedAcc.displayName,
+                avatarColor: matchedAcc.avatarColor,
+              }),
+            });
+            if (resumeRes.ok) {
+              const resumeData = await resumeRes.json();
+              if (!mounted) return;
+              persistSavedAccount(resumeData.token, resumeData.user);
+              await applyBootstrap(resumeData.bootstrap);
+              return;
+            }
+          }
+        }
+
+        await applyBootstrap(data);
+      } catch (err) {
+        console.error('Bootstrap error:', err);
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    loadBootstrap();
+    return () => {
+      mounted = false;
+    };
+  }, [authToken, applyBootstrap, persistSavedAccount]);
+
+  useEffect(() => {
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let active = true;
+
+    function connectWs() {
+      if (!active) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}/ws`;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (active) setWsConnected(true);
+      };
+      ws.onclose = () => {
+        if (!active) return;
+        setWsConnected(false);
+        reconnectTimer = setTimeout(connectWs, 2500);
+      };
+      ws.onerror = () => {
+        if (active) setWsConnected(false);
+      };
+
+      ws.onmessage = async (msgEvent) => {
+        try {
+          const data = JSON.parse(msgEvent.data);
+          if (data.type === 'event_created' && data.event) {
+            const ev: TimelineEvent = data.event;
+            await decryptAndCacheEvents([ev]);
+            setEventsByRoom((prev) => {
+              const list = prev[ev.roomId] || [];
+              if (list.some((item) => item.eventId === ev.eventId)) return prev;
+              return { ...prev, [ev.roomId]: [...list, ev] };
+            });
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'event_updated' && data.event) {
+            const ev: TimelineEvent = data.event;
+            await decryptAndCacheEvents([ev]);
+            setEventsByRoom((prev) => {
+              const list = prev[ev.roomId] || [];
+              return {
+                ...prev,
+                [ev.roomId]: list.map((item) => (item.eventId === ev.eventId ? ev : item)),
+              };
+            });
+          } else if (data.type === 'room_created' && data.room) {
+            await refreshScopedBootstrap();
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'room_updated' && data.room) {
+            await refreshScopedBootstrap();
+            if (data.verificationLog) {
+              setVerificationLogs((prev) => [data.verificationLog, ...prev]);
+            }
+          } else if (data.type === 'rooms_updated' && data.rooms) {
+            await refreshScopedBootstrap();
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'space_created' && data.space) {
+            await refreshScopedBootstrap();
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'space_updated' && data.space) {
+            await refreshScopedBootstrap();
+          } else if (data.type === 'spaces_updated' && data.spaces) {
+            await refreshScopedBootstrap();
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'user_updated' && data.user) {
+            const usr: UserProfile = data.user;
+            setUsers((prev) => {
+              const exists = prev.some((u) => u.userId === usr.userId);
+              return exists ? prev.map((u) => (u.userId === usr.userId ? usr : u)) : [...prev, usr];
+            });
+            setCurrentUser((prev) => (prev && prev.userId === usr.userId ? usr : prev));
+            if (data.verificationLog) {
+              setVerificationLogs((prev) => [data.verificationLog, ...prev]);
+            }
+          } else if (data.type === 'users_updated' && data.users) {
+            setUsers(data.users);
+            await refreshScopedBootstrap();
+            if (data.verificationLogs) setVerificationLogs(data.verificationLogs);
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'roles_updated' && data.roles) {
+            setRoles(data.roles);
+            if (data.users) setUsers(data.users);
+          } else if (data.type === 'stickers_updated' && data.stickers) {
+            setStickers(data.stickers);
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+          } else if (data.type === 'gifs_updated' && data.gifs) {
+            setGifs(data.gifs);
+          } else if (data.type === 'db_status_updated' && data.dbStatus) {
+            setDbStatus(data.dbStatus);
+            if (data.securityPolicy) setSecurityPolicy(data.securityPolicy);
+          } else if (data.type === 'join_requests_updated' && data.joinRequests) {
+            setJoinRequests(data.joinRequests);
+            await refreshScopedBootstrap();
+          } else if (data.type === 'security_policy_updated' && data.securityPolicy) {
+            setSecurityPolicy(data.securityPolicy);
+            if (data.dbStatus) setDbStatus(data.dbStatus);
+            await refreshScopedBootstrap();
+          } else if (data.type === 'hello' && data.callsByRoom) {
+            setCallsByRoom(data.callsByRoom);
+          } else if (data.type === 'call_updated' && data.roomId) {
+            setCallsByRoom((prev) => ({
+              ...prev,
+              [data.roomId]: data.participants || [],
+            }));
+          } else if (data.type === 'webrtc_signal' && data.signal) {
+            const sig = data.signal as WebRtcSignalPacket;
+            webrtcListenersRef.current.forEach((fn) => {
+              try {
+                fn(sig);
+              } catch {}
+            });
+          } else if (data.type === 'typing') {
+            const { roomId, userId, isTyping } = data;
+            setTypingByRoom((prev) => {
+              const current = prev[roomId] || [];
+              const next = isTyping
+                ? Array.from(new Set([...current, userId]))
+                : current.filter((u) => u !== userId);
+              return { ...prev, [roomId]: next };
+            });
+          }
+        } catch {
+          // Ignore parse error
+        }
+      };
+    }
+
+    connectWs();
+
+    return () => {
+      active = false;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, [decryptAndCacheEvents, refreshScopedBootstrap]);
+
+  const authHeaders = useCallback((): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const tok = authToken || (typeof window !== 'undefined' ? localStorage.getItem('tizi_auth_token') : null);
+    if (tok) h.Authorization = `Bearer ${tok}`;
+    return h;
+  }, [authToken]);
+
+  const safeApiCall = useCallback(
+    async <T = Record<string, unknown>>(
+      url: string,
+      options?: RequestInit
+    ): Promise<{ ok: boolean; status: number; data: T }> => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(url, options);
+          const text = await res.text();
+          if (text.trim().startsWith('<')) {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 650));
+              continue;
+            }
+            return {
+              ok: false,
+              status: res.status || 502,
+              data: { error: 'Server is restarting, please try again.' } as unknown as T,
+            };
+          }
+          const parsed = text ? (JSON.parse(text) as T) : ({} as T);
+          return { ok: res.ok, status: res.status, data: parsed };
+        } catch (err) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 650));
+            continue;
+          }
+          return {
+            ok: false,
+            status: 0,
+            data: {
+              error: err instanceof Error ? err.message : 'Network request failed',
+            } as unknown as T,
+          };
+        }
+      }
+      return { ok: false, status: 0, data: {} as T };
+    },
+    []
+  );
+
+  const registerAccount = useCallback(
+    async (params: {
+      username: string;
+      displayName?: string;
+      password: string;
+      avatarColor?: string;
+      bio?: string;
+      registrationKey?: string;
+      joinReason?: string;
+    }) => {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Registration failed');
+      }
+      persistSavedAccount(data.token, data.user);
+      await applyBootstrap(data.bootstrap);
+    },
+    [persistSavedAccount, applyBootstrap]
+  );
+
+  const loginAccount = useCallback(
+    async (params: { username: string; password: string }) => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Login failed');
+      }
+      persistSavedAccount(data.token, data.user);
+      await applyBootstrap(data.bootstrap);
+    },
+    [persistSavedAccount, applyBootstrap]
+  );
+
+  const resetPasswordAccount = useCallback(
+    async (params: { username: string; newPassword: string }) => {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Password reset failed');
+      }
+      persistSavedAccount(data.token, data.user);
+      await applyBootstrap(data.bootstrap);
+    },
+    [persistSavedAccount, applyBootstrap]
+  );
+
+  const switchAccount = useCallback(
+    async (token: string) => {
+      let storedSaved: SavedAccountSession[] = savedAccounts;
+      try {
+        const raw = localStorage.getItem('tizi_saved_accounts');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            storedSaved = parsed;
+          }
+        }
+      } catch {}
+
+      const matched = storedSaved.find(
+        (a) => a.token === token || a.userId === token || a.username === token
+      );
+
+      const resumeRes = await fetch('/api/auth/resume', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          token: matched?.token || token,
+          username: matched?.username,
+          userId: matched?.userId,
+          displayName: matched?.displayName,
+          avatarColor: matched?.avatarColor,
+        }),
+      });
+
+      if (resumeRes.ok) {
+        const resumeData = await resumeRes.json();
+        persistSavedAccount(resumeData.token, resumeData.user);
+        await applyBootstrap(resumeData.bootstrap);
+        return;
+      }
+
+      const errData = await resumeRes.json().catch(() => ({}));
+      throw new Error(errData.error || 'Could not resume saved session');
+    },
+    [savedAccounts, persistSavedAccount, applyBootstrap]
+  );
+
+  const removeSavedAccount = useCallback((userId: string) => {
+    setSavedAccounts((prev) => {
+      const next = prev.filter((a) => a.userId !== userId);
+      try {
+        localStorage.setItem('tizi_saved_accounts', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const logoutAccount = useCallback(async () => {
+    if (authToken) {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: authHeaders(),
+      }).catch(() => {});
+    }
+    try {
+      localStorage.removeItem('tizi_auth_token');
+    } catch {}
+    setAuthToken(null);
+    setAuthenticated(false);
+    setCurrentUser(null);
+  }, [authToken, authHeaders]);
+
+  const revokeSessions = useCallback(
+    async (keepCurrent = true): Promise<number> => {
+      const res = await fetch('/api/auth/revoke-sessions', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ keepCurrent }),
+      });
+      if (!res.ok) return 0;
+      const data = await res.json();
+      return Number(data.revokedCount || 0);
+    },
+    [authHeaders]
+  );
+
+  const rotateRoomRatchet = useCallback(
+    async (targetRoomId?: string) => {
+      const rId = targetRoomId || selectedRoomId;
+      const { ok, data } = await safeApiCall<{
+        room?: RoomItem;
+        verificationLog?: VerificationLog;
+      }>('/api/rooms/ratchet', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId: rId }),
+      });
+      if (ok && data) {
+        if (data.room) {
+          setRooms((prev) => prev.map((r) => (r.roomId === data.room!.roomId ? data.room! : r)));
+        }
+        if (data.verificationLog) {
+          setVerificationLogs((prev) => [data.verificationLog!, ...prev]);
+        }
+      }
+    },
+    [selectedRoomId, authHeaders, safeApiCall]
+  );
+
+  const updateRoomTopic = useCallback(
+    async (roomId: string, topic: string, name?: string) => {
+      const { ok, data } = await safeApiCall<RoomItem>('/api/rooms/topic', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId, topic, name }),
+      });
+      if (ok && data && data.roomId) {
+        setRooms((prev) => prev.map((r) => (r.roomId === data.roomId ? data : r)));
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const updateRoomSettings = useCallback(
+    async (roomId: string, patch: Partial<RoomItem>) => {
+      setRooms((prev) =>
+        prev.map((r) => (r.roomId === roomId ? { ...r, ...patch } : r))
+      );
+      const { ok, data } = await safeApiCall<RoomItem>('/api/rooms/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId, ...patch }),
+      });
+      if (ok && data && data.roomId) {
+        setRooms((prev) => prev.map((r) => (r.roomId === data.roomId ? data : r)));
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const toggleFavoriteRoom = useCallback(
+    async (roomId: string) => {
+      const target = rooms.find((r) => r.roomId === roomId);
+      if (!target) return;
+      const nextFav = !target.isFavorite;
+      setRooms((prev) =>
+        prev.map((r) => (r.roomId === roomId ? { ...r, isFavorite: nextFav } : r))
+      );
+      await updateRoomSettings(roomId, { isFavorite: nextFav });
+    },
+    [rooms, updateRoomSettings]
+  );
+
+  const deleteRoomById = useCallback(
+    async (roomId: string) => {
+      const { ok } = await safeApiCall('/api/rooms/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId }),
+      });
+      if (ok) {
+        setRooms((prev) => {
+          const remaining = prev.filter((r) => r.roomId !== roomId);
+          if (selectedRoomId === roomId && remaining.length > 0) {
+            setSelectedRoomId(remaining[0].roomId);
+          }
+          return remaining;
+        });
+      }
+    },
+    [authHeaders, selectedRoomId, safeApiCall]
+  );
+
+  const verifyUserDevice = useCallback(
+    async (userId: string) => {
+      const { ok, data } = await safeApiCall<{
+        user?: UserProfile;
+        verificationLog?: VerificationLog;
+      }>('/api/users/verify', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ userId, method: 'sas-7-emoji' }),
+      });
+      if (ok && data) {
+        if (data.user) {
+          setUsers((prev) => prev.map((u) => (u.userId === data.user!.userId ? data.user! : u)));
+        }
+        if (data.verificationLog) {
+          setVerificationLogs((prev) => [data.verificationLog!, ...prev]);
+        }
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const sendMessage = useCallback(
+    async (
+      rawText: string,
+      attachmentFile?: File,
+      stickerData?: StickerItem,
+      gifData?: GifItem
+    ) => {
+      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      if (!room || !currentUser) return;
+
+      let textToSend = rawText.trim();
+      let msgtype: TimelineEvent['msgtype'] = 'm.text';
+
+      if (stickerData) {
+        msgtype = 'm.sticker';
+        textToSend = stickerData.name;
+      } else if (gifData) {
+        msgtype = 'm.gif';
+        textToSend = gifData.title;
+      } else {
+        const slash = parseSlashCommand(textToSend);
+        if (slash) {
+          if (slash.command === 'ratchet') {
+            await rotateRoomRatchet(room.roomId);
+            return;
+          }
+          if (slash.command === 'verify') {
+            const target =
+              users.find(
+                (u) =>
+                  slash.arg &&
+                  (u.userId.toLowerCase().includes(slash.arg.toLowerCase()) ||
+                    u.displayName.toLowerCase().includes(slash.arg.toLowerCase()))
+              ) ||
+              users.find((u) => !u.verified) ||
+              users[0];
+            if (target) setVerifyingUser(target);
+            return;
+          }
+          if (slash.command === 'topic' && slash.arg) {
+            await updateRoomTopic(room.roomId, slash.arg);
+            return;
+          }
+          if (
+            slash.command === 'shrug' ||
+            slash.command === 'tableflip' ||
+            slash.command === 'unflip'
+          ) {
+            textToSend = slash.arg;
+          } else if (slash.command === 'me') {
+            textToSend = slash.arg;
+            msgtype = 'm.emote';
+          } else if (slash.command === 'notice') {
+            textToSend = slash.arg;
+            msgtype = 'm.notice';
+          }
+        }
+      }
+
+      let attachment: AttachmentMetadata | undefined;
+      if (attachmentFile) {
+        const dataUrl = await fileToDataUrl(attachmentFile);
+        const encryptedSha256 = await sha256File(attachmentFile);
+        attachment = {
+          name: attachmentFile.name,
+          mimeType: attachmentFile.type || 'application/octet-stream',
+          size: attachmentFile.size,
+          dataUrl,
+          encryptedSha256,
+        };
+        if (attachmentFile.type.startsWith('image/')) {
+          msgtype = 'm.image';
+        } else if (attachmentFile.type.startsWith('audio/')) {
+          msgtype = 'm.audio';
+        } else if (attachmentFile.type.startsWith('video/')) {
+          msgtype = 'm.video';
+        } else {
+          msgtype = 'm.file';
+        }
+        if (!textToSend) {
+          textToSend = attachmentFile.name;
+        }
+      }
+
+      if (!textToSend && !attachment && !stickerData && !gifData) return;
+
+      const replyTo = replyingToEvent
+        ? {
+            eventId: replyingToEvent.eventId,
+            senderId: replyingToEvent.senderId,
+            previewText:
+              decryptedMap[replyingToEvent.eventId]?.plaintext ||
+              replyingToEvent.plaintextFallback ||
+              'Message',
+          }
+        : undefined;
+
+      setReplyingToEvent(null);
+
+      // 1. Instant 0ms Optimistic UI Insertion
+      const tempEventId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const optimisticEvent: TimelineEvent = {
+        eventId: tempEventId,
+        roomId: room.roomId,
+        senderId: currentUser.userId,
+        timestamp: Date.now(),
+        type: 'm.room.encrypted',
+        msgtype,
+        encryptedPayload: {
+          algorithm: 'm.megolm.v1.aes-sha2',
+          sessionId: room.sessionId,
+          ratchetIndex: room.ratchetGeneration,
+          senderDeviceId: currentUser.deviceId,
+          senderKeyFingerprint: currentUser.fingerprint,
+          iv: '',
+          ciphertext: '',
+          aad: '',
+          mac: '',
+        },
+        plaintextFallback: textToSend,
+        replyTo,
+        reactions: {},
+        attachment,
+        stickerData,
+        gifData,
+      };
+
+      setDecryptedMap((prev) => ({
+        ...prev,
+        [tempEventId]: {
+          plaintext: textToSend,
+          verified: true,
+          sessionId: room.sessionId,
+          ratchetIndex: room.ratchetGeneration,
+        },
+      }));
+
+      setEventsByRoom((prev) => ({
+        ...prev,
+        [room.roomId]: [...(prev[room.roomId] || []), optimisticEvent],
+      }));
+
+      // 2. Encrypt and persist to server
+      try {
+        const encryptedPayload = await encryptRoomEvent({
+          plaintext: textToSend,
+          roomId: room.roomId,
+          senderId: currentUser.userId,
+          sessionId: room.sessionId,
+          ratchetIndex: room.ratchetGeneration,
+          senderDeviceId: currentUser.deviceId,
+          senderKeyFingerprint: currentUser.fingerprint,
+        });
+
+        const { ok, data: created } = await safeApiCall<TimelineEvent>('/api/events/send', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            roomId: room.roomId,
+            senderId: currentUser.userId,
+            msgtype,
+            encryptedPayload,
+            plaintextFallback: textToSend,
+            replyTo,
+            attachment,
+            stickerData,
+            gifData,
+          }),
+        });
+
+        if (ok && created && created.eventId) {
+          setDecryptedMap((prev) => {
+            const next = { ...prev };
+            delete next[tempEventId];
+            next[created.eventId] = {
+              plaintext: textToSend,
+              verified: true,
+              sessionId: created.encryptedPayload.sessionId,
+              ratchetIndex: created.encryptedPayload.ratchetIndex,
+            };
+            return next;
+          });
+          setEventsByRoom((prev) => {
+            const list = (prev[room.roomId] || []).filter((item) => item.eventId !== tempEventId);
+            if (list.some((item) => item.eventId === created.eventId)) {
+              return { ...prev, [room.roomId]: list };
+            }
+            return { ...prev, [room.roomId]: [...list, created] };
+          });
+        }
+      } catch (err) {
+        console.error('Failed to send message:', err);
+      }
+    },
+    [
+      rooms,
+      selectedRoomId,
+      currentUser,
+      users,
+      replyingToEvent,
+      decryptedMap,
+      rotateRoomRatchet,
+      updateRoomTopic,
+      authHeaders,
+      safeApiCall,
+    ]
+  );
+
+  const editMessage = useCallback(
+    async (eventId: string, newPlaintext: string) => {
+      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      if (!room || !currentUser || !newPlaintext.trim()) return;
+      const cleanText = newPlaintext.trim();
+
+      setEditingEvent(null);
+      setDecryptedMap((prev) => ({
+        ...prev,
+        [eventId]: {
+          plaintext: cleanText,
+          verified: true,
+          sessionId: room.sessionId,
+          ratchetIndex: room.ratchetGeneration,
+        },
+      }));
+
+      const encryptedPayload = await encryptRoomEvent({
+        plaintext: cleanText,
+        roomId: room.roomId,
+        senderId: currentUser.userId,
+        sessionId: room.sessionId,
+        ratchetIndex: room.ratchetGeneration,
+        senderDeviceId: currentUser.deviceId,
+        senderKeyFingerprint: currentUser.fingerprint,
+      });
+
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: room.roomId,
+          eventId,
+          encryptedPayload,
+          plaintextFallback: cleanText,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[room.roomId] || [];
+          return {
+            ...prev,
+            [room.roomId]: list.map((item) => (item.eventId === updated.eventId ? updated : item)),
+          };
+        });
+      }
+    },
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+  );
+
+  const deleteMessage = useCallback(
+    async (eventId: string) => {
+      setDecryptedMap((prev) => ({
+        ...prev,
+        [eventId]: {
+          plaintext: '[Message deleted]',
+          verified: true,
+          sessionId: '',
+          ratchetIndex: 1,
+        },
+      }));
+      setEventsByRoom((prev) => {
+        const list = prev[selectedRoomId] || [];
+        return {
+          ...prev,
+          [selectedRoomId]: list.map((item) =>
+            item.eventId === eventId ? { ...item, redacted: true } : item
+          ),
+        };
+      });
+
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: selectedRoomId,
+          eventId,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[selectedRoomId] || [];
+          return {
+            ...prev,
+            [selectedRoomId]: list.map((item) =>
+              item.eventId === updated.eventId ? updated : item
+            ),
+          };
+        });
+      }
+    },
+    [selectedRoomId, authHeaders, safeApiCall]
+  );
+
+  const toggleReaction = useCallback(
+    async (eventId: string, reactionKey: string) => {
+      if (!currentUser) return;
+      // Optimistic reaction update
+      setEventsByRoom((prev) => {
+        const list = prev[selectedRoomId] || [];
+        return {
+          ...prev,
+          [selectedRoomId]: list.map((ev) => {
+            if (ev.eventId !== eventId) return ev;
+            const currentUsers = ev.reactions[reactionKey] || [];
+            const exists = currentUsers.includes(currentUser.userId);
+            const nextUsers = exists
+              ? currentUsers.filter((id) => id !== currentUser.userId)
+              : [...currentUsers, currentUser.userId];
+            const nextReactions = { ...ev.reactions };
+            if (nextUsers.length === 0) {
+              delete nextReactions[reactionKey];
+            } else {
+              nextReactions[reactionKey] = nextUsers;
+            }
+            return { ...ev, reactions: nextReactions };
+          }),
+        };
+      });
+
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: selectedRoomId,
+          eventId,
+          reactionKey,
+          reactionUserId: currentUser.userId,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[selectedRoomId] || [];
+          return {
+            ...prev,
+            [selectedRoomId]: list.map((item) =>
+              item.eventId === updated.eventId ? updated : item
+            ),
+          };
+        });
+      }
+    },
+    [selectedRoomId, currentUser, authHeaders, safeApiCall]
+  );
+
+  const togglePinEvent = useCallback(
+    async (eventId: string) => {
+      const { ok, data: updatedRoom } = await safeApiCall<RoomItem>('/api/rooms/pin', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId: selectedRoomId, eventId }),
+      });
+      if (ok && updatedRoom && updatedRoom.roomId) {
+        setRooms((prev) => prev.map((r) => (r.roomId === updatedRoom.roomId ? updatedRoom : r)));
+      }
+    },
+    [selectedRoomId, authHeaders, safeApiCall]
+  );
+
+  const sendVoiceMessage = useCallback(
+    async (
+      dataUrl: string,
+      durationSeconds: number,
+      waveform: number[],
+      mimeType = 'audio/webm'
+    ) => {
+      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      if (!room || !currentUser || !dataUrl) return;
+
+      const label = `Voice Message (${Math.max(1, Math.round(durationSeconds))}s)`;
+      const attachment: AttachmentMetadata = {
+        name: `voice-note-${Date.now()}.webm`,
+        mimeType,
+        size: Math.round(dataUrl.length * 0.75),
+        dataUrl,
+        encryptedSha256: `sha256_voice_${Date.now()}`,
+        durationSeconds: Math.max(1, Math.round(durationSeconds)),
+        waveform,
+      };
+
+      const encryptedPayload = await encryptRoomEvent({
+        plaintext: label,
+        roomId: room.roomId,
+        senderId: currentUser.userId,
+        sessionId: room.sessionId,
+        ratchetIndex: room.ratchetGeneration,
+        senderDeviceId: currentUser.deviceId,
+        senderKeyFingerprint: currentUser.fingerprint,
+      });
+
+      const { ok, data: created } = await safeApiCall<TimelineEvent>('/api/events/send', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: room.roomId,
+          senderId: currentUser.userId,
+          msgtype: 'm.audio',
+          encryptedPayload,
+          plaintextFallback: label,
+          attachment,
+        }),
+      });
+
+      if (ok && created && created.eventId) {
+        setDecryptedMap((prev) => ({
+          ...prev,
+          [created.eventId]: {
+            plaintext: label,
+            verified: true,
+            sessionId: created.encryptedPayload.sessionId,
+            ratchetIndex: created.encryptedPayload.ratchetIndex,
+          },
+        }));
+        setEventsByRoom((prev) => {
+          const list = prev[room.roomId] || [];
+          if (list.some((item) => item.eventId === created.eventId)) return prev;
+          return { ...prev, [room.roomId]: [...list, created] };
+        });
+      }
+    },
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+  );
+
+  const createPoll = useCallback(
+    async (question: string, options: string[], allowMultiple = false) => {
+      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      if (!room || !currentUser) return;
+      const cleanQuestion = question.trim();
+      const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
+      if (!cleanQuestion || cleanOptions.length < 2) return;
+
+      const pollData: PollData = {
+        question: cleanQuestion,
+        allowMultiple,
+        closed: false,
+        options: cleanOptions.map((text, idx) => ({
+          id: `opt_${idx + 1}_${Date.now()}`,
+          text,
+          voterIds: [],
+        })),
+      };
+
+      const encryptedPayload = await encryptRoomEvent({
+        plaintext: cleanQuestion,
+        roomId: room.roomId,
+        senderId: currentUser.userId,
+        sessionId: room.sessionId,
+        ratchetIndex: room.ratchetGeneration,
+        senderDeviceId: currentUser.deviceId,
+        senderKeyFingerprint: currentUser.fingerprint,
+      });
+
+      const { ok, data: created } = await safeApiCall<TimelineEvent>('/api/events/send', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: room.roomId,
+          senderId: currentUser.userId,
+          msgtype: 'm.poll',
+          encryptedPayload,
+          plaintextFallback: cleanQuestion,
+          pollData,
+        }),
+      });
+
+      if (ok && created && created.eventId) {
+        setDecryptedMap((prev) => ({
+          ...prev,
+          [created.eventId]: {
+            plaintext: cleanQuestion,
+            verified: true,
+            sessionId: created.encryptedPayload.sessionId,
+            ratchetIndex: created.encryptedPayload.ratchetIndex,
+          },
+        }));
+        setEventsByRoom((prev) => {
+          const list = prev[room.roomId] || [];
+          if (list.some((item) => item.eventId === created.eventId)) return prev;
+          return { ...prev, [room.roomId]: [...list, created] };
+        });
+      }
+    },
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+  );
+
+  const votePoll = useCallback(
+    async (roomId: string, eventId: string, optionId: string) => {
+      if (!currentUser) return;
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          eventId,
+          pollOptionId: optionId,
+          pollVoterId: currentUser.userId,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[roomId] || [];
+          return {
+            ...prev,
+            [roomId]: list.map((item) => (item.eventId === updated.eventId ? updated : item)),
+          };
+        });
+      }
+    },
+    [currentUser, authHeaders, safeApiCall]
+  );
+
+  const closePoll = useCallback(
+    async (roomId: string, eventId: string) => {
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          eventId,
+          closePoll: true,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[roomId] || [];
+          return {
+            ...prev,
+            [roomId]: list.map((item) => (item.eventId === updated.eventId ? updated : item)),
+          };
+        });
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const toggleBookmarkEvent = useCallback(
+    async (roomIdOrEventId: string, maybeEventId?: string) => {
+      if (!currentUser) return;
+      const roomId = maybeEventId ? roomIdOrEventId : selectedRoomId;
+      const eventId = maybeEventId || roomIdOrEventId;
+      const { ok, data: updated } = await safeApiCall<TimelineEvent>('/api/events/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          eventId,
+          bookmarkUserId: currentUser.userId,
+        }),
+      });
+      if (ok && updated && updated.eventId) {
+        setEventsByRoom((prev) => {
+          const list = prev[roomId] || [];
+          return {
+            ...prev,
+            [roomId]: list.map((item) => (item.eventId === updated.eventId ? updated : item)),
+          };
+        });
+      }
+    },
+    [currentUser, selectedRoomId, authHeaders, safeApiCall]
+  );
+
+  const forwardMessageToRoom = useCallback(
+    async (event: TimelineEvent, targetRoomId: string) => {
+      const targetRoom = rooms.find((r) => r.roomId === targetRoomId);
+      const sourceRoom = rooms.find((r) => r.roomId === event.roomId);
+      const originalSender = users.find((u) => u.userId === event.senderId);
+      if (!targetRoom || !currentUser) return;
+
+      const textToSend =
+        decryptedMap[event.eventId]?.plaintext || event.plaintextFallback || 'Forwarded message';
+
+      const encryptedPayload = await encryptRoomEvent({
+        plaintext: textToSend,
+        roomId: targetRoom.roomId,
+        senderId: currentUser.userId,
+        sessionId: targetRoom.sessionId,
+        ratchetIndex: targetRoom.ratchetGeneration,
+        senderDeviceId: currentUser.deviceId,
+        senderKeyFingerprint: currentUser.fingerprint,
+      });
+
+      const { ok, data: created } = await safeApiCall<TimelineEvent>('/api/events/send', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId: targetRoom.roomId,
+          senderId: currentUser.userId,
+          msgtype: event.msgtype,
+          encryptedPayload,
+          plaintextFallback: textToSend,
+          forwardedFrom: {
+            senderName: originalSender?.displayName || event.senderId,
+            roomName: sourceRoom?.name,
+          },
+          pollData: event.pollData,
+          attachment: event.attachment,
+          stickerData: event.stickerData,
+          gifData: event.gifData,
+        }),
+      });
+
+      if (ok && created && created.eventId) {
+        setDecryptedMap((prev) => ({
+          ...prev,
+          [created.eventId]: {
+            plaintext: textToSend,
+            verified: true,
+            sessionId: created.encryptedPayload.sessionId,
+            ratchetIndex: created.encryptedPayload.ratchetIndex,
+          },
+        }));
+        setEventsByRoom((prev) => {
+          const list = prev[targetRoom.roomId] || [];
+          if (list.some((item) => item.eventId === created.eventId)) return prev;
+          return { ...prev, [targetRoom.roomId]: [...list, created] };
+        });
+        setSelectedRoomId(targetRoom.roomId);
+        setForwardingEvent(null);
+      }
+    },
+    [rooms, users, currentUser, decryptedMap, authHeaders, safeApiCall]
+  );
+
+  const playCallChime = useCallback((kind: 'join' | 'leave' | 'toggle') => {
+    try {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      if (kind === 'join') {
+        osc.frequency.setValueAtTime(523.25, now);
+        osc.frequency.exponentialRampToValueAtTime(659.25, now + 0.09);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.19);
+      } else if (kind === 'leave') {
+        osc.frequency.setValueAtTime(587.33, now);
+        osc.frequency.exponentialRampToValueAtTime(392.0, now + 0.12);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.21);
+      } else {
+        osc.frequency.setValueAtTime(480, now);
+        gain.gain.setValueAtTime(0.05, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.09);
+      }
+    } catch {}
+  }, []);
+
+  const joinOrUpdateRoomCall = useCallback(
+    (
+      roomId: string,
+      state: {
+        muted?: boolean;
+        deafened?: boolean;
+        cameraOn?: boolean;
+        screenSharing?: boolean;
+        speaking?: boolean;
+      }
+    ) => {
+      if (!currentUser) return;
+      let computedNext: CallParticipantState | null = null;
+      let isInitialJoin = false;
+
+      setCallsByRoom((prev) => {
+        const list = prev[roomId] || [];
+        const existing = list.find((p) => p.userId === currentUser.userId);
+        isInitialJoin = !existing;
+        const next: CallParticipantState = {
+          userId: currentUser.userId,
+          muted: state.muted ?? existing?.muted ?? false,
+          deafened: state.deafened ?? existing?.deafened ?? false,
+          cameraOn: state.cameraOn ?? existing?.cameraOn ?? false,
+          screenSharing: state.screenSharing ?? existing?.screenSharing ?? false,
+          speaking: state.speaking ?? existing?.speaking ?? false,
+          joinedAt: existing?.joinedAt || Date.now(),
+        };
+        computedNext = next;
+        return {
+          ...prev,
+          [roomId]: existing
+            ? list.map((p) => (p.userId === currentUser.userId ? next : p))
+            : [...list, next],
+        };
+      });
+
+      if (isInitialJoin) {
+        playCallChime('join');
+      } else if (state.speaking === undefined) {
+        playCallChime('toggle');
+      }
+
+      const payloadToSend = computedNext || {
+        userId: currentUser.userId,
+        muted: state.muted ?? false,
+        deafened: state.deafened ?? false,
+        cameraOn: state.cameraOn ?? false,
+        screenSharing: state.screenSharing ?? false,
+        speaking: state.speaking ?? false,
+        joinedAt: Date.now(),
+      };
+
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'call_update',
+            roomId,
+            ...payloadToSend,
+          })
+        );
+      }
+
+      safeApiCall<{ participants?: CallParticipantState[] }>('/api/rooms/call', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          action: 'join_or_update',
+          ...payloadToSend,
+        }),
+      }).then(({ ok, data }) => {
+        if (ok && data && Array.isArray(data.participants)) {
+          setCallsByRoom((prev) => ({ ...prev, [roomId]: data.participants! }));
+        }
+      });
+    },
+    [currentUser, authHeaders, playCallChime, safeApiCall]
+  );
+
+  const leaveRoomCall = useCallback(
+    (roomId: string) => {
+      if (!currentUser) return;
+      playCallChime('leave');
+      setCallsByRoom((prev) => ({
+        ...prev,
+        [roomId]: (prev[roomId] || []).filter((p) => p.userId !== currentUser.userId),
+      }));
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'call_leave',
+            roomId,
+            userId: currentUser.userId,
+          })
+        );
+      }
+      safeApiCall<{ participants?: CallParticipantState[] }>('/api/rooms/call', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          action: 'leave',
+          userId: currentUser.userId,
+        }),
+      }).then(({ ok, data }) => {
+        if (ok && data && Array.isArray(data.participants)) {
+          setCallsByRoom((prev) => ({ ...prev, [roomId]: data.participants! }));
+        }
+      });
+    },
+    [currentUser, authHeaders, playCallChime, safeApiCall]
+  );
+
+  const createRoom = useCallback(
+    async (params: {
+      name: string;
+      topic: string;
+      category: string;
+      spaceId?: string;
+      isDirect?: boolean;
+      directUserId?: string;
+      joinRule?: 'public' | 'invite' | 'restricted';
+      avatarUrl?: string;
+      bannerGradient?: string;
+      bannerUrl?: string;
+    }): Promise<RoomItem | null> => {
+      const { ok, data: created } = await safeApiCall<RoomItem>('/api/rooms', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (!ok || !created || !created.roomId) return null;
+      setRooms((prev) =>
+        prev.some((r) => r.roomId === created.roomId) ? prev : [...prev, created]
+      );
+      if (created.spaceId && !created.isDirect) {
+        setSpaces((prev) =>
+          prev.map((sp) =>
+            sp.spaceId === created.spaceId && !sp.roomIds.includes(created.roomId)
+              ? { ...sp, roomIds: [...sp.roomIds, created.roomId] }
+              : sp
+          )
+        );
+      }
+      setEventsByRoom((prev) => ({ ...prev, [created.roomId]: prev[created.roomId] || [] }));
+      setSelectedRoomId(created.roomId);
+      if (created.isDirect) {
+        setActiveTab('direct');
+      } else if (selectedSpaceId && created.spaceId === selectedSpaceId) {
+        setActiveTab('space');
+      } else {
+        setActiveTab('home');
+      }
+      return created;
+    },
+    [authHeaders, selectedSpaceId, safeApiCall]
+  );
+
+  const startDirectMessage = useCallback(
+    async (targetUser: UserProfile) => {
+      await createRoom({
+        name: targetUser.displayName,
+        topic: `Direct message with ${targetUser.displayName}`,
+        category: 'Direct Messages',
+        isDirect: true,
+        directUserId: targetUser.userId,
+      });
+    },
+    [createRoom]
+  );
+
+  const joinRoom = useCallback(
+    async (roomId: string) => {
+      const { ok, data: updated } = await safeApiCall<RoomItem>('/api/rooms/join', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId, userId: currentUser?.userId }),
+      });
+      if (ok && updated && updated.roomId) {
+        setRooms((prev) => prev.map((r) => (r.roomId === updated.roomId ? updated : r)));
+      }
+      setSelectedRoomId(roomId);
+      setActiveTab('home');
+    },
+    [currentUser, authHeaders, safeApiCall]
+  );
+
+  const createSpace = useCallback(
+    async (params: {
+      name: string;
+      topic?: string;
+      avatarText?: string;
+      avatarUrl?: string;
+      bannerGradient?: string;
+      bannerUrl?: string;
+    }) => {
+      const { ok, data } = await safeApiCall<{ space?: SpaceItem; defaultRoom?: RoomItem }>(
+        '/api/spaces',
+        {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify(params),
+        }
+      );
+      if (ok && data?.space && data?.defaultRoom) {
+        setSpaces((prev) =>
+          prev.some((s) => s.spaceId === data.space!.spaceId) ? prev : [...prev, data.space!]
+        );
+        setRooms((prev) =>
+          prev.some((r) => r.roomId === data.defaultRoom!.roomId)
+            ? prev
+            : [...prev, data.defaultRoom!]
+        );
+        setSelectedSpaceId(data.space.spaceId);
+        setSelectedRoomId(data.defaultRoom.roomId);
+        setActiveTab('space');
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const updateSpaceSettings = useCallback(
+    async (spaceId: string, patch: Partial<SpaceItem>) => {
+      setSpaces((prev) =>
+        prev.map((s) => (s.spaceId === spaceId ? { ...s, ...patch } : s))
+      );
+      const { ok, data: updated } = await safeApiCall<SpaceItem>('/api/spaces/update', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ spaceId, ...patch }),
+      });
+      if (ok && updated && updated.spaceId) {
+        setSpaces((prev) => prev.map((s) => (s.spaceId === updated.spaceId ? updated : s)));
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const deleteSpaceById = useCallback(
+    async (spaceId: string) => {
+      const { ok } = await safeApiCall('/api/spaces/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ spaceId }),
+      });
+      if (ok) {
+        setSpaces((prev) => prev.filter((s) => s.spaceId !== spaceId));
+        setSelectedSpaceId(null);
+        setActiveTab('home');
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const sendTypingIndicator = useCallback(
+    (isTyping: boolean) => {
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !currentUser) return;
+      wsRef.current.send(
+        JSON.stringify({
+          type: 'typing',
+          roomId: selectedRoomId,
+          userId: currentUser.userId,
+          isTyping,
+        })
+      );
+    },
+    [selectedRoomId, currentUser]
+  );
+
+  const updateCurrentUserProfile = useCallback(
+    async (patch: Partial<UserProfile> & { userId?: string }) => {
+      const targetId = patch.userId || currentUser?.userId;
+      if (targetId) {
+        setUsers((prev) =>
+          prev.map((u) => (u.userId === targetId ? { ...u, ...patch } : u))
+        );
+        if (currentUser && currentUser.userId === targetId) {
+          setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
+        }
+      }
+      const { ok, data: updated } = await safeApiCall<UserProfile>('/api/users/profile', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(patch),
+      });
+      if (ok && updated && updated.userId) {
+        setUsers((prev) => prev.map((u) => (u.userId === updated.userId ? updated : u)));
+        setCurrentUser((prev) => (prev && prev.userId === updated.userId ? updated : prev));
+      }
+    },
+    [authHeaders, currentUser, safeApiCall]
+  );
+
+  const adminCreateUser = useCallback(
+    async (params: {
+      username: string;
+      displayName?: string;
+      password?: string;
+      powerLevel?: number;
+      roleIds?: string[];
+    }): Promise<UserProfile> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        error?: string;
+        user?: UserProfile;
+        users?: UserProfile[];
+        spaces?: SpaceItem[];
+        rooms?: RoomItem[];
+        verificationLogs?: VerificationLog[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/users/create', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (!ok || !data?.user) {
+        throw new Error(data?.error || 'Failed to create user account');
+      }
+      if (data.users) setUsers(data.users);
+      if (data.spaces) setSpaces(data.spaces);
+      if (data.rooms) setRooms(data.rooms);
+      if (data.verificationLogs) setVerificationLogs(data.verificationLogs);
+      if (data.dbStatus) setDbStatus(data.dbStatus);
+      return data.user;
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const deleteUserById = useCallback(
+    async (userId: string) => {
+      setUsers((prev) => prev.filter((u) => u.userId !== userId));
+      const { ok, data } = await safeApiCall<{
+        users?: UserProfile[];
+        spaces?: SpaceItem[];
+        rooms?: RoomItem[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/users/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ userId }),
+      });
+      if (ok && data) {
+        if (data.users) setUsers(data.users);
+        if (data.spaces) setSpaces(data.spaces);
+        if (data.rooms) setRooms(data.rooms);
+        if (data.dbStatus) setDbStatus(data.dbStatus);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const upsertRole = useCallback(
+    async (role: ServerRole) => {
+      setRoles((prev) => {
+        const exists = prev.some((r) => r.roleId === role.roleId);
+        return exists
+          ? prev.map((r) => (r.roleId === role.roleId ? role : r))
+          : [...prev, role];
+      });
+      const { ok, data } = await safeApiCall<{ roles?: ServerRole[] }>('/api/roles', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(role),
+      });
+      if (ok && data?.roles) {
+        setRoles(data.roles);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const deleteRoleById = useCallback(
+    async (roleId: string) => {
+      const { ok, data } = await safeApiCall<{
+        roles?: ServerRole[];
+        users?: UserProfile[];
+      }>('/api/roles/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roleId }),
+      });
+      if (ok && data) {
+        if (data.roles) setRoles(data.roles);
+        if (data.users) setUsers(data.users);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const createCustomSticker = useCallback(
+    async (params: { packName: string; name: string; shortcode?: string; svgOrUrl: string }) => {
+      const { ok, data } = await safeApiCall<{
+        stickers?: StickerItem[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/stickers', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (ok && data) {
+        if (data.stickers) setStickers(data.stickers);
+        if (data.dbStatus) setDbStatus(data.dbStatus);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const deleteCustomSticker = useCallback(
+    async (stickerId: string) => {
+      const { ok, data } = await safeApiCall<{
+        stickers?: StickerItem[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/stickers/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ stickerId }),
+      });
+      if (ok && data) {
+        if (data.stickers) setStickers(data.stickers);
+        if (data.dbStatus) setDbStatus(data.dbStatus);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const createCustomGif = useCallback(
+    async (params: { title: string; category: string; url: string }) => {
+      const { ok, data } = await safeApiCall<{ gifs?: GifItem[] }>('/api/gifs', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (ok && data?.gifs) {
+        setGifs(data.gifs);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const deleteCustomGif = useCallback(
+    async (gifId: string) => {
+      const { ok, data } = await safeApiCall<{ gifs?: GifItem[] }>('/api/gifs/delete', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ gifId }),
+      });
+      if (ok && data?.gifs) {
+        setGifs(data.gifs);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const configureDatabase = useCallback(
+    async (params: {
+      driver: DatabaseDriverType;
+      postgresUrl?: string;
+      mysqlUrl?: string;
+    }): Promise<{ ok: boolean; message: string }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/config', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      await refreshScopedBootstrap();
+      return {
+        ok: Boolean(ok && data?.ok),
+        message: data?.message || data?.error || 'Database updated',
+      };
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const migrateDatabaseEngine = useCallback(
+    async (params: {
+      sourceDriver: DatabaseDriverType;
+      targetDriver: DatabaseDriverType;
+      postgresUrl?: string;
+      mysqlUrl?: string;
+      switchActiveToTarget?: boolean;
+    }): Promise<{ ok: boolean; message: string; receipt?: DatabaseMigrationReceipt }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        receipt?: DatabaseMigrationReceipt;
+        status?: DatabaseStatusInfo;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/migrate', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (data?.status) setDbStatus(data.status);
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      await refreshScopedBootstrap();
+      return {
+        ok: Boolean(ok && data?.ok),
+        message: data?.message || data?.error || 'Database migration complete',
+        receipt: data?.receipt,
+      };
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const importDatabaseSnapshot = useCallback(
+    async (params: {
+      snapshot: Record<string, unknown>;
+      targetDriver?: DatabaseDriverType;
+    }): Promise<{ ok: boolean; message: string; receipt?: DatabaseMigrationReceipt }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        receipt?: DatabaseMigrationReceipt;
+        status?: DatabaseStatusInfo;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/import', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (data?.status) setDbStatus(data.status);
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      await refreshScopedBootstrap();
+      return {
+        ok: Boolean(ok && data?.ok),
+        message: data?.message || data?.error || 'Snapshot imported',
+        receipt: data?.receipt,
+      };
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const reorderRoomsAndCategories = useCallback(
+    async (params: {
+      spaceId?: string;
+      roomOrders?: Array<{
+        roomId: string;
+        sortOrder: number;
+        category?: string;
+        categoryOrder?: number;
+      }>;
+      categoryLevels?: Record<string, number>;
+      customCategories?: string[];
+    }) => {
+      const { ok, data } = await safeApiCall<{
+        rooms?: RoomItem[];
+        spaces?: SpaceItem[];
+      }>('/api/rooms/reorder', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (ok && data) {
+        if (data.rooms) setRooms(data.rooms);
+        if (data.spaces) setSpaces(data.spaces);
+      }
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const updateSecurityPolicy = useCallback(
+    async (patch: Partial<ServerSecurityPolicy>): Promise<ServerSecurityPolicy | null> => {
+      setSecurityPolicy((prev) => (prev ? { ...prev, ...patch } : prev));
+      const { ok, data } = await safeApiCall<{
+        securityPolicy?: ServerSecurityPolicy;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/security-policy', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(patch),
+      });
+      if (!ok || !data) return null;
+      if (data.securityPolicy) setSecurityPolicy(data.securityPolicy);
+      if (data.dbStatus) setDbStatus(data.dbStatus);
+      return data.securityPolicy || null;
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const submitJoinRequest = useCallback(
+    async (params: {
+      targetType: 'server' | 'space' | 'room';
+      targetId: string;
+      targetName?: string;
+      reason?: string;
+    }): Promise<JoinRequestItem | null> => {
+      const { ok, data } = await safeApiCall<{
+        joinRequest?: JoinRequestItem;
+        request?: JoinRequestItem;
+        joinRequests?: JoinRequestItem[];
+      }>('/api/join-requests', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          targetType: params.targetType,
+          targetId: params.targetId,
+          message: params.reason,
+        }),
+      });
+      if (!ok || !data) return null;
+      if (data.joinRequests) setJoinRequests(data.joinRequests);
+      await refreshScopedBootstrap();
+      return data.joinRequest || data.request || null;
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const resolveJoinRequest = useCallback(
+    async (requestId: string, decision: 'approved' | 'rejected'): Promise<boolean> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        joinRequests?: JoinRequestItem[];
+        users?: UserProfile[];
+        spaces?: SpaceItem[];
+        rooms?: RoomItem[];
+      }>('/api/admin/join-requests/resolve', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ requestId, decision }),
+      });
+      if (!ok || !data) return false;
+      if (data.joinRequests) setJoinRequests(data.joinRequests);
+      if (data.users) setUsers(data.users);
+      if (data.spaces) setSpaces(data.spaces);
+      if (data.rooms) setRooms(data.rooms);
+      await refreshScopedBootstrap();
+      return Boolean(data.ok);
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const runAdminSqlQuery = useCallback(
+    async (
+      sql: string
+    ): Promise<{ columns: string[]; rows: Record<string, unknown>[]; error?: string }> => {
+      const { data } = await safeApiCall<{
+        columns?: string[];
+        rows?: Record<string, unknown>[];
+        error?: string;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/query', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ sql }),
+      });
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      return {
+        columns: data?.columns || [],
+        rows: data?.rows || [],
+        error: data?.error,
+      };
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const openContextMenu = useCallback((target: CustomContextMenuTarget) => {
+    setContextMenu(target);
+  }, []);
+
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null);
+  }, []);
+
+  // Initialize or load per-device ECDH P-256 keypair in browser storage and publish public key JWK
+  useEffect(() => {
+    let active = true;
+    async function ensureDeviceEcdhKeys() {
+      if (!currentUser) {
+        setDeviceKeyBundle(null);
+        return;
+      }
+      const storageKey = `tizi_device_ecdh_v1_${currentUser.userId}`;
+      let bundle: DeviceEcdhKeyBundle | null = null;
+      try {
+        const raw = localStorage.getItem(storageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as DeviceEcdhKeyBundle;
+          if (parsed?.publicKeyJwk?.x && parsed?.privateKeyJwk?.d) {
+            bundle = parsed;
+          }
+        }
+      } catch {}
+
+      if (!bundle) {
+        bundle = await generateDeviceEcdhKeyBundle(currentUser.deviceId || 'TIZI_WEB');
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(bundle));
+        } catch {}
+      }
+
+      if (!active) return;
+      setDeviceKeyBundle(bundle);
+
+      if (!currentUser.ecdhPublicKeyJwk) {
+        await safeApiCall('/api/users/device-key', {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            userId: currentUser.userId,
+            deviceId: bundle.deviceId,
+            publicKeyJwk: bundle.publicKeyJwk,
+            fingerprint: bundle.fingerprint,
+          }),
+        });
+      }
+    }
+    ensureDeviceEcdhKeys().catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [currentUser, authHeaders, safeApiCall]);
+
+  const rotateDeviceEcdhKeys = useCallback(async () => {
+    if (!currentUser) return;
+    const nextDeviceId = `TIZI_${currentUser.username.toUpperCase().slice(0, 6)}_${Math.random()
+      .toString(16)
+      .slice(2, 6)
+      .toUpperCase()}`;
+    const bundle = await generateDeviceEcdhKeyBundle(nextDeviceId);
+    try {
+      localStorage.setItem(`tizi_device_ecdh_v1_${currentUser.userId}`, JSON.stringify(bundle));
+    } catch {}
+    setDeviceKeyBundle(bundle);
+    const { ok, data } = await safeApiCall<{ user?: UserProfile; users?: UserProfile[] }>(
+      '/api/users/device-key',
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          userId: currentUser.userId,
+          deviceId: bundle.deviceId,
+          publicKeyJwk: bundle.publicKeyJwk,
+          fingerprint: bundle.fingerprint,
+        }),
+      }
+    );
+    if (ok && data?.user) {
+      setCurrentUser(data.user);
+      if (Array.isArray(data.users)) {
+        setUsers(data.users);
+      }
+    }
+  }, [currentUser, authHeaders, safeApiCall]);
+
+  const sendWebRtcSignal = useCallback(
+    async (packet: Omit<WebRtcSignalPacket, 'signalId' | 'timestamp'>) => {
+      await safeApiCall('/api/webrtc/signal', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(packet),
+      });
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const subscribeWebRtcSignals = useCallback(
+    (listener: (packet: WebRtcSignalPacket) => void) => {
+      webrtcListenersRef.current.add(listener);
+      return () => {
+        webrtcListenersRef.current.delete(listener);
+      };
+    },
+    []
+  );
+
+  const loadOlderRoomMessages = useCallback(
+    async (
+      roomId: string,
+      limit = 25
+    ): Promise<{ loadedCount: number; hasMore: boolean }> => {
+      const existing = eventsByRoom[roomId] || [];
+      const oldestTs =
+        existing.length > 0
+          ? Math.min(...existing.map((e) => e.timestamp))
+          : undefined;
+      const { ok, data } = await safeApiCall<PaginatedEventsResponse>(
+        '/api/rooms/events/page',
+        {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({
+            roomId,
+            beforeTimestamp: oldestTs,
+            limit,
+          }),
+        }
+      );
+      if (!ok || !data || !Array.isArray(data.events)) {
+        return { loadedCount: 0, hasMore: false };
+      }
+      await decryptAndCacheEvents(data.events);
+      setRoomHasMoreHistory((prev) => ({ ...prev, [roomId]: Boolean(data.hasMore) }));
+      let addedCount = 0;
+      setEventsByRoom((prev) => {
+        const currentList = prev[roomId] || [];
+        const existingIds = new Set(currentList.map((e) => e.eventId));
+        const freshOlder = data.events.filter((e) => !existingIds.has(e.eventId));
+        addedCount = freshOlder.length;
+        const merged = [...freshOlder, ...currentList].sort(
+          (a, b) => a.timestamp - b.timestamp
+        );
+        return { ...prev, [roomId]: merged };
+      });
+      return { loadedCount: addedCount, hasMore: Boolean(data.hasMore) };
+    },
+    [eventsByRoom, authHeaders, safeApiCall, decryptAndCacheEvents]
+  );
+
+  const value = useMemo<CinnyNodeContextValue>(
+    () => ({
+      loading,
+      authenticated,
+      authToken,
+      savedAccounts,
+      wsConnected,
+      currentUser,
+      users,
+      spaces,
+      rooms,
+      roles,
+      stickers,
+      gifs,
+      dbStatus,
+      securityPolicy,
+      joinRequests,
+      discoverableSpaces,
+      discoverableRooms,
+      effectivePermissions,
+      eventsByRoom,
+      decryptedMap,
+      verificationLogs,
+      selectedSpaceId,
+      selectedRoomId,
+      activeTab,
+      showMembersDrawer,
+      messageLayout,
+      activeTheme,
+      themeId,
+      replyingToEvent,
+      editingEvent,
+      forwardingEvent,
+      inspectedEvent,
+      verifyingUser,
+      viewingProfileUser,
+      isSettingsOpen,
+      isCreateRoomOpen,
+      isCreateSpaceOpen,
+      isRoomSettingsOpen,
+      isSpaceSettingsOpen,
+      isAccountSwitcherOpen,
+      isSessionSecurityOpen,
+      isQuickSwitcherOpen,
+      typingByRoom,
+      callsByRoom,
+      contextMenu,
+      registerAccount,
+      loginAccount,
+      resetPasswordAccount,
+      switchAccount,
+      removeSavedAccount,
+      logoutAccount,
+      revokeSessions,
+      setSelectedSpaceId,
+      setSelectedRoomId,
+      setActiveTab,
+      setShowMembersDrawer,
+      setMessageLayout,
+      setThemeId,
+      setReplyingToEvent,
+      setEditingEvent,
+      setForwardingEvent,
+      setInspectedEvent,
+      setVerifyingUser,
+      setViewingProfileUser,
+      setIsSettingsOpen,
+      setIsCreateRoomOpen,
+      setIsCreateSpaceOpen,
+      setIsRoomSettingsOpen,
+      setIsSpaceSettingsOpen,
+      setIsAccountSwitcherOpen,
+      setIsSessionSecurityOpen,
+      setIsQuickSwitcherOpen,
+      openContextMenu,
+      closeContextMenu,
+      sendMessage,
+      sendVoiceMessage,
+      createPoll,
+      votePoll,
+      closePoll,
+      toggleBookmarkEvent,
+      forwardMessageToRoom,
+      joinOrUpdateRoomCall,
+      leaveRoomCall,
+      chatFontScale,
+      setChatFontScale,
+      messageSpacing,
+      setMessageSpacing,
+      reducedMotion,
+      setReducedMotion,
+      highContrast,
+      setHighContrast,
+      noiseSuppression,
+      setNoiseSuppression,
+      echoCancellation,
+      setEchoCancellation,
+      inputVolume,
+      setInputVolume,
+      outputVolume,
+      setOutputVolume,
+      accentColor,
+      setAccentColor,
+      leftPanelWidth,
+      setLeftPanelWidth,
+      rightDrawerWidth,
+      setRightDrawerWidth,
+      toggleFavoriteRoom,
+      editMessage,
+      deleteMessage,
+      toggleReaction,
+      togglePinEvent,
+      rotateRoomRatchet,
+      updateRoomTopic,
+      updateRoomSettings,
+      deleteRoomById,
+      createRoom,
+      startDirectMessage,
+      joinRoom,
+      createSpace,
+      updateSpaceSettings,
+      deleteSpaceById,
+      reorderRoomsAndCategories,
+      updateSecurityPolicy,
+      submitJoinRequest,
+      resolveJoinRequest,
+      migrateDatabaseEngine,
+      importDatabaseSnapshot,
+      verifyUserDevice,
+      sendTypingIndicator,
+      updateCurrentUserProfile,
+      updateProfile: updateCurrentUserProfile,
+      adminCreateUser,
+      logout: logoutAccount,
+      deleteUserById,
+      upsertRole,
+      deleteRoleById,
+      createCustomSticker,
+      deleteCustomSticker,
+      createCustomGif,
+      deleteCustomGif,
+      configureDatabase,
+      runAdminSqlQuery,
+      deviceKeyBundle,
+      rotateDeviceEcdhKeys,
+      sendWebRtcSignal,
+      subscribeWebRtcSignals,
+      roomHasMoreHistory,
+      loadOlderRoomMessages,
+    }),
+    [
+      loading,
+      authenticated,
+      authToken,
+      savedAccounts,
+      wsConnected,
+      currentUser,
+      users,
+      spaces,
+      rooms,
+      roles,
+      stickers,
+      gifs,
+      dbStatus,
+      securityPolicy,
+      joinRequests,
+      discoverableSpaces,
+      discoverableRooms,
+      effectivePermissions,
+      eventsByRoom,
+      decryptedMap,
+      verificationLogs,
+      selectedSpaceId,
+      selectedRoomId,
+      activeTab,
+      showMembersDrawer,
+      messageLayout,
+      activeTheme,
+      themeId,
+      replyingToEvent,
+      editingEvent,
+      forwardingEvent,
+      inspectedEvent,
+      verifyingUser,
+      viewingProfileUser,
+      isSettingsOpen,
+      isCreateRoomOpen,
+      isCreateSpaceOpen,
+      isRoomSettingsOpen,
+      isSpaceSettingsOpen,
+      isAccountSwitcherOpen,
+      isSessionSecurityOpen,
+      isQuickSwitcherOpen,
+      typingByRoom,
+      callsByRoom,
+      contextMenu,
+      chatFontScale,
+      messageSpacing,
+      reducedMotion,
+      highContrast,
+      noiseSuppression,
+      echoCancellation,
+      inputVolume,
+      outputVolume,
+      accentColor,
+      leftPanelWidth,
+      setLeftPanelWidth,
+      rightDrawerWidth,
+      setRightDrawerWidth,
+      toggleFavoriteRoom,
+      registerAccount,
+      loginAccount,
+      resetPasswordAccount,
+      switchAccount,
+      removeSavedAccount,
+      logoutAccount,
+      revokeSessions,
+      openContextMenu,
+      closeContextMenu,
+      sendMessage,
+      sendVoiceMessage,
+      createPoll,
+      votePoll,
+      closePoll,
+      toggleBookmarkEvent,
+      forwardMessageToRoom,
+      joinOrUpdateRoomCall,
+      leaveRoomCall,
+      editMessage,
+      deleteMessage,
+      toggleReaction,
+      togglePinEvent,
+      rotateRoomRatchet,
+      updateRoomTopic,
+      updateRoomSettings,
+      deleteRoomById,
+      createRoom,
+      startDirectMessage,
+      joinRoom,
+      createSpace,
+      updateSpaceSettings,
+      deleteSpaceById,
+      reorderRoomsAndCategories,
+      updateSecurityPolicy,
+      submitJoinRequest,
+      resolveJoinRequest,
+      migrateDatabaseEngine,
+      importDatabaseSnapshot,
+      verifyUserDevice,
+      sendTypingIndicator,
+      updateCurrentUserProfile,
+      adminCreateUser,
+      deleteUserById,
+      upsertRole,
+      deleteRoleById,
+      createCustomSticker,
+      deleteCustomSticker,
+      createCustomGif,
+      deleteCustomGif,
+      configureDatabase,
+      runAdminSqlQuery,
+      deviceKeyBundle,
+      rotateDeviceEcdhKeys,
+      sendWebRtcSignal,
+      subscribeWebRtcSignals,
+      roomHasMoreHistory,
+      loadOlderRoomMessages,
+    ]
+  );
+
+  return <CinnyNodeContext.Provider value={value}>{children}</CinnyNodeContext.Provider>;
+}
+
+export function useCinnyNode() {
+  const ctx = useContext(CinnyNodeContext);
+  if (!ctx) {
+    throw new Error('useCinnyNode must be used within a CinnyNodeProvider');
+  }
+  return ctx;
+}

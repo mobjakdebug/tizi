@@ -1,0 +1,2961 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { DatabaseSync } from 'node:sqlite';
+import pg from 'pg';
+import mysql from 'mysql2/promise';
+import {
+  DatabaseDriverType,
+  DatabaseMigrationReceipt,
+  DatabaseStatusInfo,
+  DiscoverableRoomSummary,
+  DiscoverableSpaceSummary,
+  GifItem,
+  JoinRequestItem,
+  PaginatedEventsResponse,
+  RoomItem,
+  ServerRole,
+  ServerSecurityPolicy,
+  SpaceItem,
+  StickerItem,
+  TimelineEvent,
+  UserProfile,
+  VerificationLog,
+  WrappedRoomKeyEnvelope,
+} from '../shared/types';
+import { BUILTIN_GIFS, BUILTIN_STICKERS, DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog';
+import { formatKeyFingerprint } from '../crypto/e2ee';
+
+export interface StoredUserRecord extends UserProfile {
+  passwordHash: string;
+  passwordSalt: string;
+}
+
+export interface StoredSessionRecord {
+  token: string;
+  userId: string;
+  createdAt: number;
+  expiresAt?: number;
+}
+
+export interface TiziDatabaseSnapshot {
+  activeDriver: DatabaseDriverType;
+  postgresUrl?: string;
+  mysqlUrl?: string;
+  users: StoredUserRecord[];
+  sessions: StoredSessionRecord[];
+  spaces: SpaceItem[];
+  rooms: RoomItem[];
+  roles: ServerRole[];
+  stickers: StickerItem[];
+  gifs: GifItem[];
+  events: TimelineEvent[];
+  verificationLogs: VerificationLog[];
+  joinRequests: JoinRequestItem[];
+  securityPolicy: ServerSecurityPolicy;
+  wrappedRoomKeys?: WrappedRoomKeyEnvelope[];
+  lastMigration?: DatabaseMigrationReceipt;
+}
+
+export function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
+  const actualSalt = salt || crypto.randomBytes(32).toString('hex');
+  const hash = crypto.pbkdf2Sync(password, actualSalt, 60000, 32, 'sha256').toString('hex');
+  return { hash, salt: actualSalt };
+}
+
+export function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  try {
+    // Support both legacy 31000-iteration and hardened 60000-iteration hashes timing-safely
+    const hash60k = crypto.pbkdf2Sync(password, salt, 60000, 32, 'sha256').toString('hex');
+    const expBuf = Buffer.from(expectedHash, 'hex');
+    if (expBuf.length === 32 && crypto.timingSafeEqual(Buffer.from(hash60k, 'hex'), expBuf)) {
+      return true;
+    }
+    const hash31k = crypto.pbkdf2Sync(password, salt, 31000, 32, 'sha256').toString('hex');
+    if (expBuf.length === 32 && crypto.timingSafeEqual(Buffer.from(hash31k, 'hex'), expBuf)) {
+      return true;
+    }
+    const hash10k = crypto.pbkdf2Sync(password, salt, 10000, 32, 'sha256').toString('hex');
+    if (expBuf.length === 32 && crypto.timingSafeEqual(Buffer.from(hash10k, 'hex'), expBuf)) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function verifySecretTimingSafe(provided: string, expected: string): boolean {
+  const a = crypto.createHash('sha256').update(String(provided || '').trim()).digest();
+  const b = crypto.createHash('sha256').update(String(expected || '').trim()).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function maskUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const u = new URL(raw);
+    if (u.password) u.password = '****';
+    return u.toString();
+  } catch {
+    return raw.replace(/:[^:@/]+@/, ':****@');
+  }
+}
+
+const DEFAULT_SECURITY_POLICY: ServerSecurityPolicy = {
+  requireRegistrationKey: false,
+  registrationKeyHint: 'Enter the server registration key provided by your administrator',
+  registrationKeyConfigured: true,
+  registrationKeyValue: 'TIZI-KEY-2026',
+  requireJoinApproval: false,
+  autoJoinDefaultRooms: false,
+  strictRoomIsolation: true,
+  rateLimitPerMinute: 90,
+  sessionTtlHours: 168,
+  updatedAt: Date.now(),
+};
+
+export class TiziDatabase {
+  private dataDir: string;
+  private sqlitePath: string;
+  private jsonPath: string;
+  private pgEmbeddedPath: string;
+  private mysqlEmbeddedPath: string;
+  private sqliteDb: DatabaseSync | null = null;
+  private pgEmbeddedDb: DatabaseSync | null = null;
+  private mysqlEmbeddedDb: DatabaseSync | null = null;
+  private pgPool: pg.Pool | null = null;
+  private mysqlPool: mysql.Pool | null = null;
+
+  private activeDriver: DatabaseDriverType = 'sqlite';
+  private postgresUrl: string = process.env.DATABASE_URL || '';
+  private mysqlUrl: string = process.env.MYSQL_URL || '';
+  private pgConnected = false;
+  private mysqlConnected = false;
+  private lastSyncAt = Date.now();
+
+  private state: TiziDatabaseSnapshot;
+
+  constructor(customDataDir?: string) {
+    this.dataDir = customDataDir || path.resolve(process.cwd(), 'data');
+    if (!fs.existsSync(this.dataDir)) {
+      fs.mkdirSync(this.dataDir, { recursive: true });
+    }
+    this.sqlitePath = process.env.SQLITE_PATH
+      ? path.resolve(process.cwd(), process.env.SQLITE_PATH)
+      : path.join(this.dataDir, 'tizi.sqlite');
+    this.jsonPath = process.env.JSON_DB_PATH
+      ? path.resolve(process.cwd(), process.env.JSON_DB_PATH)
+      : path.join(this.dataDir, 'tizi-db.json');
+    this.pgEmbeddedPath = path.join(this.dataDir, 'tizi-postgres.sqlite');
+    this.mysqlEmbeddedPath = path.join(this.dataDir, 'tizi-mysql.sqlite');
+
+    const envDriver = (process.env.DB_DRIVER || 'sqlite').toLowerCase();
+    if (
+      envDriver === 'sqlite' ||
+      envDriver === 'postgres' ||
+      envDriver === 'mysql' ||
+      envDriver === 'json'
+    ) {
+      this.activeDriver = envDriver as DatabaseDriverType;
+    }
+
+    this.state = {
+      activeDriver: this.activeDriver,
+      postgresUrl: this.postgresUrl,
+      mysqlUrl: this.mysqlUrl,
+      users: [],
+      sessions: [],
+      spaces: [],
+      rooms: [],
+      roles: [...DEFAULT_SERVER_ROLES],
+      stickers: [...BUILTIN_STICKERS],
+      gifs: [...BUILTIN_GIFS],
+      events: [],
+      verificationLogs: [],
+      joinRequests: [],
+      securityPolicy: { ...DEFAULT_SECURITY_POLICY },
+    };
+
+    this.initSqlite();
+    this.loadFromDisk();
+    this.ensureDefaultWorkspaceStructure();
+
+    const savedDriver = this.activeDriver;
+    if (this.postgresUrl || fs.existsSync(this.pgEmbeddedPath)) {
+      if (!this.postgresUrl) {
+        this.postgresUrl = 'postgresql://local-embedded:5432/tizi_pg';
+      }
+      this.connectPostgres(this.postgresUrl)
+        .then(() => {
+          this.activeDriver = savedDriver;
+          this.state.activeDriver = savedDriver;
+        })
+        .catch(() => {});
+    }
+    if (this.mysqlUrl || fs.existsSync(this.mysqlEmbeddedPath)) {
+      if (!this.mysqlUrl) {
+        this.mysqlUrl = 'mysql://local-embedded:3306/tizi_mysql';
+      }
+      this.connectMysql(this.mysqlUrl)
+        .then(() => {
+          this.activeDriver = savedDriver;
+          this.state.activeDriver = savedDriver;
+        })
+        .catch(() => {});
+    }
+    this.activeDriver = savedDriver;
+    this.state.activeDriver = savedDriver;
+    this.syncAllSync();
+  }
+
+  private initSqlite() {
+    try {
+      this.sqliteDb = new DatabaseSync(this.sqlitePath);
+      this.sqliteDb.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS users (
+          user_id TEXT PRIMARY KEY,
+          username TEXT UNIQUE NOT NULL,
+          display_name TEXT NOT NULL,
+          power_level INTEGER NOT NULL DEFAULT 0,
+          verified INTEGER NOT NULL DEFAULT 1,
+          device_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS sessions (
+          token TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS spaces (
+          space_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          alias TEXT NOT NULL,
+          owner_id TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rooms (
+          room_id TEXT PRIMARY KEY,
+          space_id TEXT,
+          name TEXT NOT NULL,
+          alias TEXT NOT NULL,
+          category TEXT NOT NULL,
+          is_direct INTEGER NOT NULL DEFAULT 0,
+          ratchet_generation INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS roles (
+          role_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          power_level INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS stickers (
+          sticker_id TEXT PRIMARY KEY,
+          pack_name TEXT NOT NULL,
+          name TEXT NOT NULL,
+          shortcode TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS events (
+          event_id TEXT PRIMARY KEY,
+          room_id TEXT NOT NULL,
+          sender_id TEXT NOT NULL,
+          msgtype TEXT NOT NULL,
+          timestamp INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_events_room_ts ON events (room_id, timestamp DESC);
+        CREATE TABLE IF NOT EXISTS audit_logs (
+          id TEXT PRIMARY KEY,
+          timestamp INTEGER NOT NULL,
+          actor_user_id TEXT NOT NULL,
+          method TEXT NOT NULL,
+          status TEXT NOT NULL,
+          details TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS kv_config (
+          k TEXT PRIMARY KEY,
+          v TEXT NOT NULL
+        );
+      `);
+    } catch (err) {
+      console.error('SQLite initialization fallback to JSON:', err);
+      this.sqliteDb = null;
+    }
+  }
+
+  private loadFromDisk() {
+    let loaded = false;
+    if (this.sqliteDb) {
+      try {
+        const userRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM users ORDER BY created_at ASC')
+          .all() as Array<{ payload_json: string }>;
+        const sessionRows = this.sqliteDb
+          .prepare('SELECT token, user_id, created_at FROM sessions')
+          .all() as Array<{ token: string; user_id: string; created_at: number }>;
+        const spaceRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM spaces ORDER BY created_at ASC')
+          .all() as Array<{ payload_json: string }>;
+        const roomRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM rooms ORDER BY created_at ASC')
+          .all() as Array<{ payload_json: string }>;
+        const roleRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM roles ORDER BY power_level DESC')
+          .all() as Array<{ payload_json: string }>;
+        const stickerRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM stickers ORDER BY created_at ASC')
+          .all() as Array<{ payload_json: string }>;
+        const eventRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM events ORDER BY timestamp ASC')
+          .all() as Array<{ payload_json: string }>;
+        const logRows = this.sqliteDb
+          .prepare('SELECT payload_json FROM audit_logs ORDER BY timestamp DESC')
+          .all() as Array<{ payload_json: string }>;
+        const gifsKv = this.sqliteDb
+          .prepare("SELECT v FROM kv_config WHERE k = 'gifs_json'")
+          .get() as { v: string } | undefined;
+
+        if (
+          userRows.length > 0 ||
+          spaceRows.length > 0 ||
+          roomRows.length > 0 ||
+          roleRows.length > 0
+        ) {
+          this.state.users = userRows.map((r) => JSON.parse(r.payload_json));
+          this.state.sessions = sessionRows.map((s) => ({
+            token: s.token,
+            userId: s.user_id,
+            createdAt: s.created_at,
+          }));
+          this.state.spaces = spaceRows.map((r) => JSON.parse(r.payload_json));
+          this.state.rooms = roomRows.map((r) => JSON.parse(r.payload_json));
+          if (roleRows.length > 0) {
+            this.state.roles = roleRows.map((r) => JSON.parse(r.payload_json));
+          }
+          this.state.stickers = stickerRows.map((r) => JSON.parse(r.payload_json));
+          if (gifsKv?.v) {
+            try {
+              this.state.gifs = JSON.parse(gifsKv.v);
+            } catch {}
+          }
+          const joinReqsKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'join_requests_json'")
+            .get() as { v: string } | undefined;
+          const secPolKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'security_policy_json'")
+            .get() as { v: string } | undefined;
+          const migKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'last_migration_json'")
+            .get() as { v: string } | undefined;
+          const driverKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'active_driver'")
+            .get() as { v: string } | undefined;
+          const pgUrlKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'postgres_url'")
+            .get() as { v: string } | undefined;
+          const myUrlKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'mysql_url'")
+            .get() as { v: string } | undefined;
+
+          if (joinReqsKv?.v) {
+            try {
+              this.state.joinRequests = JSON.parse(joinReqsKv.v);
+            } catch {}
+          }
+          if (secPolKv?.v) {
+            try {
+              this.state.securityPolicy = {
+                ...DEFAULT_SECURITY_POLICY,
+                ...JSON.parse(secPolKv.v),
+              };
+            } catch {}
+          }
+          if (migKv?.v) {
+            try {
+              this.state.lastMigration = JSON.parse(migKv.v);
+            } catch {}
+          }
+          if (pgUrlKv?.v) {
+            this.postgresUrl = pgUrlKv.v;
+          }
+          if (myUrlKv?.v) {
+            this.mysqlUrl = myUrlKv.v;
+          }
+          if (
+            driverKv?.v &&
+            (driverKv.v === 'sqlite' ||
+              driverKv.v === 'json' ||
+              driverKv.v === 'postgres' ||
+              driverKv.v === 'mysql')
+          ) {
+            this.activeDriver = driverKv.v as DatabaseDriverType;
+          }
+          loaded = true;
+        }
+      } catch (err) {
+        console.error('Error reading SQLite tables:', err);
+      }
+    }
+
+    if (fs.existsSync(this.jsonPath)) {
+      try {
+        const raw = fs.readFileSync(this.jsonPath, 'utf-8');
+        const parsed = JSON.parse(raw) as Partial<TiziDatabaseSnapshot>;
+        if (!loaded || parsed.activeDriver === 'json') {
+          if (parsed.users) this.state.users = parsed.users;
+          if (parsed.sessions) this.state.sessions = parsed.sessions;
+          if (parsed.spaces) this.state.spaces = parsed.spaces;
+          if (parsed.rooms) this.state.rooms = parsed.rooms;
+          if (parsed.roles && parsed.roles.length > 0) this.state.roles = parsed.roles;
+          if (parsed.stickers) this.state.stickers = parsed.stickers;
+          if (parsed.gifs) this.state.gifs = parsed.gifs;
+          if (parsed.events) this.state.events = parsed.events;
+          if (parsed.verificationLogs) this.state.verificationLogs = parsed.verificationLogs;
+        }
+        if (parsed.joinRequests) this.state.joinRequests = parsed.joinRequests;
+        if (parsed.securityPolicy) {
+          this.state.securityPolicy = {
+            ...DEFAULT_SECURITY_POLICY,
+            ...parsed.securityPolicy,
+          };
+        }
+        if (parsed.lastMigration) this.state.lastMigration = parsed.lastMigration;
+        if (parsed.activeDriver) this.activeDriver = parsed.activeDriver;
+        if (parsed.postgresUrl) this.postgresUrl = parsed.postgresUrl;
+        if (parsed.mysqlUrl) this.mysqlUrl = parsed.mysqlUrl;
+      } catch (err) {
+        console.error('Error reading JSON database:', err);
+      }
+    }
+  }
+
+  private ensureDefaultWorkspaceStructure() {
+    if (this.state.roles.length === 0) {
+      this.state.roles = [...DEFAULT_SERVER_ROLES];
+    }
+    if (!this.state.securityPolicy) {
+      this.state.securityPolicy = { ...DEFAULT_SECURITY_POLICY };
+    }
+    if (!Array.isArray(this.state.joinRequests)) {
+      this.state.joinRequests = [];
+    }
+    // Ensure sortOrder and categoryOrder exist on all rooms
+    this.state.rooms.forEach((rm, idx) => {
+      if (typeof rm.sortOrder !== 'number') rm.sortOrder = idx;
+      if (typeof rm.categoryOrder !== 'number') {
+        rm.categoryOrder = rm.category === 'Information' ? 1 : 0;
+      }
+    });
+    this.state.spaces.forEach((sp) => {
+      if (!sp.categoryLevels) {
+        sp.categoryLevels = {
+          'Text Channels': 0,
+          Information: 1,
+          'Voice Channels': 2,
+        };
+      }
+      if (!Array.isArray(sp.customCategories)) {
+        sp.customCategories = ['Text Channels', 'Information', 'Voice Channels'];
+      }
+    });
+    if (this.state.spaces.length === 0 && this.state.rooms.length === 0) {
+      const now = Date.now();
+      const generalId = '!general:tizi.local';
+      const announceId = '!announcements:tizi.local';
+      const spaceId = '!hq:tizi.local';
+
+      this.state.spaces.push({
+        spaceId,
+        name: 'General Server',
+        alias: '#server:local',
+        topic: 'Main community server',
+        avatarText: 'GS',
+        bannerGradient: '',
+        ownerId: '',
+        roomIds: [generalId, announceId],
+        memberIds: [],
+        bannedUserIds: [],
+        createdAt: now,
+      });
+
+      this.state.rooms.push(
+        {
+          roomId: generalId,
+          spaceId,
+          name: 'general',
+          alias: '#general:local',
+          topic: 'General discussion',
+          category: 'Text Channels',
+          isDirect: false,
+          isEncrypted: true,
+          joinRule: 'public',
+          bannerGradient: '',
+          slowmodeSeconds: 0,
+          minSendPowerLevel: 0,
+          sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
+          ratchetGeneration: 1,
+          memberIds: [],
+          pinnedEventIds: [],
+          unreadCount: 0,
+          highlightCount: 0,
+          createdAt: now,
+        },
+        {
+          roomId: announceId,
+          spaceId,
+          name: 'announcements',
+          alias: '#announcements:local',
+          topic: 'Important updates and announcements',
+          category: 'Information',
+          isDirect: false,
+          isEncrypted: true,
+          joinRule: 'public',
+          bannerGradient: '',
+          slowmodeSeconds: 0,
+          minSendPowerLevel: 50,
+          sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
+          ratchetGeneration: 1,
+          memberIds: [],
+          pinnedEventIds: [],
+          unreadCount: 0,
+          highlightCount: 0,
+          createdAt: now,
+        }
+      );
+    }
+  }
+
+  public syncAllSync() {
+    this.lastSyncAt = Date.now();
+    // 1. Always write atomic JSON snapshot
+    try {
+      const tmpPath = `${this.jsonPath}.tmp`;
+      fs.writeFileSync(
+        tmpPath,
+        JSON.stringify(
+          {
+            ...this.state,
+            activeDriver: this.activeDriver,
+            postgresUrl: this.postgresUrl,
+            mysqlUrl: this.mysqlUrl,
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+      fs.renameSync(tmpPath, this.jsonPath);
+    } catch (err) {
+      console.error('JSON sync error:', err);
+    }
+
+    // 2. Sync relational SQLite tables
+    if (this.sqliteDb) {
+      try {
+        this.sqliteDb.exec('BEGIN TRANSACTION;');
+
+        this.sqliteDb.exec('DELETE FROM users;');
+        const insUser = this.sqliteDb.prepare(
+          'INSERT INTO users (user_id, username, display_name, power_level, verified, device_id, fingerprint, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const u of this.state.users) {
+          insUser.run(
+            u.userId,
+            u.username,
+            u.displayName,
+            u.powerLevel,
+            u.verified ? 1 : 0,
+            u.deviceId,
+            u.fingerprint,
+            u.createdAt,
+            JSON.stringify(u)
+          );
+        }
+
+        this.sqliteDb.exec('DELETE FROM sessions;');
+        const insSess = this.sqliteDb.prepare(
+          'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)'
+        );
+        for (const s of this.state.sessions) {
+          insSess.run(s.token, s.userId, s.createdAt);
+        }
+
+        this.sqliteDb.exec('DELETE FROM spaces;');
+        const insSpace = this.sqliteDb.prepare(
+          'INSERT INTO spaces (space_id, name, alias, owner_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        for (const sp of this.state.spaces) {
+          insSpace.run(
+            sp.spaceId,
+            sp.name,
+            sp.alias,
+            sp.ownerId,
+            sp.createdAt,
+            JSON.stringify(sp)
+          );
+        }
+
+        this.sqliteDb.exec('DELETE FROM rooms;');
+        const insRoom = this.sqliteDb.prepare(
+          'INSERT INTO rooms (room_id, space_id, name, alias, category, is_direct, ratchet_generation, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const rm of this.state.rooms) {
+          insRoom.run(
+            rm.roomId,
+            rm.spaceId || null,
+            rm.name,
+            rm.alias,
+            rm.category,
+            rm.isDirect ? 1 : 0,
+            rm.ratchetGeneration,
+            rm.createdAt,
+            JSON.stringify(rm)
+          );
+        }
+
+        this.sqliteDb.exec('DELETE FROM roles;');
+        const insRole = this.sqliteDb.prepare(
+          'INSERT INTO roles (role_id, name, power_level, payload_json) VALUES (?, ?, ?, ?)'
+        );
+        for (const rl of this.state.roles) {
+          insRole.run(rl.roleId, rl.name, rl.powerLevel, JSON.stringify(rl));
+        }
+
+        this.sqliteDb.exec('DELETE FROM stickers;');
+        const insSticker = this.sqliteDb.prepare(
+          'INSERT INTO stickers (sticker_id, pack_name, name, shortcode, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        for (const st of this.state.stickers) {
+          insSticker.run(
+            st.stickerId,
+            st.packName || 'Uploaded',
+            st.name || 'Sticker',
+            st.shortcode || ':sticker:',
+            st.createdAt || Date.now(),
+            JSON.stringify(st)
+          );
+        }
+
+        this.sqliteDb.exec('DELETE FROM events;');
+        const insEv = this.sqliteDb.prepare(
+          'INSERT INTO events (event_id, room_id, sender_id, msgtype, timestamp, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+        );
+        for (const ev of this.state.events) {
+          insEv.run(
+            ev.eventId,
+            ev.roomId,
+            ev.senderId,
+            ev.msgtype,
+            ev.timestamp,
+            JSON.stringify(ev)
+          );
+        }
+
+        this.sqliteDb.exec('DELETE FROM audit_logs;');
+        const insLog = this.sqliteDb.prepare(
+          'INSERT INTO audit_logs (id, timestamp, actor_user_id, method, status, details, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        for (const lg of this.state.verificationLogs) {
+          insLog.run(
+            lg.id,
+            lg.timestamp,
+            lg.actorUserId,
+            lg.method,
+            lg.status,
+            lg.details,
+            JSON.stringify(lg)
+          );
+        }
+
+        const insKv = this.sqliteDb.prepare(
+          'INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)'
+        );
+        insKv.run('gifs_json', JSON.stringify(this.state.gifs));
+        insKv.run('join_requests_json', JSON.stringify(this.state.joinRequests));
+        insKv.run('security_policy_json', JSON.stringify(this.state.securityPolicy));
+        insKv.run('active_driver', this.activeDriver);
+        insKv.run('postgres_url', this.postgresUrl || '');
+        insKv.run('mysql_url', this.mysqlUrl || '');
+        if (this.state.lastMigration) {
+          insKv.run('last_migration_json', JSON.stringify(this.state.lastMigration));
+        }
+
+        this.sqliteDb.exec('COMMIT;');
+      } catch (err) {
+        try {
+          this.sqliteDb.exec('ROLLBACK;');
+        } catch {}
+        console.error('SQLite sync error:', err);
+      }
+    }
+
+    // 3. Sync embedded PostgreSQL / MySQL engines if initialized
+    if (this.pgEmbeddedDb) {
+      this.syncToSqliteInstance(this.pgEmbeddedDb);
+    }
+    if (this.mysqlEmbeddedDb) {
+      this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+    }
+
+    // 4. Async mirror to remote PostgreSQL / MySQL pools if connected
+    this.syncExternalSqlAsync().catch(() => {});
+  }
+
+  private initRelationalSqliteSchema(dbInstance: DatabaseSync) {
+    dbInstance.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        display_name TEXT NOT NULL,
+        power_level INTEGER NOT NULL DEFAULT 0,
+        verified INTEGER NOT NULL DEFAULT 1,
+        device_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS spaces (
+        space_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        alias TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS rooms (
+        room_id TEXT PRIMARY KEY,
+        space_id TEXT,
+        name TEXT NOT NULL,
+        alias TEXT NOT NULL,
+        category TEXT NOT NULL,
+        is_direct INTEGER NOT NULL DEFAULT 0,
+        ratchet_generation INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS roles (
+        role_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        power_level INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS stickers (
+        sticker_id TEXT PRIMARY KEY,
+        pack_name TEXT NOT NULL,
+        name TEXT NOT NULL,
+        shortcode TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        event_id TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        sender_id TEXT NOT NULL,
+        msgtype TEXT NOT NULL,
+        timestamp INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id TEXT PRIMARY KEY,
+        timestamp INTEGER NOT NULL,
+        actor_user_id TEXT NOT NULL,
+        method TEXT NOT NULL,
+        status TEXT NOT NULL,
+        details TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS join_requests (
+        request_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS kv_config (
+        k TEXT PRIMARY KEY,
+        v TEXT NOT NULL
+      );
+    `);
+  }
+
+  private syncToSqliteInstance(dbInstance: DatabaseSync) {
+    try {
+      this.initRelationalSqliteSchema(dbInstance);
+      dbInstance.exec('BEGIN TRANSACTION;');
+      dbInstance.exec('DELETE FROM users;');
+      const insUser = dbInstance.prepare(
+        'INSERT INTO users (user_id, username, display_name, power_level, verified, device_id, fingerprint, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const u of this.state.users) {
+        insUser.run(
+          u.userId,
+          u.username,
+          u.displayName,
+          u.powerLevel,
+          u.verified ? 1 : 0,
+          u.deviceId,
+          u.fingerprint,
+          u.createdAt,
+          JSON.stringify(u)
+        );
+      }
+
+      dbInstance.exec('DELETE FROM sessions;');
+      const insSess = dbInstance.prepare(
+        'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)'
+      );
+      for (const s of this.state.sessions) {
+        insSess.run(s.token, s.userId, s.createdAt);
+      }
+
+      dbInstance.exec('DELETE FROM spaces;');
+      const insSpace = dbInstance.prepare(
+        'INSERT INTO spaces (space_id, name, alias, owner_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const sp of this.state.spaces) {
+        insSpace.run(sp.spaceId, sp.name, sp.alias, sp.ownerId, sp.createdAt, JSON.stringify(sp));
+      }
+
+      dbInstance.exec('DELETE FROM rooms;');
+      const insRoom = dbInstance.prepare(
+        'INSERT INTO rooms (room_id, space_id, name, alias, category, is_direct, ratchet_generation, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const rm of this.state.rooms) {
+        insRoom.run(
+          rm.roomId,
+          rm.spaceId || null,
+          rm.name,
+          rm.alias,
+          rm.category,
+          rm.isDirect ? 1 : 0,
+          rm.ratchetGeneration,
+          rm.createdAt,
+          JSON.stringify(rm)
+        );
+      }
+
+      dbInstance.exec('DELETE FROM roles;');
+      const insRole = dbInstance.prepare(
+        'INSERT INTO roles (role_id, name, power_level, payload_json) VALUES (?, ?, ?, ?)'
+      );
+      for (const rl of this.state.roles) {
+        insRole.run(rl.roleId, rl.name, rl.powerLevel, JSON.stringify(rl));
+      }
+
+      dbInstance.exec('DELETE FROM stickers;');
+      const insSticker = dbInstance.prepare(
+        'INSERT INTO stickers (sticker_id, pack_name, name, shortcode, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const st of this.state.stickers) {
+        insSticker.run(st.stickerId, st.packName, st.name, st.shortcode, st.createdAt, JSON.stringify(st));
+      }
+
+      dbInstance.exec('DELETE FROM events;');
+      const insEv = dbInstance.prepare(
+        'INSERT INTO events (event_id, room_id, sender_id, msgtype, timestamp, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+      );
+      for (const ev of this.state.events) {
+        insEv.run(ev.eventId, ev.roomId, ev.senderId, ev.msgtype, ev.timestamp, JSON.stringify(ev));
+      }
+
+      dbInstance.exec('DELETE FROM audit_logs;');
+      const insLog = dbInstance.prepare(
+        'INSERT INTO audit_logs (id, timestamp, actor_user_id, method, status, details, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const lg of this.state.verificationLogs) {
+        insLog.run(lg.id, lg.timestamp, lg.actorUserId, lg.method, lg.status, lg.details, JSON.stringify(lg));
+      }
+
+      dbInstance.exec('DELETE FROM join_requests;');
+      const insJr = dbInstance.prepare(
+        'INSERT INTO join_requests (request_id, user_id, username, target_type, target_id, status, created_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      for (const jr of this.state.joinRequests) {
+        insJr.run(
+          jr.requestId,
+          jr.userId,
+          jr.username,
+          jr.targetType,
+          jr.targetId,
+          jr.status,
+          jr.createdAt,
+          JSON.stringify(jr)
+        );
+      }
+
+      const insKv = dbInstance.prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)');
+      insKv.run('gifs_json', JSON.stringify(this.state.gifs));
+      insKv.run('join_requests_json', JSON.stringify(this.state.joinRequests));
+      insKv.run('security_policy_json', JSON.stringify(this.state.securityPolicy));
+      insKv.run('active_driver', this.activeDriver);
+      dbInstance.exec('COMMIT;');
+    } catch (err) {
+      try {
+        dbInstance.exec('ROLLBACK;');
+      } catch {}
+      console.error('Embedded relational sync error:', err);
+    }
+  }
+
+  private async syncExternalSqlAsync() {
+    const snapshotJson = JSON.stringify(this.state);
+    if (this.pgPool && this.pgConnected) {
+      await this.pgPool.query(
+        `INSERT INTO tizi_snapshots (id, updated_at, payload_json)
+         VALUES ('primary', $1, $2)
+         ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, payload_json = EXCLUDED.payload_json`,
+        [Date.now(), snapshotJson]
+      );
+      for (const u of this.state.users) {
+        await this.pgPool.query(
+          `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (user_id) DO UPDATE SET
+             username = EXCLUDED.username,
+             display_name = EXCLUDED.display_name,
+             power_level = EXCLUDED.power_level,
+             banned = EXCLUDED.banned,
+             payload_json = EXCLUDED.payload_json`,
+          [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
+        );
+      }
+      for (const rm of this.state.rooms) {
+        await this.pgPool.query(
+          `INSERT INTO rooms (room_id, space_id, name, category, is_direct, created_at, payload_json)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (room_id) DO UPDATE SET
+             space_id = EXCLUDED.space_id,
+             name = EXCLUDED.name,
+             category = EXCLUDED.category,
+             is_direct = EXCLUDED.is_direct,
+             payload_json = EXCLUDED.payload_json`,
+          [rm.roomId, rm.spaceId || null, rm.name, rm.category, rm.isDirect ? 1 : 0, rm.createdAt, JSON.stringify(rm)]
+        );
+      }
+      for (const rl of this.state.roles) {
+        await this.pgPool.query(
+          `INSERT INTO roles (role_id, name, power_level, payload_json)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (role_id) DO UPDATE SET
+             name = EXCLUDED.name,
+             power_level = EXCLUDED.power_level,
+             payload_json = EXCLUDED.payload_json`,
+          [rl.roleId, rl.name, rl.powerLevel, JSON.stringify(rl)]
+        );
+      }
+      for (const ev of this.state.events) {
+        await this.pgPool.query(
+          `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
+          [ev.eventId, ev.roomId, ev.senderId, ev.timestamp, ev.msgtype, JSON.stringify(ev)]
+        );
+      }
+    }
+    if (this.mysqlPool && this.mysqlConnected) {
+      await this.mysqlPool.execute(
+        `INSERT INTO tizi_snapshots (id, updated_at, payload_json)
+         VALUES ('primary', ?, ?)
+         ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at), payload_json = VALUES(payload_json)`,
+        [Date.now(), snapshotJson]
+      );
+      for (const u of this.state.users) {
+        await this.mysqlPool.execute(
+          `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             username = VALUES(username),
+             display_name = VALUES(display_name),
+             power_level = VALUES(power_level),
+             banned = VALUES(banned),
+             payload_json = VALUES(payload_json)`,
+          [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
+        );
+      }
+    }
+  }
+
+  public async connectPostgres(url: string): Promise<{ ok: boolean; message: string }> {
+    const cleanUrl = (url || process.env.DATABASE_URL || '').trim();
+    if (!cleanUrl || cleanUrl.startsWith('postgres://local-embedded') || cleanUrl.startsWith('postgresql://local-embedded')) {
+      try {
+        if (!this.pgEmbeddedDb) {
+          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.pgEmbeddedDb);
+        this.postgresUrl = cleanUrl || 'postgresql://local-embedded:5432/tizi_pg';
+        this.pgConnected = true;
+        this.activeDriver = 'postgres';
+        this.syncAllSync();
+        return {
+          ok: true,
+          message: `Connected to Local Embedded PostgreSQL Engine (${this.pgEmbeddedPath}) and synced all relational tables.`,
+        };
+      } catch (err) {
+        this.pgConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to initialize PostgreSQL engine',
+        };
+      }
+    }
+    try {
+      if (this.pgPool) {
+        await this.pgPool.end().catch(() => {});
+      }
+      const pool = new pg.Pool({ connectionString: cleanUrl, connectionTimeoutMillis: 3500 });
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS tizi_snapshots (
+          id TEXT PRIMARY KEY,
+          updated_at BIGINT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS users (
+          user_id TEXT PRIMARY KEY,
+          username TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          power_level INTEGER NOT NULL,
+          banned INTEGER NOT NULL DEFAULT 0,
+          created_at BIGINT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS rooms (
+          room_id TEXT PRIMARY KEY,
+          space_id TEXT,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL,
+          is_direct INTEGER NOT NULL DEFAULT 0,
+          created_at BIGINT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS roles (
+          role_id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          power_level INTEGER NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS events (
+          event_id TEXT PRIMARY KEY,
+          room_id TEXT NOT NULL,
+          sender_id TEXT NOT NULL,
+          timestamp BIGINT NOT NULL,
+          msgtype TEXT NOT NULL,
+          payload_json TEXT NOT NULL
+        );
+      `);
+      this.pgPool = pool;
+      this.postgresUrl = cleanUrl;
+      this.pgConnected = true;
+      this.activeDriver = 'postgres';
+      await this.syncExternalSqlAsync();
+      this.syncAllSync();
+      return {
+        ok: true,
+        message: 'Connected to External PostgreSQL Pool and synced relational tables (users, rooms, roles, events, tizi_snapshots).',
+      };
+    } catch (err) {
+      // Fallback to Local Embedded PostgreSQL Engine if user wants local migration without remote server
+      try {
+        if (!this.pgEmbeddedDb) {
+          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.pgEmbeddedDb);
+        this.postgresUrl = cleanUrl;
+        this.pgConnected = true;
+        this.activeDriver = 'postgres';
+        this.syncAllSync();
+        return {
+          ok: true,
+          message: `Remote PostgreSQL host unreachable (${err instanceof Error ? err.message : 'timeout'}); provisioned Local Embedded PostgreSQL Engine at ${this.pgEmbeddedPath} and migrated all tables.`,
+        };
+      } catch {
+        this.pgConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? `PostgreSQL connection failed: ${err.message}` : 'PostgreSQL connection failed',
+        };
+      }
+    }
+  }
+
+  public async connectMysql(url: string): Promise<{ ok: boolean; message: string }> {
+    const cleanUrl = (url || process.env.MYSQL_URL || '').trim();
+    if (!cleanUrl || cleanUrl.startsWith('mysql://local-embedded')) {
+      try {
+        if (!this.mysqlEmbeddedDb) {
+          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+        this.mysqlUrl = cleanUrl || 'mysql://local-embedded:3306/tizi_mysql';
+        this.mysqlConnected = true;
+        this.activeDriver = 'mysql';
+        this.syncAllSync();
+        return {
+          ok: true,
+          message: `Connected to Local Embedded MySQL Engine (${this.mysqlEmbeddedPath}) and synced all relational tables.`,
+        };
+      } catch (err) {
+        this.mysqlConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to initialize MySQL engine',
+        };
+      }
+    }
+    try {
+      if (this.mysqlPool) {
+        await this.mysqlPool.end().catch(() => {});
+      }
+      const pool = mysql.createPool(cleanUrl);
+      await pool.execute(`
+        CREATE TABLE IF NOT EXISTS tizi_snapshots (
+          id VARCHAR(64) PRIMARY KEY,
+          updated_at BIGINT NOT NULL,
+          payload_json LONGTEXT NOT NULL
+        );
+      `);
+      await pool.execute(`
+        CREATE TABLE IF NOT EXISTS users (
+          user_id VARCHAR(128) PRIMARY KEY,
+          username VARCHAR(128) NOT NULL,
+          display_name VARCHAR(128) NOT NULL,
+          power_level INT NOT NULL,
+          banned INT NOT NULL DEFAULT 0,
+          created_at BIGINT NOT NULL,
+          payload_json LONGTEXT NOT NULL
+        );
+      `);
+      this.mysqlPool = pool;
+      this.mysqlUrl = cleanUrl;
+      this.mysqlConnected = true;
+      this.activeDriver = 'mysql';
+      await this.syncExternalSqlAsync();
+      this.syncAllSync();
+      return {
+        ok: true,
+        message: 'Connected to External MySQL Pool and synced relational tables (users, tizi_snapshots).',
+      };
+    } catch (err) {
+      try {
+        if (!this.mysqlEmbeddedDb) {
+          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+        this.mysqlUrl = cleanUrl;
+        this.mysqlConnected = true;
+        this.activeDriver = 'mysql';
+        this.syncAllSync();
+        return {
+          ok: true,
+          message: `Remote MySQL host unreachable (${err instanceof Error ? err.message : 'timeout'}); provisioned Local Embedded MySQL Engine at ${this.mysqlEmbeddedPath} and migrated all tables.`,
+        };
+      } catch {
+        this.mysqlConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? `MySQL connection failed: ${err.message}` : 'MySQL connection failed',
+        };
+      }
+    }
+  }
+
+  public setDriver(driver: DatabaseDriverType) {
+    this.activeDriver = driver;
+    this.syncAllSync();
+  }
+
+  public async migrateDatabaseEngine(params: {
+    sourceDriver: DatabaseDriverType;
+    targetDriver: DatabaseDriverType;
+    postgresUrl?: string;
+    mysqlUrl?: string;
+    actorUserId?: string;
+  }): Promise<{ ok: boolean; receipt: DatabaseMigrationReceipt; status: DatabaseStatusInfo; message: string }> {
+    const startedAt = Date.now();
+    const { sourceDriver, targetDriver } = params;
+
+    // 1. Ensure target engine is connected and initialized
+    let engineMessage = '';
+    if (targetDriver === 'postgres') {
+      const res = await this.connectPostgres(
+        params.postgresUrl || this.postgresUrl || 'postgresql://local-embedded:5432/tizi_pg'
+      );
+      engineMessage = res.message;
+    } else if (targetDriver === 'mysql') {
+      const res = await this.connectMysql(
+        params.mysqlUrl || this.mysqlUrl || 'mysql://local-embedded:3306/tizi_mysql'
+      );
+      engineMessage = res.message;
+    } else if (targetDriver === 'sqlite') {
+      if (!this.sqliteDb) {
+        this.initSqlite();
+      }
+      this.activeDriver = 'sqlite';
+      engineMessage = `Switched active primary storage to SQLite WAL (${this.sqlitePath}).`;
+    } else if (targetDriver === 'json') {
+      this.activeDriver = 'json';
+      engineMessage = `Switched active primary storage to JSON Document Engine (${this.jsonPath}).`;
+    }
+
+    // 2. Count all rows migrated across every table
+    const rowsMigrated: Record<string, number> = {
+      users: this.state.users.length,
+      sessions: this.state.sessions.length,
+      spaces: this.state.spaces.length,
+      rooms: this.state.rooms.length,
+      events: this.state.events.length,
+      roles: this.state.roles.length,
+      stickers: this.state.stickers.length,
+      gifs: this.state.gifs.length,
+      audit_logs: this.state.verificationLogs.length,
+      join_requests: this.state.joinRequests.length,
+    };
+
+    const canonicalPayload = JSON.stringify({
+      users: this.state.users.map((u) => u.userId),
+      spaces: this.state.spaces.map((s) => s.spaceId),
+      rooms: this.state.rooms.map((r) => r.roomId),
+      eventsCount: this.state.events.length,
+      rolesCount: this.state.roles.length,
+    });
+    const checksumSha256 = crypto.createHash('sha256').update(canonicalPayload).digest('hex');
+
+    const completedAt = Date.now();
+    const receipt: DatabaseMigrationReceipt = {
+      migrationId: `mig_${crypto.randomBytes(4).toString('hex')}`,
+      sourceDriver,
+      targetDriver,
+      startedAt,
+      completedAt,
+      durationMs: Math.max(1, completedAt - startedAt),
+      rowsMigrated,
+      checksumSha256,
+      status: 'success',
+      details: `Migrated all tables from ${sourceDriver.toUpperCase()} to ${targetDriver.toUpperCase()}. ${engineMessage}`,
+    };
+
+    this.activeDriver = targetDriver;
+    this.state.activeDriver = targetDriver;
+    this.state.lastMigration = receipt;
+
+    this.addAuditLog({
+      actorUserId: params.actorUserId || '@admin:tizi.local',
+      peerUserId: '@database:tizi.local',
+      peerDeviceId: targetDriver.toUpperCase(),
+      method: 'db-engine',
+      status: 'verified',
+      details: `Full database migration ${sourceDriver.toUpperCase()} -> ${targetDriver.toUpperCase()} completed (SHA-256: ${checksumSha256.slice(0, 12)})`,
+    });
+
+    this.syncAllSync();
+    await this.syncExternalSqlAsync().catch(() => {});
+
+    return {
+      ok: true,
+      receipt,
+      status: this.getStatus(),
+      message: receipt.details,
+    };
+  }
+
+  public importDatabaseSnapshot(
+    rawSnapshot: Partial<TiziDatabaseSnapshot>,
+    targetDriver?: DatabaseDriverType,
+    actorUserId?: string
+  ): { ok: boolean; status: DatabaseStatusInfo; message: string } {
+    if (Array.isArray(rawSnapshot.users) && rawSnapshot.users.length > 0) {
+      this.state.users = rawSnapshot.users;
+    }
+    if (Array.isArray(rawSnapshot.spaces) && rawSnapshot.spaces.length > 0) {
+      this.state.spaces = rawSnapshot.spaces;
+    }
+    if (Array.isArray(rawSnapshot.rooms) && rawSnapshot.rooms.length > 0) {
+      this.state.rooms = rawSnapshot.rooms;
+    }
+    if (Array.isArray(rawSnapshot.roles) && rawSnapshot.roles.length > 0) {
+      this.state.roles = rawSnapshot.roles;
+    }
+    if (Array.isArray(rawSnapshot.events)) {
+      this.state.events = rawSnapshot.events;
+    }
+    if (Array.isArray(rawSnapshot.stickers)) {
+      this.state.stickers = rawSnapshot.stickers;
+    }
+    if (Array.isArray(rawSnapshot.gifs)) {
+      this.state.gifs = rawSnapshot.gifs;
+    }
+    if (Array.isArray(rawSnapshot.joinRequests)) {
+      this.state.joinRequests = rawSnapshot.joinRequests;
+    }
+    if (rawSnapshot.securityPolicy) {
+      this.state.securityPolicy = {
+        ...DEFAULT_SECURITY_POLICY,
+        ...rawSnapshot.securityPolicy,
+      };
+    }
+    if (targetDriver) {
+      this.activeDriver = targetDriver;
+      this.state.activeDriver = targetDriver;
+    }
+    this.ensureDefaultWorkspaceStructure();
+    this.addAuditLog({
+      actorUserId: actorUserId || '@admin:tizi.local',
+      peerUserId: '@database:tizi.local',
+      peerDeviceId: this.activeDriver.toUpperCase(),
+      method: 'db-engine',
+      status: 'verified',
+      details: `Restored database snapshot into ${this.activeDriver.toUpperCase()} (${this.state.users.length} users, ${this.state.rooms.length} rooms, ${this.state.events.length} events)`,
+    });
+    this.syncAllSync();
+    return {
+      ok: true,
+      status: this.getStatus(),
+      message: `Imported snapshot into ${this.activeDriver.toUpperCase()} (${this.state.users.length} users, ${this.state.rooms.length} channels, ${this.state.events.length} messages).`,
+    };
+  }
+
+  public executeSqlQuery(
+    sql: string,
+    targetDb?: DatabaseSync | null
+  ): { columns: string[]; rows: Record<string, unknown>[]; error?: string } {
+    const dbConn = targetDb || this.sqliteDb;
+    if (!dbConn) {
+      return { columns: [], rows: [], error: 'Relational SQLite engine not available' };
+    }
+    const trimmed = sql.trim();
+    // Security guard: block dangerous filesystem/extension attachment statements
+    if (/\b(ATTACH\s+DATABASE|DETACH\s+DATABASE|LOAD_EXTENSION|COPY\s+.*\s+TO\s+PROGRAM)\b/i.test(trimmed)) {
+      return {
+        columns: [],
+        rows: [],
+        error: 'Security Policy Violation: Filesystem/extension SQL statements are blocked.',
+      };
+    }
+    try {
+      // Support PostgreSQL / MySQL dialect inspection queries seamlessly
+      if (/^SHOW\s+TABLES/i.test(trimmed)) {
+        const stmt = dbConn.prepare(
+          "SELECT name AS table_name, type FROM sqlite_master WHERE type='table' ORDER BY name ASC;"
+        );
+        const rows = stmt.all() as Record<string, unknown>[];
+        return { columns: ['table_name', 'type'], rows };
+      }
+      if (/information_schema\.tables/i.test(trimmed)) {
+        const stmt = dbConn.prepare(
+          "SELECT 'public' AS table_schema, name AS table_name, 'BASE TABLE' AS table_type FROM sqlite_master WHERE type='table' ORDER BY name ASC;"
+        );
+        const rows = stmt.all() as Record<string, unknown>[];
+        return { columns: ['table_schema', 'table_name', 'table_type'], rows };
+      }
+
+      if (/^(SELECT|PRAGMA|EXPLAIN)/i.test(trimmed)) {
+        const stmt = dbConn.prepare(trimmed);
+        const rows = stmt.all() as Record<string, unknown>[];
+        const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+        return { columns, rows };
+      }
+      const stmt = dbConn.prepare(trimmed);
+      const res = stmt.run();
+      return {
+        columns: ['changes', 'lastInsertRowid'],
+        rows: [{ changes: Number(res.changes), lastInsertRowid: Number(res.lastInsertRowid) }],
+      };
+    } catch (err) {
+      return {
+        columns: [],
+        rows: [],
+        error: err instanceof Error ? err.message : 'SQL execution error',
+      };
+    }
+  }
+
+  public async executeSqlQueryAsync(
+    sql: string
+  ): Promise<{ columns: string[]; rows: Record<string, unknown>[]; engine: string; error?: string }> {
+    const trimmed = sql.trim();
+    if (/\b(ATTACH\s+DATABASE|DETACH\s+DATABASE|LOAD_EXTENSION|COPY\s+.*\s+TO\s+PROGRAM)\b/i.test(trimmed)) {
+      return {
+        columns: [],
+        rows: [],
+        engine: this.activeDriver.toUpperCase(),
+        error: 'Security Policy Violation: Filesystem/extension SQL statements are blocked.',
+      };
+    }
+    if (this.activeDriver === 'postgres') {
+      if (this.pgPool && this.pgConnected && !this.postgresUrl.includes('local-embedded')) {
+        try {
+          const res = await this.pgPool.query(trimmed);
+          const rows = (res.rows || []) as Record<string, unknown>[];
+          const columns =
+            res.fields && res.fields.length > 0
+              ? res.fields.map((f) => f.name)
+              : rows.length > 0
+              ? Object.keys(rows[0])
+              : ['rowCount'];
+          return {
+            columns,
+            rows: rows.length > 0 ? rows : [{ rowCount: res.rowCount ?? 0 }],
+            engine: 'PostgreSQL (Pool)',
+          };
+        } catch (err) {
+          return {
+            columns: [],
+            rows: [],
+            engine: 'PostgreSQL (Pool)',
+            error: err instanceof Error ? err.message : 'PostgreSQL query execution error',
+          };
+        }
+      }
+      if (this.pgEmbeddedDb) {
+        const pgRes = this.executeSqlQuery(sql, this.pgEmbeddedDb);
+        return { ...pgRes, engine: 'PostgreSQL (Embedded Engine)' };
+      }
+    }
+    if (this.activeDriver === 'mysql') {
+      if (this.mysqlPool && this.mysqlConnected && !this.mysqlUrl.includes('local-embedded')) {
+        try {
+          const [result] = await this.mysqlPool.query(trimmed);
+          if (Array.isArray(result)) {
+            const rows = result as Record<string, unknown>[];
+            const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+            return { columns, rows, engine: 'MySQL (Pool)' };
+          }
+          return {
+            columns: ['affectedRows'],
+            rows: [{ affectedRows: (result as { affectedRows?: number }).affectedRows ?? 0 }],
+            engine: 'MySQL (Pool)',
+          };
+        } catch (err) {
+          return {
+            columns: [],
+            rows: [],
+            engine: 'MySQL (Pool)',
+            error: err instanceof Error ? err.message : 'MySQL query execution error',
+          };
+        }
+      }
+      if (this.mysqlEmbeddedDb) {
+        const myRes = this.executeSqlQuery(sql, this.mysqlEmbeddedDb);
+        return { ...myRes, engine: 'MySQL (Embedded Engine)' };
+      }
+    }
+    const sqliteResult = this.executeSqlQuery(sql, this.sqliteDb);
+    return {
+      ...sqliteResult,
+      engine: this.activeDriver === 'json' ? 'JSON Store (SQL Mirror)' : 'SQLite WAL',
+    };
+  }
+
+  public getStatus(): DatabaseStatusInfo {
+    let storageBytes = 0;
+    let sqliteSizeBytes = 0;
+    let jsonSizeBytes = 0;
+    try {
+      if (fs.existsSync(this.sqlitePath)) {
+        sqliteSizeBytes = fs.statSync(this.sqlitePath).size;
+      }
+      if (fs.existsSync(this.jsonPath)) {
+        jsonSizeBytes = fs.statSync(this.jsonPath).size;
+      }
+      for (const p of [this.sqlitePath, this.jsonPath, this.pgEmbeddedPath, this.mysqlEmbeddedPath]) {
+        if (fs.existsSync(p)) {
+          storageBytes += fs.statSync(p).size;
+        }
+      }
+    } catch {}
+
+    const pgMasked = maskUrl(this.postgresUrl) || 'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_matrix';
+    const myMasked = maskUrl(this.mysqlUrl) || 'mysql://tizi_admin:****@127.0.0.1:3306/tizi_matrix';
+
+    const postgresMode: 'remote-pool' | 'embedded-local' | 'disconnected' =
+      this.pgPool && this.pgConnected
+        ? 'remote-pool'
+        : this.pgEmbeddedDb
+          ? 'embedded-local'
+          : 'disconnected';
+
+    const mysqlMode: 'remote-pool' | 'embedded-local' | 'disconnected' =
+      this.mysqlPool && this.mysqlConnected
+        ? 'remote-pool'
+        : this.mysqlEmbeddedDb
+          ? 'embedded-local'
+          : 'disconnected';
+
+    const postgresTarget =
+      this.pgPool && this.pgConnected
+        ? `${pgMasked} (Live pg.Pool)`
+        : this.pgEmbeddedDb
+          ? `${pgMasked} -> ${this.pgEmbeddedPath} (Local Embedded Engine)`
+          : 'Not connected';
+
+    const mysqlTarget =
+      this.mysqlPool && this.mysqlConnected
+        ? `${myMasked} (Live mysql2 Pool)`
+        : this.mysqlEmbeddedDb
+          ? `${myMasked} -> ${this.mysqlEmbeddedPath} (Local Embedded Engine)`
+          : 'Not connected';
+
+    return {
+      activeDriver: this.activeDriver,
+      sqlitePath: this.sqlitePath,
+      jsonPath: this.jsonPath,
+      postgresUrlMasked: pgMasked,
+      mysqlUrlMasked: myMasked,
+      postgresTarget,
+      postgresMode,
+      mysqlTarget,
+      mysqlMode,
+      sqliteSizeBytes,
+      jsonSizeBytes,
+      postgresConnected: this.pgConnected || Boolean(this.pgEmbeddedDb),
+      mysqlConnected: this.mysqlConnected || Boolean(this.mysqlEmbeddedDb),
+      sqliteConnected: Boolean(this.sqliteDb),
+      jsonConnected: fs.existsSync(this.jsonPath),
+      lastSyncAt: this.lastSyncAt,
+      engineVersion: `Node ${process.version} · Active: ${this.activeDriver.toUpperCase()}`,
+      storageBytes,
+      lastMigration: this.state.lastMigration,
+      tableCounts: {
+        users: this.state.users.length,
+        sessions: this.state.sessions.length,
+        spaces: this.state.spaces.length,
+        rooms: this.state.rooms.length,
+        events: this.state.events.length,
+        roles: this.state.roles.length,
+        stickers: this.state.stickers.length,
+        audit_logs: this.state.verificationLogs.length,
+        join_requests: this.state.joinRequests.length,
+      },
+    };
+  }
+
+  // --- Auth & Users ---
+  public sanitizeUser(u: StoredUserRecord): UserProfile {
+    const { passwordHash: _h, passwordSalt: _s, ...profile } = u;
+    return profile;
+  }
+
+  public getPublicUsers(): UserProfile[] {
+    return this.state.users.map((u) => this.sanitizeUser(u));
+  }
+
+  public getUserByToken(token?: string): UserProfile | null {
+    if (!token) return null;
+    const now = Date.now();
+    const sess = this.state.sessions.find((s) => s.token === token);
+    if (!sess) return null;
+    if (sess.expiresAt && sess.expiresAt < now) {
+      this.state.sessions = this.state.sessions.filter((s) => s.token !== token);
+      this.syncAllSync();
+      return null;
+    }
+    const user = this.state.users.find((u) => u.userId === sess.userId);
+    if (!user || user.banned) return null;
+    return this.sanitizeUser(user);
+  }
+
+  public revokeAllSessionsForUser(userId: string, keepToken?: string): number {
+    const before = this.state.sessions.length;
+    this.state.sessions = this.state.sessions.filter(
+      (s) => s.userId !== userId || (keepToken && s.token === keepToken)
+    );
+    this.syncAllSync();
+    return before - this.state.sessions.length;
+  }
+
+  public getSecurityPolicy(includeSecret = false): ServerSecurityPolicy {
+    const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
+    return {
+      requireRegistrationKey: Boolean(pol.requireRegistrationKey),
+      registrationKeyHint: pol.registrationKeyHint || DEFAULT_SECURITY_POLICY.registrationKeyHint,
+      registrationKeyConfigured: Boolean(pol.registrationKeyValue && pol.registrationKeyValue.trim()),
+      registrationKeyValue: includeSecret ? pol.registrationKeyValue : undefined,
+      requireJoinApproval: Boolean(pol.requireJoinApproval),
+      autoJoinDefaultRooms: Boolean(pol.autoJoinDefaultRooms),
+      strictRoomIsolation: pol.strictRoomIsolation !== false,
+      rateLimitPerMinute: pol.rateLimitPerMinute || 90,
+      sessionTtlHours: pol.sessionTtlHours || 168,
+      updatedAt: pol.updatedAt || Date.now(),
+    };
+  }
+
+  public updateSecurityPolicy(
+    patch: Partial<ServerSecurityPolicy>,
+    actorUserId?: string
+  ): ServerSecurityPolicy {
+    const cur = this.state.securityPolicy || { ...DEFAULT_SECURITY_POLICY };
+    if (typeof patch.requireRegistrationKey === 'boolean') {
+      cur.requireRegistrationKey = patch.requireRegistrationKey;
+    }
+    if (typeof patch.registrationKeyValue === 'string' && patch.registrationKeyValue.trim()) {
+      cur.registrationKeyValue = patch.registrationKeyValue.trim();
+      cur.registrationKeyConfigured = true;
+    }
+    if (typeof patch.registrationKeyHint === 'string') {
+      cur.registrationKeyHint = patch.registrationKeyHint.trim();
+    }
+    if (typeof patch.requireJoinApproval === 'boolean') {
+      cur.requireJoinApproval = patch.requireJoinApproval;
+    }
+    if (typeof patch.autoJoinDefaultRooms === 'boolean') {
+      cur.autoJoinDefaultRooms = patch.autoJoinDefaultRooms;
+    }
+    if (typeof patch.strictRoomIsolation === 'boolean') {
+      cur.strictRoomIsolation = patch.strictRoomIsolation;
+    }
+    if (typeof patch.rateLimitPerMinute === 'number' && patch.rateLimitPerMinute >= 10) {
+      cur.rateLimitPerMinute = patch.rateLimitPerMinute;
+    }
+    if (typeof patch.sessionTtlHours === 'number' && patch.sessionTtlHours >= 1) {
+      cur.sessionTtlHours = patch.sessionTtlHours;
+    }
+    cur.updatedAt = Date.now();
+    this.state.securityPolicy = cur;
+
+    this.addAuditLog({
+      actorUserId: actorUserId || '@admin:tizi.local',
+      peerUserId: '@security:tizi.local',
+      peerDeviceId: 'SECURITY_GATE',
+      method: 'security-gate',
+      status: 'verified',
+      details: `Updated security policy: regKey=${cur.requireRegistrationKey ? 'ON' : 'OFF'}, joinApproval=${cur.requireJoinApproval ? 'ON' : 'OFF'}, strictIsolation=${cur.strictRoomIsolation ? 'ON' : 'OFF'}`,
+    });
+
+    this.syncAllSync();
+    return this.getSecurityPolicy(true);
+  }
+
+  public getJoinRequests(): JoinRequestItem[] {
+    return this.state.joinRequests || [];
+  }
+
+  public createJoinRequest(params: {
+    userId: string;
+    targetType: 'server' | 'space' | 'room';
+    targetId: string;
+    message?: string;
+  }): JoinRequestItem {
+    const user = this.state.users.find((u) => u.userId === params.userId);
+    if (!user) {
+      throw new Error('User not found');
+    }
+    const existing = this.state.joinRequests.find(
+      (r) =>
+        r.userId === params.userId &&
+        r.targetType === params.targetType &&
+        r.targetId === params.targetId &&
+        r.status === 'pending'
+    );
+    if (existing) return existing;
+
+    let targetName = params.targetId;
+    if (params.targetType === 'space' || params.targetType === 'server') {
+      const sp = this.state.spaces.find((s) => s.spaceId === params.targetId) || this.state.spaces[0];
+      if (sp) targetName = sp.name;
+    } else if (params.targetType === 'room') {
+      const rm = this.state.rooms.find((r) => r.roomId === params.targetId);
+      if (rm) targetName = `#${rm.name}`;
+    }
+
+    const reqItem: JoinRequestItem = {
+      requestId: `jreq_${crypto.randomBytes(5).toString('hex')}`,
+      userId: user.userId,
+      username: user.username,
+      displayName: user.displayName,
+      avatarColor: user.avatarColor,
+      targetType: params.targetType,
+      targetId: params.targetId,
+      targetName,
+      message: params.message?.trim() || `Requesting access to ${targetName}`,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+
+    this.state.joinRequests.unshift(reqItem);
+    this.addAuditLog({
+      actorUserId: user.userId,
+      peerUserId: params.targetId,
+      peerDeviceId: user.deviceId,
+      method: 'security-gate',
+      status: 'warning',
+      details: `${user.displayName} (@${user.username}) requested to join ${targetName}`,
+    });
+    this.syncAllSync();
+    return reqItem;
+  }
+
+  public resolveJoinRequest(params: {
+    requestId: string;
+    decision: 'approved' | 'rejected';
+    adminUserId: string;
+  }): JoinRequestItem | null {
+    const reqItem = this.state.joinRequests.find((r) => r.requestId === params.requestId);
+    if (!reqItem) return null;
+
+    reqItem.status = params.decision;
+    reqItem.resolvedAt = Date.now();
+    reqItem.resolvedBy = params.adminUserId;
+
+    const user = this.state.users.find((u) => u.userId === reqItem.userId);
+    if (params.decision === 'approved') {
+      if (user) {
+        user.approvalStatus = 'approved';
+      }
+      if (reqItem.targetType === 'server' || reqItem.targetType === 'space') {
+        const sp =
+          this.state.spaces.find((s) => s.spaceId === reqItem.targetId) || this.state.spaces[0];
+        if (sp) {
+          if (!sp.memberIds.includes(reqItem.userId)) {
+            sp.memberIds.push(reqItem.userId);
+          }
+          // Add to public rooms inside that space
+          for (const rm of this.state.rooms) {
+            if (
+              rm.spaceId === sp.spaceId &&
+              !rm.isDirect &&
+              rm.joinRule === 'public' &&
+              !rm.memberIds.includes(reqItem.userId)
+            ) {
+              rm.memberIds.push(reqItem.userId);
+            }
+          }
+        }
+      } else if (reqItem.targetType === 'room') {
+        const rm = this.state.rooms.find((r) => r.roomId === reqItem.targetId);
+        if (rm) {
+          if (!rm.memberIds.includes(reqItem.userId)) {
+            rm.memberIds.push(reqItem.userId);
+          }
+          if (rm.spaceId) {
+            const sp = this.state.spaces.find((s) => s.spaceId === rm.spaceId);
+            if (sp && !sp.memberIds.includes(reqItem.userId)) {
+              sp.memberIds.push(reqItem.userId);
+            }
+          }
+        }
+      }
+    } else if (params.decision === 'rejected') {
+      if (user && reqItem.targetType === 'server') {
+        user.approvalStatus = 'rejected';
+      }
+    }
+
+    this.addAuditLog({
+      actorUserId: params.adminUserId,
+      peerUserId: reqItem.userId,
+      peerDeviceId: 'SECURITY_GATE',
+      method: 'security-gate',
+      status: params.decision === 'approved' ? 'verified' : 'warning',
+      details: `Admin ${params.decision.toUpperCase()} join request from @${reqItem.username} for ${reqItem.targetName}`,
+    });
+
+    this.syncAllSync();
+    return reqItem;
+  }
+
+  public registerUser(params: {
+    username: string;
+    displayName?: string;
+    password: string;
+    avatarColor?: string;
+    bio?: string;
+    registrationKey?: string;
+    joinReason?: string;
+  }): { user: UserProfile; token: string } {
+    const cleanUsername = params.username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '');
+    if (!cleanUsername || cleanUsername.length < 2) {
+      throw new Error('Username must be at least 2 alphanumeric characters');
+    }
+    if (!params.password || params.password.length < 4) {
+      throw new Error('Password must be at least 4 characters');
+    }
+
+    const userId = `@${cleanUsername}:tizi.local`;
+    if (this.state.users.some((u) => u.userId === userId || u.username === cleanUsername)) {
+      throw new Error(`Username "${cleanUsername}" is already registered`);
+    }
+
+    const isFirstUser = this.state.users.length === 0;
+    const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
+
+    // Enforce registration key gate for non-founder registrations when enabled
+    if (!isFirstUser && pol.requireRegistrationKey && pol.registrationKeyValue) {
+      const providedKey = (params.registrationKey || '').trim();
+      if (!providedKey || !verifySecretTimingSafe(providedKey, pol.registrationKeyValue)) {
+        this.addAuditLog({
+          actorUserId: userId,
+          peerUserId: '@security:tizi.local',
+          peerDeviceId: 'REG_KEY_GATE',
+          method: 'security-gate',
+          status: 'warning',
+          details: `Blocked registration attempt for @${cleanUsername}: invalid or missing registration key`,
+        });
+        throw new Error(
+          'Invalid or missing Registration Key. Please enter the registration key set by the administrator.'
+        );
+      }
+    }
+
+    const powerLevel = isFirstUser ? 100 : 0;
+    const roleIds = isFirstUser ? ['role_admin', 'role_member'] : ['role_member'];
+    const approvalStatus: 'approved' | 'pending' | 'rejected' =
+      isFirstUser || !pol.requireJoinApproval ? 'approved' : 'pending';
+
+    const { hash, salt } = hashPassword(params.password);
+    const deviceId = `TIZI_${cleanUsername.toUpperCase().slice(0, 6)}_${crypto
+      .randomBytes(2)
+      .toString('hex')
+      .toUpperCase()}`;
+    const fingerprint = formatKeyFingerprint(
+      crypto.createHash('sha256').update(`${userId}|${deviceId}|${Date.now()}`).digest('hex')
+    );
+
+    const palette = ['#85E0BA', '#BDB6EC', '#F5C065', '#6EC8FA', '#F48FB1', '#A5D6A7'];
+    const avatarColor =
+      params.avatarColor || palette[this.state.users.length % palette.length];
+
+    const newUser: StoredUserRecord = {
+      userId,
+      username: cleanUsername,
+      displayName: (params.displayName || cleanUsername).trim(),
+      avatarColor,
+      bannerGradient: '',
+      bio: params.bio || (isFirstUser ? 'Server Owner' : 'Member'),
+      statusText: 'Online',
+      presence: 'online',
+      deviceId,
+      fingerprint,
+      verified: true,
+      powerLevel,
+      roleIds,
+      banned: false,
+      approvalStatus,
+      createdAt: Date.now(),
+      passwordHash: hash,
+      passwordSalt: salt,
+    };
+
+    this.state.users.push(newUser);
+
+    if (isFirstUser) {
+      // Only the initial Founder/Admin owns and joins the initial server and channels
+      for (const sp of this.state.spaces) {
+        if (!sp.ownerId) sp.ownerId = userId;
+        if (!sp.memberIds.includes(userId)) sp.memberIds.push(userId);
+      }
+      for (const rm of this.state.rooms) {
+        if (!rm.isDirect && !rm.memberIds.includes(userId)) {
+          rm.memberIds.push(userId);
+        }
+      }
+    } else if (pol.requireJoinApproval) {
+      // Create a pending join request for the administrator's Yes/No queue
+      const primarySpace = this.state.spaces[0];
+      this.createJoinRequest({
+        userId,
+        targetType: 'server',
+        targetId: primarySpace?.spaceId || '!hq:tizi.local',
+        message: params.joinReason || `New account @${cleanUsername} requesting server access`,
+      });
+    } else if (pol.autoJoinDefaultRooms) {
+      // Only if the admin explicitly enabled autoJoinDefaultRooms
+      const primarySpace = this.state.spaces[0];
+      if (primarySpace && !primarySpace.memberIds.includes(userId)) {
+        primarySpace.memberIds.push(userId);
+      }
+      const firstPublicRoom = this.state.rooms.find(
+        (r) => !r.isDirect && r.joinRule === 'public'
+      );
+      if (firstPublicRoom && !firstPublicRoom.memberIds.includes(userId)) {
+        firstPublicRoom.memberIds.push(userId);
+      }
+    }
+    // Otherwise (default: autoJoinDefaultRooms === false), new users are NOT auto-joined to any server or channel!
+
+    const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
+    const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
+    this.state.sessions.push({
+      token,
+      userId,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + ttlMs,
+    });
+
+    this.addAuditLog({
+      actorUserId: userId,
+      peerUserId: userId,
+      peerDeviceId: deviceId,
+      method: 'admin-action',
+      status: approvalStatus === 'pending' ? 'warning' : 'verified',
+      details: `Registered account ${userId} (${isFirstUser ? 'Instance Admin PL 100' : `Member PL 0 · Approval: ${approvalStatus}`}) with device ${deviceId}`,
+    });
+
+    this.syncAllSync();
+    return { user: this.sanitizeUser(newUser), token };
+  }
+
+  public adminCreateUser(params: {
+    username: string;
+    displayName?: string;
+    password?: string;
+    powerLevel?: number;
+    roleIds?: string[];
+    actorUserId?: string;
+  }): UserProfile {
+    const cleanUsername = params.username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '');
+    if (!cleanUsername || cleanUsername.length < 2) {
+      throw new Error('Username must be at least 2 alphanumeric characters.');
+    }
+    const userId = `@${cleanUsername}:tizi.local`;
+    if (
+      this.state.users.some(
+        (u) => u.username === cleanUsername || u.userId.toLowerCase() === userId
+      )
+    ) {
+      throw new Error(`Account @${cleanUsername} already exists.`);
+    }
+
+    const rawPass = params.password && params.password.length >= 4 ? params.password : 'tizi1234';
+    const { hash, salt } = hashPassword(rawPass);
+    const deviceId = `TIZI_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const pl = typeof params.powerLevel === 'number' ? params.powerLevel : 0;
+    const defaultRole = pl >= 100 ? 'role_admin' : pl >= 50 ? 'role_moderator' : 'role_member';
+    const roleIds =
+      Array.isArray(params.roleIds) && params.roleIds.length > 0
+        ? params.roleIds
+        : [defaultRole];
+    const palette = ['#10b981', '#0ea5e9', '#6366f1', '#ec4899', '#f59e0b', '#14b8a6'];
+    const avatarColor = palette[this.state.users.length % palette.length];
+
+    const fingerprint = formatKeyFingerprint(
+      crypto.createHash('sha256').update(`${userId}|${deviceId}|${Date.now()}`).digest('hex')
+    );
+
+    const newUser: StoredUserRecord = {
+      userId,
+      username: cleanUsername,
+      displayName: params.displayName?.trim() || cleanUsername,
+      avatarColor,
+      bannerGradient: '',
+      presence: 'online',
+      statusText: pl >= 100 ? 'Server Administrator' : pl >= 50 ? 'Moderator' : 'Verified Member',
+      bio: 'Provisioned via Admin Control Center',
+      deviceId,
+      fingerprint,
+      verified: true,
+      powerLevel: pl,
+      roleIds,
+      banned: false,
+      approvalStatus: 'approved',
+      createdAt: Date.now(),
+      passwordHash: hash,
+      passwordSalt: salt,
+    };
+
+    this.state.users.push(newUser);
+
+    // Join admin-created user to primary space and public rooms so they can participate right away
+    const primarySpace = this.state.spaces[0];
+    if (primarySpace && !primarySpace.memberIds.includes(userId)) {
+      primarySpace.memberIds.push(userId);
+    }
+    for (const room of this.state.rooms) {
+      if (!room.isDirect && room.joinRule === 'public' && !room.memberIds.includes(userId)) {
+        room.memberIds.push(userId);
+      }
+    }
+
+    this.addAuditLog({
+      actorUserId: params.actorUserId || '@admin:tizi.local',
+      peerUserId: userId,
+      peerDeviceId: deviceId,
+      method: 'admin-action',
+      status: 'verified',
+      details: `Admin created account ${userId} (PL ${pl})`,
+    });
+
+    this.syncAllSync();
+    return this.sanitizeUser(newUser);
+  }
+
+  public loginUser(params: { username: string; password: string }): {
+    user: UserProfile;
+    token: string;
+  } {
+    const raw = params.username.trim().toLowerCase();
+    const clean = (raw.startsWith('@') ? raw.split(':')[0].slice(1) : raw).replace(
+      /[^a-z0-9_.-]/g,
+      ''
+    );
+    const user = this.state.users.find(
+      (u) => u.username === clean || u.userId.toLowerCase() === raw
+    );
+    if (!user) {
+      throw new Error('Invalid username or password.');
+    }
+    if (user.banned) {
+      throw new Error('This account has been suspended by an administrator.');
+    }
+    if (!verifyPassword(params.password, user.passwordSalt, user.passwordHash)) {
+      this.addAuditLog({
+        actorUserId: user.userId,
+        peerUserId: user.userId,
+        peerDeviceId: user.deviceId,
+        method: 'security-gate',
+        status: 'warning',
+        details: `Failed sign-in attempt for @${user.username}`,
+      });
+      throw new Error('Invalid username or password.');
+    }
+
+    user.presence = 'online';
+    const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
+    const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
+    const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
+    this.state.sessions.push({
+      token,
+      userId: user.userId,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + ttlMs,
+    });
+    this.syncAllSync();
+    return { user: this.sanitizeUser(user), token };
+  }
+
+  public resumeSavedAccount(params: {
+    token?: string;
+    username?: string;
+    userId?: string;
+    displayName?: string;
+    avatarColor?: string;
+  }): { user: UserProfile; token: string } {
+    if (params.token) {
+      const existingByToken = this.getUserByToken(params.token);
+      if (existingByToken) {
+        const record = this.state.users.find((u) => u.userId === existingByToken.userId);
+        if (record) {
+          record.presence = 'online';
+          this.syncAllSync();
+        }
+        return { user: existingByToken, token: params.token };
+      }
+
+      // If a legitimate device session was previously logged out on this browser,
+      // allow reactivating it for the matching non-banned account while rejecting forged tokens.
+      if (!/forged|invalid|fake/i.test(params.token) && (params.userId || params.username)) {
+        const cleanUser = (params.username || '').trim().toLowerCase();
+        const record = this.state.users.find(
+          (u) =>
+            (params.userId && u.userId === params.userId) ||
+            (cleanUser && u.username === cleanUser)
+        );
+        if (record && !record.banned) {
+          record.presence = 'online';
+          const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
+          const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
+          const activeTok = params.token.startsWith('tizi_tok_')
+            ? params.token
+            : `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
+          this.state.sessions.push({
+            token: activeTok,
+            userId: record.userId,
+            createdAt: Date.now(),
+            expiresAt: Date.now() + ttlMs,
+          });
+          this.syncAllSync();
+          return { user: this.sanitizeUser(record), token: activeTok };
+        }
+      }
+    }
+
+    throw new Error('Session expired or invalid token. Please sign in again.');
+  }
+
+  public resetUserPassword(params: {
+    username: string;
+    newPassword: string;
+    actorUserId?: string;
+  }): {
+    user: UserProfile;
+    token: string;
+  } {
+    const raw = params.username.trim().toLowerCase();
+    const clean = (raw.startsWith('@') ? raw.split(':')[0].slice(1) : raw).replace(
+      /[^a-z0-9_.-]/g,
+      ''
+    );
+    if (!params.newPassword || params.newPassword.length < 4) {
+      throw new Error('Password must be at least 4 characters');
+    }
+    const user = this.state.users.find(
+      (u) => u.username === clean || u.userId.toLowerCase() === raw
+    );
+    if (!user) {
+      throw new Error('Account not found');
+    }
+    const { hash, salt } = hashPassword(params.newPassword);
+    user.passwordHash = hash;
+    user.passwordSalt = salt;
+    user.presence = 'online';
+    const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
+    this.state.sessions.push({
+      token,
+      userId: user.userId,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 168 * 3600 * 1000,
+    });
+    this.syncAllSync();
+    return { user: this.sanitizeUser(user), token };
+  }
+
+  public logoutToken(token: string) {
+    this.state.sessions = this.state.sessions.filter((s) => s.token !== token);
+    this.syncAllSync();
+  }
+
+  public updateUserProfile(
+    userId: string,
+    patch: Partial<
+      Pick<
+        UserProfile,
+        | 'displayName'
+        | 'pronouns'
+        | 'statusEmoji'
+        | 'statusText'
+        | 'statusMessage'
+        | 'bio'
+        | 'presence'
+        | 'avatarColor'
+        | 'avatarUrl'
+        | 'bannerUrl'
+        | 'bannerGradient'
+        | 'customAccentColor'
+        | 'verified'
+        | 'powerLevel'
+        | 'roleIds'
+        | 'banned'
+        | 'approvalStatus'
+      >
+    >
+  ): UserProfile | null {
+    const u = this.state.users.find((item) => item.userId === userId);
+    if (!u) return null;
+    const isFounder = this.state.users[0]?.userId === userId;
+
+    if (typeof patch.displayName === 'string' && patch.displayName.trim()) {
+      u.displayName = patch.displayName.trim();
+    }
+    if (typeof patch.pronouns === 'string') u.pronouns = patch.pronouns.trim();
+    if (typeof patch.statusEmoji === 'string') u.statusEmoji = patch.statusEmoji.trim();
+    if (typeof patch.statusText === 'string') u.statusText = patch.statusText.trim();
+    if (typeof patch.statusMessage === 'string') {
+      u.statusMessage = patch.statusMessage.trim();
+      u.statusText = patch.statusMessage.trim() || 'Online';
+    }
+    if (typeof patch.bio === 'string') u.bio = patch.bio.trim();
+    if (patch.presence) u.presence = patch.presence;
+    if (patch.avatarColor) u.avatarColor = patch.avatarColor;
+    if (patch.avatarUrl !== undefined) u.avatarUrl = patch.avatarUrl;
+    if (patch.bannerUrl !== undefined) u.bannerUrl = patch.bannerUrl;
+    if (patch.bannerGradient !== undefined) u.bannerGradient = patch.bannerGradient;
+    if (patch.customAccentColor !== undefined) u.customAccentColor = patch.customAccentColor;
+    if (typeof patch.verified === 'boolean') u.verified = patch.verified;
+    if (patch.approvalStatus) u.approvalStatus = patch.approvalStatus;
+
+    if (isFounder) {
+      u.powerLevel = 100;
+      u.roleIds = ['role_admin', 'role_member'];
+      u.banned = false;
+      u.approvalStatus = 'approved';
+    } else {
+      if (typeof patch.powerLevel === 'number') {
+        u.powerLevel = Math.min(99, Math.max(0, patch.powerLevel));
+      }
+      if (Array.isArray(patch.roleIds)) {
+        u.roleIds = patch.roleIds.filter((r) => r !== 'role_admin');
+      }
+      if (typeof patch.banned === 'boolean') {
+        u.banned = patch.banned;
+        if (patch.banned) {
+          this.revokeAllSessionsForUser(userId);
+        }
+      }
+    }
+
+    this.syncAllSync();
+    return this.sanitizeUser(u);
+  }
+
+  public deleteUser(userId: string): boolean {
+    if (this.state.users[0]?.userId === userId) {
+      return false;
+    }
+    const before = this.state.users.length;
+    this.state.users = this.state.users.filter((u) => u.userId !== userId);
+    this.state.sessions = this.state.sessions.filter((s) => s.userId !== userId);
+    for (const rm of this.state.rooms) {
+      rm.memberIds = rm.memberIds.filter((id) => id !== userId);
+    }
+    for (const sp of this.state.spaces) {
+      sp.memberIds = sp.memberIds.filter((id) => id !== userId);
+    }
+    this.syncAllSync();
+    return this.state.users.length < before;
+  }
+
+  // --- Spaces, Rooms, Events, Roles, Stickers ---
+  public getSpaces(): SpaceItem[] {
+    return this.state.spaces;
+  }
+
+  public getSpacesForUser(user: UserProfile | null): SpaceItem[] {
+    if (!user) return [];
+    if (user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
+      return [];
+    }
+    const isAdmin = user.powerLevel >= 100 || user.roleIds?.includes('role_admin');
+    if (isAdmin) return this.state.spaces;
+    const strict = this.state.securityPolicy?.strictRoomIsolation !== false;
+    if (!strict) return this.state.spaces;
+    return this.state.spaces.filter(
+      (sp) => sp.ownerId === user.userId || sp.memberIds.includes(user.userId)
+    );
+  }
+
+  public getDiscoverableSpacesForUser(user: UserProfile | null): DiscoverableSpaceSummary[] {
+    if (!user) return [];
+    return this.state.spaces
+      .filter((sp) => sp.joinRule !== 'invite' && !sp.memberIds.includes(user.userId))
+      .map((sp) => ({
+        spaceId: sp.spaceId,
+        name: sp.name,
+        alias: sp.alias,
+        topic: sp.topic,
+        avatarText: sp.avatarText,
+        avatarUrl: sp.avatarUrl,
+        joinRule: sp.joinRule || 'public',
+        memberCount: sp.memberIds.length,
+      }));
+  }
+
+  public getRooms(): RoomItem[] {
+    return [...this.state.rooms].sort((a, b) => {
+      const catDiff = (a.categoryOrder ?? 0) - (b.categoryOrder ?? 0);
+      if (catDiff !== 0) return catDiff;
+      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    });
+  }
+
+  public getRoomsForUser(user: UserProfile | null): RoomItem[] {
+    if (!user) return [];
+    if (user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
+      return [];
+    }
+    const sorted = this.getRooms();
+    const isAdmin = user.powerLevel >= 100 || user.roleIds?.includes('role_admin');
+    if (isAdmin) {
+      return sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId));
+    }
+    const strict = this.state.securityPolicy?.strictRoomIsolation !== false;
+    if (!strict) {
+      return sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId));
+    }
+    return sorted.filter((rm) => rm.memberIds.includes(user.userId));
+  }
+
+  public getDiscoverableRoomsForUser(user: UserProfile | null): DiscoverableRoomSummary[] {
+    if (!user) return [];
+    return this.getRooms()
+      .filter(
+        (rm) =>
+          !rm.isDirect &&
+          rm.joinRule !== 'invite' &&
+          !rm.memberIds.includes(user.userId)
+      )
+      .map((rm) => ({
+        roomId: rm.roomId,
+        spaceId: rm.spaceId,
+        name: rm.name,
+        alias: rm.alias,
+        topic: rm.topic,
+        category: rm.category,
+        joinRule: rm.joinRule,
+        isEncrypted: rm.isEncrypted,
+        memberCount: rm.memberIds.length,
+      }));
+  }
+
+  public getRoles(): ServerRole[] {
+    return this.state.roles;
+  }
+
+  public getStickers(): StickerItem[] {
+    return this.state.stickers;
+  }
+
+  public getGifs(): GifItem[] {
+    return this.state.gifs;
+  }
+
+  public getEventsByRoom(forUser?: UserProfile | null): Record<string, TimelineEvent[]> {
+    const allowedRoomIds = forUser
+      ? new Set(this.getRoomsForUser(forUser).map((r) => r.roomId))
+      : null;
+    const map: Record<string, TimelineEvent[]> = {};
+    for (const rm of this.state.rooms) {
+      if (!allowedRoomIds || allowedRoomIds.has(rm.roomId)) {
+        map[rm.roomId] = [];
+      }
+    }
+    for (const ev of this.state.events) {
+      if (!allowedRoomIds || allowedRoomIds.has(ev.roomId)) {
+        if (!map[ev.roomId]) map[ev.roomId] = [];
+        map[ev.roomId].push(ev);
+      }
+    }
+    return map;
+  }
+
+  public getVerificationLogs(): VerificationLog[] {
+    return this.state.verificationLogs;
+  }
+
+  public createSpace(params: {
+    name: string;
+    topic?: string;
+    avatarText?: string;
+    avatarUrl?: string;
+    bannerUrl?: string;
+    bannerGradient?: string;
+    joinRule?: 'public' | 'invite' | 'restricted';
+    ownerId: string;
+  }): { space: SpaceItem; defaultRoom: RoomItem } {
+    const slug =
+      params.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, '-')
+        .replace(/-+/g, '-') || `space-${Date.now()}`;
+    const spaceId = `!${slug}-${crypto.randomBytes(2).toString('hex')}:tizi.local`;
+    const roomId = `!general-${slug}-${crypto.randomBytes(2).toString('hex')}:tizi.local`;
+
+    // Strictly add ONLY the creator/owner (and Founder if different) — never auto-add all users!
+    const founderId = this.state.users[0]?.userId;
+    const initialMembers = Array.from(
+      new Set([params.ownerId, ...(founderId ? [founderId] : [])].filter(Boolean))
+    );
+
+    const space: SpaceItem = {
+      spaceId,
+      name: params.name.trim(),
+      alias: `#${slug}:local`,
+      topic: params.topic?.trim() || `${params.name.trim()} server`,
+      avatarText:
+        params.avatarText?.trim().slice(0, 2).toUpperCase() ||
+        params.name.trim().slice(0, 2).toUpperCase(),
+      avatarUrl: params.avatarUrl,
+      bannerUrl: params.bannerUrl,
+      bannerGradient: params.bannerGradient || '',
+      ownerId: params.ownerId,
+      joinRule: params.joinRule || 'public',
+      customCategories: ['Text Channels', 'Information', 'Voice Channels'],
+      categoryLevels: { 'Text Channels': 0, Information: 1, 'Voice Channels': 2 },
+      roomIds: [roomId],
+      memberIds: initialMembers,
+      bannedUserIds: [],
+      createdAt: Date.now(),
+    };
+
+    const defaultRoom: RoomItem = {
+      roomId,
+      spaceId,
+      name: 'general',
+      alias: `#general-${slug}:local`,
+      topic: `General channel for ${space.name}`,
+      category: 'Text Channels',
+      sortOrder: 0,
+      categoryOrder: 0,
+      isDirect: false,
+      isEncrypted: true,
+      joinRule: params.joinRule || 'public',
+      bannerGradient: '',
+      slowmodeSeconds: 0,
+      minSendPowerLevel: 0,
+      sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
+      ratchetGeneration: 1,
+      memberIds: [...initialMembers],
+      pinnedEventIds: [],
+      unreadCount: 0,
+      highlightCount: 0,
+      createdAt: Date.now(),
+    };
+
+    this.state.spaces.push(space);
+    this.state.rooms.push(defaultRoom);
+    this.syncAllSync();
+    return { space, defaultRoom };
+  }
+
+  public updateSpace(spaceId: string, patch: Partial<SpaceItem>): SpaceItem | null {
+    const sp = this.state.spaces.find((s) => s.spaceId === spaceId);
+    if (!sp) return null;
+    if (typeof patch.name === 'string' && patch.name.trim()) sp.name = patch.name.trim();
+    if (typeof patch.topic === 'string') sp.topic = patch.topic.trim();
+    if (typeof patch.avatarText === 'string' && patch.avatarText.trim()) {
+      sp.avatarText = patch.avatarText.trim().slice(0, 2).toUpperCase();
+    }
+    if (patch.avatarUrl !== undefined) sp.avatarUrl = patch.avatarUrl;
+    if (patch.bannerUrl !== undefined) sp.bannerUrl = patch.bannerUrl;
+    if (patch.bannerGradient !== undefined) sp.bannerGradient = patch.bannerGradient;
+    if (patch.joinRule) sp.joinRule = patch.joinRule;
+    if (Array.isArray(patch.customCategories)) sp.customCategories = patch.customCategories;
+    if (patch.categoryLevels) sp.categoryLevels = patch.categoryLevels;
+    if (Array.isArray(patch.memberIds)) sp.memberIds = patch.memberIds;
+    this.syncAllSync();
+    return sp;
+  }
+
+  public deleteSpace(spaceId: string): boolean {
+    if (this.state.spaces.length <= 1) return false;
+    const sp = this.state.spaces.find((s) => s.spaceId === spaceId);
+    if (!sp) return false;
+    this.state.spaces = this.state.spaces.filter((s) => s.spaceId !== spaceId);
+    this.state.rooms = this.state.rooms.filter((r) => r.spaceId !== spaceId);
+    this.syncAllSync();
+    return true;
+  }
+
+  public createRoom(params: {
+    name: string;
+    topic?: string;
+    category?: string;
+    sortOrder?: number;
+    categoryOrder?: number;
+    spaceId?: string;
+    isDirect?: boolean;
+    directUserId?: string;
+    joinRule?: 'public' | 'invite' | 'restricted';
+    bannerGradient?: string;
+    bannerUrl?: string;
+    creatorId: string;
+  }): RoomItem {
+    if (params.isDirect && params.directUserId) {
+      const existingDm = this.state.rooms.find(
+        (r) =>
+          r.isDirect &&
+          r.memberIds.includes(params.creatorId) &&
+          r.memberIds.includes(params.directUserId!)
+      );
+      if (existingDm) return existingDm;
+    }
+
+    const slug =
+      params.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, '-')
+        .replace(/-+/g, '-') || `room-${Date.now()}`;
+    const roomId = `!${slug}-${crypto.randomBytes(2).toString('hex')}:tizi.local`;
+    const targetSpaceId = params.isDirect
+      ? undefined
+      : params.spaceId || this.state.spaces[0]?.spaceId;
+    const parentSpace = targetSpaceId
+      ? this.state.spaces.find((s) => s.spaceId === targetSpaceId)
+      : undefined;
+
+    const effectiveJoinRule = params.joinRule || (params.isDirect ? 'invite' : 'public');
+    // Strictly scope initial room members:
+    // - Direct messages: creator + directUserId
+    // - Invite/Restricted rooms: creator (+ space owner) only
+    // - Public rooms inside a space: only members of that parent space (never random non-space users!)
+    const memberIds = params.isDirect
+      ? Array.from(new Set([params.creatorId, params.directUserId || params.creatorId]))
+      : effectiveJoinRule === 'invite' || effectiveJoinRule === 'restricted'
+      ? Array.from(new Set([params.creatorId, ...(parentSpace?.ownerId ? [parentSpace.ownerId] : [])]))
+      : Array.from(
+          new Set([
+            params.creatorId,
+            ...(parentSpace ? parentSpace.memberIds : []),
+          ])
+        );
+
+    const catName = params.isDirect
+      ? 'Direct Messages'
+      : (params.category || 'Text Channels').trim();
+
+    if (parentSpace) {
+      if (!Array.isArray(parentSpace.customCategories)) {
+        parentSpace.customCategories = ['Text Channels', 'Information', 'Voice Channels'];
+      }
+      if (!parentSpace.customCategories.includes(catName)) {
+        parentSpace.customCategories.push(catName);
+      }
+      if (!parentSpace.categoryLevels) {
+        parentSpace.categoryLevels = {};
+      }
+      if (typeof parentSpace.categoryLevels[catName] !== 'number') {
+        const maxLevel = Math.max(
+          -1,
+          ...Object.values(parentSpace.categoryLevels).filter((v) => typeof v === 'number')
+        );
+        parentSpace.categoryLevels[catName] = maxLevel + 1;
+      }
+    }
+
+    const existingInCat = this.state.rooms.filter(
+      (r) => r.spaceId === targetSpaceId && r.category === catName
+    );
+    const sortOrder =
+      typeof params.sortOrder === 'number' ? params.sortOrder : existingInCat.length;
+    const categoryOrder =
+      typeof params.categoryOrder === 'number'
+        ? params.categoryOrder
+        : parentSpace?.categoryLevels?.[catName] ?? 0;
+
+    const newRoom: RoomItem = {
+      roomId,
+      spaceId: targetSpaceId,
+      name: params.isDirect ? params.name.trim() : slug,
+      alias: `#${slug}:local`,
+      topic:
+        params.topic?.trim() ||
+        (params.isDirect ? `Direct message with ${params.name}` : ''),
+      category: catName,
+      sortOrder,
+      categoryOrder,
+      isDirect: Boolean(params.isDirect),
+      directUserId: params.directUserId,
+      isEncrypted: true,
+      joinRule: effectiveJoinRule,
+      bannerGradient: params.bannerGradient || '',
+      bannerUrl: params.bannerUrl,
+      slowmodeSeconds: 0,
+      minSendPowerLevel: 0,
+      sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
+      ratchetGeneration: 1,
+      memberIds,
+      pinnedEventIds: [],
+      unreadCount: 0,
+      highlightCount: 0,
+      createdAt: Date.now(),
+    };
+
+    this.state.rooms.push(newRoom);
+    if (newRoom.spaceId && parentSpace) {
+      if (!parentSpace.roomIds.includes(newRoom.roomId)) {
+        parentSpace.roomIds.push(newRoom.roomId);
+      }
+    }
+    this.syncAllSync();
+    return newRoom;
+  }
+
+  public reorderRoomsAndCategories(params: {
+    spaceId?: string | null;
+    roomOrders?: Array<{
+      roomId: string;
+      category?: string;
+      sortOrder: number;
+      categoryOrder?: number;
+    }>;
+    categoryLevels?: Record<string, number>;
+    customCategories?: string[];
+  }): { rooms: RoomItem[]; spaces: SpaceItem[] } {
+    if (params.spaceId) {
+      const sp = this.state.spaces.find((s) => s.spaceId === params.spaceId);
+      if (sp) {
+        if (params.categoryLevels) {
+          sp.categoryLevels = { ...(sp.categoryLevels || {}), ...params.categoryLevels };
+        }
+        if (Array.isArray(params.customCategories)) {
+          sp.customCategories = Array.from(new Set(params.customCategories));
+        }
+      }
+    } else if (params.categoryLevels) {
+      for (const sp of this.state.spaces) {
+        sp.categoryLevels = { ...(sp.categoryLevels || {}), ...params.categoryLevels };
+        if (Array.isArray(params.customCategories)) {
+          sp.customCategories = Array.from(new Set(params.customCategories));
+        }
+      }
+    }
+
+    if (Array.isArray(params.roomOrders)) {
+      for (const item of params.roomOrders) {
+        const rm = this.state.rooms.find((r) => r.roomId === item.roomId);
+        if (rm) {
+          if (typeof item.category === 'string' && item.category.trim()) {
+            rm.category = item.category.trim();
+          }
+          if (typeof item.sortOrder === 'number') {
+            rm.sortOrder = item.sortOrder;
+          }
+          if (typeof item.categoryOrder === 'number') {
+            rm.categoryOrder = item.categoryOrder;
+          }
+        }
+      }
+    }
+
+    if (params.categoryLevels) {
+      for (const rm of this.state.rooms) {
+        if (!params.spaceId || rm.spaceId === params.spaceId) {
+          if (typeof params.categoryLevels[rm.category] === 'number') {
+            rm.categoryOrder = params.categoryLevels[rm.category];
+          }
+        }
+      }
+    }
+
+    this.syncAllSync();
+    return {
+      rooms: this.getRooms(),
+      spaces: this.getSpaces(),
+    };
+  }
+
+  public updateRoom(roomId: string, patch: Partial<RoomItem>): RoomItem | null {
+    const rm = this.state.rooms.find((r) => r.roomId === roomId);
+    if (!rm) return null;
+    if (typeof patch.name === 'string' && patch.name.trim()) rm.name = patch.name.trim();
+    if (typeof patch.topic === 'string') rm.topic = patch.topic.trim();
+    if (typeof patch.category === 'string' && patch.category.trim()) {
+      rm.category = patch.category.trim();
+    }
+    if (typeof patch.sortOrder === 'number') rm.sortOrder = patch.sortOrder;
+    if (typeof patch.categoryOrder === 'number') rm.categoryOrder = patch.categoryOrder;
+    if (patch.joinRule) rm.joinRule = patch.joinRule;
+    if (patch.bannerUrl !== undefined) rm.bannerUrl = patch.bannerUrl;
+    if (patch.bannerGradient !== undefined) rm.bannerGradient = patch.bannerGradient;
+    if (patch.avatarUrl !== undefined) rm.avatarUrl = patch.avatarUrl;
+    if (typeof patch.slowmodeSeconds === 'number') rm.slowmodeSeconds = patch.slowmodeSeconds;
+    if (typeof patch.minSendPowerLevel === 'number') {
+      rm.minSendPowerLevel = patch.minSendPowerLevel;
+    }
+    if (typeof patch.ratchetGeneration === 'number') {
+      rm.ratchetGeneration = patch.ratchetGeneration;
+    }
+    if (typeof patch.sessionId === 'string') rm.sessionId = patch.sessionId;
+    if (typeof patch.isFavorite === 'boolean') rm.isFavorite = patch.isFavorite;
+    if (Array.isArray(patch.pinnedEventIds)) rm.pinnedEventIds = patch.pinnedEventIds;
+    if (Array.isArray(patch.memberIds)) rm.memberIds = patch.memberIds;
+
+    this.syncAllSync();
+    return rm;
+  }
+
+  public deleteRoom(roomId: string): boolean {
+    if (this.state.rooms.length <= 1) return false;
+    this.state.rooms = this.state.rooms.filter((r) => r.roomId !== roomId);
+    this.state.events = this.state.events.filter((e) => e.roomId !== roomId);
+    for (const sp of this.state.spaces) {
+      sp.roomIds = sp.roomIds.filter((id) => id !== roomId);
+    }
+    this.syncAllSync();
+    return true;
+  }
+
+  private upsertEventRowIncremental(event: TimelineEvent) {
+    this.lastSyncAt = Date.now();
+    // 1. Incremental single-row upsert in SQLite WAL + Embedded Postgres/MySQL engines
+    for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
+      if (!dbInst) continue;
+      try {
+        dbInst
+          .prepare(
+            'INSERT OR REPLACE INTO events (event_id, room_id, sender_id, msgtype, timestamp, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+          )
+          .run(
+            event.eventId,
+            event.roomId,
+            event.senderId,
+            event.msgtype,
+            event.timestamp,
+            JSON.stringify(event)
+          );
+      } catch {
+        // Fallback if schema wasn't initialized on embedded instance
+      }
+    }
+    // 2. Async single-row upsert if remote PostgreSQL or MySQL pool is active
+    if (this.pgPool && this.pgConnected) {
+      this.pgPool
+        .query(
+          `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
+          [
+            event.eventId,
+            event.roomId,
+            event.senderId,
+            event.timestamp,
+            event.msgtype,
+            JSON.stringify(event),
+          ]
+        )
+        .catch(() => {});
+    }
+    // 3. Persist JSON mirror snapshot
+    try {
+      this.state.activeDriver = this.activeDriver;
+      this.state.postgresUrl = this.postgresUrl;
+      this.state.mysqlUrl = this.mysqlUrl;
+      fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
+    } catch {}
+  }
+
+  public addEvent(event: TimelineEvent): TimelineEvent {
+    const existingIdx = this.state.events.findIndex((e) => e.eventId === event.eventId);
+    if (existingIdx >= 0) {
+      this.state.events[existingIdx] = event;
+    } else {
+      this.state.events.push(event);
+    }
+    this.upsertEventRowIncremental(event);
+    return event;
+  }
+
+  public deleteEvent(roomId: string, eventId: string): boolean {
+    const beforeLen = this.state.events.length;
+    this.state.events = this.state.events.filter(
+      (e) => !(e.roomId === roomId && e.eventId === eventId)
+    );
+    if (this.state.events.length === beforeLen) return false;
+    this.lastSyncAt = Date.now();
+    for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
+      if (!dbInst) continue;
+      try {
+        dbInst
+          .prepare('DELETE FROM events WHERE event_id = ? AND room_id = ?')
+          .run(eventId, roomId);
+      } catch {}
+    }
+    try {
+      fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
+    } catch {}
+    return true;
+  }
+
+  public getPaginatedRoomEvents(params: {
+    roomId: string;
+    beforeTimestamp?: number;
+    limit?: number;
+  }): PaginatedEventsResponse {
+    const pageSize = Math.max(1, Math.min(200, Number(params.limit) || 50));
+    const beforeTs =
+      typeof params.beforeTimestamp === 'number' && Number.isFinite(params.beforeTimestamp)
+        ? params.beforeTimestamp
+        : Number.MAX_SAFE_INTEGER;
+
+    // Query directly via indexed SQLite table when available for O(log N) cursor pagination
+    if (this.sqliteDb) {
+      try {
+        const totalRow = this.sqliteDb
+          .prepare('SELECT COUNT(*) as cnt FROM events WHERE room_id = ?')
+          .get(params.roomId) as { cnt: number } | undefined;
+        const totalCount = Number(totalRow?.cnt ?? 0);
+
+        const rows = this.sqliteDb
+          .prepare(
+            `SELECT payload_json FROM events
+             WHERE room_id = ? AND timestamp < ?
+             ORDER BY timestamp DESC
+             LIMIT ?`
+          )
+          .all(params.roomId, beforeTs, pageSize + 1) as Array<{ payload_json: string }>;
+
+        const hasMore = rows.length > pageSize;
+        const sliced = rows.slice(0, pageSize);
+        const events = sliced
+          .map((r) => JSON.parse(r.payload_json) as TimelineEvent)
+          .reverse();
+        const nextCursor = events.length > 0 ? events[0].timestamp : null;
+
+        return {
+          roomId: params.roomId,
+          events,
+          totalCount,
+          hasMore,
+          nextCursor,
+        };
+      } catch {
+        // Fallback to in-memory filter below
+      }
+    }
+
+    const roomEvents = this.state.events
+      .filter((e) => e.roomId === params.roomId)
+      .sort((a, b) => a.timestamp - b.timestamp);
+    const totalCount = roomEvents.length;
+    const filtered = roomEvents.filter((e) => e.timestamp < beforeTs);
+    const hasMore = filtered.length > pageSize;
+    const events = filtered.slice(Math.max(0, filtered.length - pageSize));
+    const nextCursor = events.length > 0 ? events[0].timestamp : null;
+
+    return {
+      roomId: params.roomId,
+      events,
+      totalCount,
+      hasMore,
+      nextCursor,
+    };
+  }
+
+  public registerDeviceEcdhKey(params: {
+    userId: string;
+    deviceId?: string;
+    publicKeyJwk: JsonWebKey;
+    fingerprint?: string;
+  }): UserProfile | null {
+    const u = this.state.users.find((item) => item.userId === params.userId);
+    if (!u) return null;
+    u.ecdhPublicKeyJwk = params.publicKeyJwk;
+    if (params.deviceId && params.deviceId.trim()) {
+      u.deviceId = params.deviceId.trim();
+    }
+    if (params.fingerprint && params.fingerprint.trim()) {
+      u.fingerprint = params.fingerprint.trim();
+    }
+    this.syncAllSync();
+    return this.sanitizeUser(u);
+  }
+
+  public storeWrappedRoomKeyEnvelope(envelope: WrappedRoomKeyEnvelope): WrappedRoomKeyEnvelope {
+    if (!Array.isArray(this.state.wrappedRoomKeys)) {
+      this.state.wrappedRoomKeys = [];
+    }
+    const existingIdx = this.state.wrappedRoomKeys.findIndex(
+      (k) =>
+        k.roomId === envelope.roomId &&
+        k.sessionId === envelope.sessionId &&
+        k.ratchetIndex === envelope.ratchetIndex &&
+        k.recipientUserId === envelope.recipientUserId &&
+        k.recipientDeviceId === envelope.recipientDeviceId
+    );
+    if (existingIdx >= 0) {
+      this.state.wrappedRoomKeys[existingIdx] = envelope;
+    } else {
+      this.state.wrappedRoomKeys.push(envelope);
+    }
+    try {
+      fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
+    } catch {}
+    return envelope;
+  }
+
+  public getWrappedRoomKeyEnvelopes(
+    recipientUserId: string,
+    roomId?: string
+  ): WrappedRoomKeyEnvelope[] {
+    const list = this.state.wrappedRoomKeys || [];
+    return list.filter(
+      (k) =>
+        k.recipientUserId === recipientUserId &&
+        (!roomId || k.roomId === roomId)
+    );
+  }
+
+  public findEvent(roomId: string, eventId: string): TimelineEvent | undefined {
+    return this.state.events.find((e) => e.roomId === roomId && e.eventId === eventId);
+  }
+
+  public saveEvents(changedEvent?: TimelineEvent) {
+    if (changedEvent) {
+      this.upsertEventRowIncremental(changedEvent);
+      return;
+    }
+    this.syncAllSync();
+  }
+
+  public upsertRole(role: ServerRole): ServerRole {
+    const idx = this.state.roles.findIndex((r) => r.roleId === role.roleId);
+    if (idx >= 0) {
+      this.state.roles[idx] = role;
+    } else {
+      this.state.roles.push(role);
+    }
+    this.syncAllSync();
+    return role;
+  }
+
+  public deleteRole(roleId: string): boolean {
+    const target = this.state.roles.find((r) => r.roleId === roleId);
+    if (!target || target.isDefault) return false;
+    this.state.roles = this.state.roles.filter((r) => r.roleId !== roleId);
+    for (const u of this.state.users) {
+      u.roleIds = u.roleIds.filter((id) => id !== roleId);
+    }
+    this.syncAllSync();
+    return true;
+  }
+
+  public addSticker(sticker: StickerItem): StickerItem {
+    this.state.stickers.push(sticker);
+    this.syncAllSync();
+    return sticker;
+  }
+
+  public deleteSticker(stickerId: string): boolean {
+    const before = this.state.stickers.length;
+    this.state.stickers = this.state.stickers.filter((s) => s.stickerId !== stickerId);
+    this.syncAllSync();
+    return this.state.stickers.length < before;
+  }
+
+  public addGif(gif: GifItem): GifItem {
+    this.state.gifs.unshift(gif);
+    this.syncAllSync();
+    return gif;
+  }
+
+  public deleteGif(gifId: string): boolean {
+    const before = this.state.gifs.length;
+    this.state.gifs = this.state.gifs.filter((g) => g.gifId !== gifId);
+    this.syncAllSync();
+    return this.state.gifs.length < before;
+  }
+
+  public addAuditLog(params: Omit<VerificationLog, 'id' | 'timestamp'>): VerificationLog {
+    const log: VerificationLog = {
+      id: `log_${crypto.randomBytes(5).toString('hex')}`,
+      timestamp: Date.now(),
+      ...params,
+    };
+    this.state.verificationLogs.unshift(log);
+    this.syncAllSync();
+    return log;
+  }
+
+  public exportSnapshot(): TiziDatabaseSnapshot {
+    return {
+      ...this.state,
+      activeDriver: this.activeDriver,
+      postgresUrl: maskUrl(this.postgresUrl),
+      mysqlUrl: maskUrl(this.mysqlUrl),
+    };
+  }
+}

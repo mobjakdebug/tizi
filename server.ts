@@ -1,0 +1,2204 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import crypto from 'crypto';
+import { WebSocketServer, WebSocket } from 'ws';
+import { createServer as createViteServer } from 'vite';
+import {
+  AttachmentMetadata,
+  BootstrapResponse,
+  CallParticipantState,
+  DatabaseDriverType,
+  EncryptedWirePayload,
+  GifItem,
+  PollData,
+  ServerRole,
+  StickerItem,
+  TimelineEvent,
+  UserProfile,
+} from './src/shared/types';
+import { computeEffectivePermissions } from './src/shared/mediaCatalog';
+import { TiziDatabase } from './src/server/db';
+
+const PORT = Number(process.env.PORT) || 3000;
+const db = new TiziDatabase();
+
+function extractToken(req: express.Request): string | undefined {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    return auth.slice(7).trim();
+  }
+  if (typeof req.query.token === 'string') {
+    return req.query.token;
+  }
+  return undefined;
+}
+
+const callsByRoom: Record<string, CallParticipantState[]> = {};
+
+// Sliding-window rate limiter per IP + endpoint bucket
+const rateBuckets = new Map<string, number[]>();
+function checkRateLimit(key: string, maxRequests: number, windowMs = 60000): boolean {
+  const now = Date.now();
+  const timestamps = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
+  if (timestamps.length >= maxRequests) {
+    rateBuckets.set(key, timestamps);
+    return false;
+  }
+  timestamps.push(now);
+  rateBuckets.set(key, timestamps);
+  return true;
+}
+
+export function sanitizeTextInput(raw?: string, maxLen = 4000): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/\bon\w+\s*=/gi, '')
+    .slice(0, maxLen)
+    .trim();
+}
+
+function buildBootstrap(token?: string): BootstrapResponse {
+  const currentUser = db.getUserByToken(token);
+  const isAdmin = Boolean(
+    currentUser && (currentUser.powerLevel >= 50 || currentUser.roleIds?.includes('role_admin'))
+  );
+  return {
+    authenticated: Boolean(currentUser),
+    currentUser,
+    users: db.getPublicUsers(),
+    spaces: currentUser ? db.getSpacesForUser(currentUser) : [],
+    rooms: currentUser ? db.getRoomsForUser(currentUser) : [],
+    roles: db.getRoles(),
+    stickers: db.getStickers(),
+    gifs: db.getGifs(),
+    eventsByRoom: currentUser ? db.getEventsByRoom(currentUser) : {},
+    callsByRoom,
+    verificationLogs: db.getVerificationLogs(),
+    dbStatus: db.getStatus(),
+    securityPolicy: db.getSecurityPolicy(isAdmin),
+    joinRequests: db.getJoinRequests(),
+    discoverableSpaces: currentUser ? db.getDiscoverableSpacesForUser(currentUser) : [],
+    discoverableRooms: currentUser ? db.getDiscoverableRoomsForUser(currentUser) : [],
+  };
+}
+
+async function startServer() {
+  process.on('uncaughtException', (err) => {
+    console.error('[tizi-server] Caught exception:', err?.message || err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[tizi-server] Caught unhandled rejection:', reason);
+  });
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Permissions-Policy', 'microphone=*, camera=*, display-capture=*');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-XSS-Protection', '0');
+    next();
+  });
+  app.use(express.json({ limit: '25mb' }));
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  function broadcast(payload: Record<string, unknown>) {
+    const raw = JSON.stringify(payload);
+    wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(raw);
+      }
+    });
+  }
+
+  wss.on('connection', (ws) => {
+    ws.send(
+      JSON.stringify({
+        type: 'hello',
+        serverVersion: 'tizi-node-e2ee/2.0.0',
+        cipherSuite: 'm.megolm.v1.aes-sha2 (WebCrypto AES-256-GCM)',
+        dbDriver: db.getStatus().activeDriver,
+        callsByRoom,
+        timestamp: Date.now(),
+      })
+    );
+
+    ws.on('message', (data) => {
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'typing') {
+          broadcast({
+            type: 'typing',
+            roomId: msg.roomId,
+            userId: msg.userId,
+            isTyping: Boolean(msg.isTyping),
+          });
+        } else if (msg.type === 'call_update' && msg.roomId && msg.userId) {
+          const list = callsByRoom[msg.roomId] || [];
+          const existing = list.find((p) => p.userId === msg.userId);
+          const nextParticipant: CallParticipantState = {
+            userId: msg.userId,
+            muted: Boolean(msg.muted),
+            deafened: Boolean(msg.deafened),
+            cameraOn: Boolean(msg.cameraOn),
+            screenSharing: Boolean(msg.screenSharing),
+            speaking: Boolean(msg.speaking),
+            joinedAt: existing?.joinedAt || Date.now(),
+          };
+          callsByRoom[msg.roomId] = existing
+            ? list.map((p) => (p.userId === msg.userId ? nextParticipant : p))
+            : [...list, nextParticipant];
+          broadcast({
+            type: 'call_updated',
+            roomId: msg.roomId,
+            participants: callsByRoom[msg.roomId],
+          });
+        } else if (msg.type === 'call_leave' && msg.roomId && msg.userId) {
+          const list = callsByRoom[msg.roomId] || [];
+          callsByRoom[msg.roomId] = list.filter((p) => p.userId !== msg.userId);
+          broadcast({
+            type: 'call_updated',
+            roomId: msg.roomId,
+            participants: callsByRoom[msg.roomId],
+          });
+        }
+      } catch {
+        // Ignore malformed WS frame
+      }
+    });
+  });
+
+  // --- Bootstrap & Call Endpoints ---
+  app.get('/api/bootstrap', (req, res) => {
+    const token = extractToken(req);
+    res.json(buildBootstrap(token));
+  });
+
+  app.post('/api/rooms/:roomId/call', (req, res) => {
+    const { roomId } = req.params;
+    const actor = db.getUserByToken(extractToken(req));
+    const { action, userId: bodyUserId, muted, deafened, cameraOn, screenSharing, speaking } =
+      req.body as {
+        action?: 'join_or_update' | 'leave';
+        userId?: string;
+        muted?: boolean;
+        deafened?: boolean;
+        cameraOn?: boolean;
+        screenSharing?: boolean;
+        speaking?: boolean;
+      };
+    const targetUserId = actor?.userId || bodyUserId;
+    if (!targetUserId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
+
+    const list = callsByRoom[roomId] || [];
+    if (action === 'leave') {
+      callsByRoom[roomId] = list.filter((p) => p.userId !== targetUserId);
+    } else {
+      const existing = list.find((p) => p.userId === targetUserId);
+      const nextParticipant: CallParticipantState = {
+        userId: targetUserId,
+        muted: muted !== undefined ? Boolean(muted) : existing?.muted ?? false,
+        deafened: deafened !== undefined ? Boolean(deafened) : existing?.deafened ?? false,
+        cameraOn: cameraOn !== undefined ? Boolean(cameraOn) : existing?.cameraOn ?? false,
+        screenSharing:
+          screenSharing !== undefined ? Boolean(screenSharing) : existing?.screenSharing ?? false,
+        speaking: speaking !== undefined ? Boolean(speaking) : existing?.speaking ?? false,
+        joinedAt: existing?.joinedAt || Date.now(),
+      };
+      callsByRoom[roomId] = existing
+        ? list.map((p) => (p.userId === targetUserId ? nextParticipant : p))
+        : [...list, nextParticipant];
+    }
+
+    broadcast({
+      type: 'call_updated',
+      roomId,
+      participants: callsByRoom[roomId],
+    });
+    res.json({ roomId, participants: callsByRoom[roomId] });
+  });
+
+  app.post('/api/rooms/call', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const {
+      roomId,
+      action,
+      userId: bodyUserId,
+      muted,
+      deafened,
+      cameraOn,
+      screenSharing,
+      speaking,
+    } = req.body as {
+      roomId?: string;
+      action?: 'join_or_update' | 'leave';
+      userId?: string;
+      muted?: boolean;
+      deafened?: boolean;
+      cameraOn?: boolean;
+      screenSharing?: boolean;
+      speaking?: boolean;
+    };
+    const targetUserId = actor?.userId || bodyUserId;
+    if (!roomId || !targetUserId) {
+      res.status(400).json({ error: 'roomId and userId are required' });
+      return;
+    }
+
+    const list = callsByRoom[roomId] || [];
+    if (action === 'leave') {
+      callsByRoom[roomId] = list.filter((p) => p.userId !== targetUserId);
+    } else {
+      const existing = list.find((p) => p.userId === targetUserId);
+      const nextParticipant: CallParticipantState = {
+        userId: targetUserId,
+        muted: muted !== undefined ? Boolean(muted) : existing?.muted ?? false,
+        deafened: deafened !== undefined ? Boolean(deafened) : existing?.deafened ?? false,
+        cameraOn: cameraOn !== undefined ? Boolean(cameraOn) : existing?.cameraOn ?? false,
+        screenSharing:
+          screenSharing !== undefined ? Boolean(screenSharing) : existing?.screenSharing ?? false,
+        speaking: speaking !== undefined ? Boolean(speaking) : existing?.speaking ?? false,
+        joinedAt: existing?.joinedAt || Date.now(),
+      };
+      callsByRoom[roomId] = existing
+        ? list.map((p) => (p.userId === targetUserId ? nextParticipant : p))
+        : [...list, nextParticipant];
+    }
+
+    broadcast({
+      type: 'call_updated',
+      roomId,
+      participants: callsByRoom[roomId],
+    });
+    res.json({ roomId, participants: callsByRoom[roomId] });
+  });
+
+  app.get('/api/auth/policy', (_req, res) => {
+    const policy = db.getSecurityPolicy(false);
+    res.json({
+      ...policy,
+      isFirstUser: db.getPublicUsers().length === 0,
+    });
+  });
+
+  app.post('/api/auth/register', (req, res) => {
+    const clientIp = req.ip || 'local';
+    const maxRate = db.getSecurityPolicy(false).rateLimitPerMinute || 90;
+    if (!checkRateLimit(`reg:${clientIp}`, Math.max(15, Math.floor(maxRate / 2)))) {
+      res.status(429).json({ error: 'Too many registration attempts. Please wait a moment.' });
+      return;
+    }
+    try {
+      const {
+        username,
+        displayName,
+        password,
+        avatarColor,
+        bio,
+        registrationKey,
+        joinReason,
+      } = req.body as {
+        username?: string;
+        displayName?: string;
+        password?: string;
+        avatarColor?: string;
+        bio?: string;
+        registrationKey?: string;
+        joinReason?: string;
+      };
+      const { user, token } = db.registerUser({
+        username: sanitizeTextInput(username, 64),
+        displayName: sanitizeTextInput(displayName, 80),
+        password: password || '',
+        avatarColor,
+        bio: sanitizeTextInput(bio, 300),
+        registrationKey: registrationKey?.trim(),
+        joinReason: sanitizeTextInput(joinReason, 300),
+      });
+      broadcast({
+        type: 'users_updated',
+        users: db.getPublicUsers(),
+        spaces: db.getSpaces(),
+        rooms: db.getRooms(),
+        joinRequests: db.getJoinRequests(),
+        verificationLogs: db.getVerificationLogs(),
+        dbStatus: db.getStatus(),
+      });
+      res.status(201).json({
+        user,
+        token,
+        bootstrap: buildBootstrap(token),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Registration failed',
+      });
+    }
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const clientIp = req.ip || 'local';
+    const maxRate = db.getSecurityPolicy(false).rateLimitPerMinute || 90;
+    if (!checkRateLimit(`login:${clientIp}`, maxRate)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
+      return;
+    }
+    try {
+      const { username, password } = req.body as {
+        username?: string;
+        password?: string;
+      };
+      const { user, token } = db.loginUser({
+        username: username || '',
+        password: password || '',
+      });
+      broadcast({
+        type: 'users_updated',
+        users: db.getPublicUsers(),
+        spaces: db.getSpaces(),
+        rooms: db.getRooms(),
+        joinRequests: db.getJoinRequests(),
+        verificationLogs: db.getVerificationLogs(),
+        dbStatus: db.getStatus(),
+      });
+      res.json({
+        user,
+        token,
+        bootstrap: buildBootstrap(token),
+      });
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Login failed',
+      });
+    }
+  });
+
+  app.post('/api/auth/resume', (req, res) => {
+    try {
+      const { token: bodyToken, username, userId, displayName, avatarColor } = req.body as {
+        token?: string;
+        username?: string;
+        userId?: string;
+        displayName?: string;
+        avatarColor?: string;
+      };
+      const headerToken = extractToken(req);
+      const { user, token } = db.resumeSavedAccount({
+        token: bodyToken || headerToken,
+        username,
+        userId,
+        displayName,
+        avatarColor,
+      });
+      broadcast({
+        type: 'users_updated',
+        users: db.getPublicUsers(),
+        spaces: db.getSpaces(),
+        rooms: db.getRooms(),
+        joinRequests: db.getJoinRequests(),
+        verificationLogs: db.getVerificationLogs(),
+        dbStatus: db.getStatus(),
+      });
+      res.json({
+        user,
+        token,
+        bootstrap: buildBootstrap(token),
+      });
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : 'Failed to resume saved session',
+      });
+    }
+  });
+
+  app.post('/api/auth/reset-password', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    try {
+      const { username, newPassword, registrationKey } = req.body as {
+        username?: string;
+        newPassword?: string;
+        registrationKey?: string;
+      };
+      const pol = db.getSecurityPolicy(true);
+      if (!actor && pol.requireRegistrationKey && pol.registrationKeyValue) {
+        if (!registrationKey || registrationKey.trim() !== pol.registrationKeyValue) {
+          res.status(401).json({
+            error: 'Registration Key is required by the administrator to reset passwords.',
+          });
+          return;
+        }
+      }
+      const targetUsername =
+        actor && actor.powerLevel < 100 ? actor.username : username || actor?.username || '';
+      const { user, token } = db.resetUserPassword({
+        username: targetUsername,
+        newPassword: newPassword || '',
+        actorUserId: actor?.userId || `@${targetUsername}:tizi.local`,
+      });
+      res.json({
+        user,
+        token,
+        bootstrap: buildBootstrap(token),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Password reset failed',
+      });
+    }
+  });
+
+  app.post('/api/auth/revoke-sessions', (req, res) => {
+    const token = extractToken(req);
+    const actor = db.getUserByToken(token);
+    if (!actor) {
+      res.status(401).json({ error: 'Not authenticated' });
+      return;
+    }
+    const targetUserId =
+      actor.powerLevel >= 100 && typeof req.body?.userId === 'string'
+        ? req.body.userId
+        : actor.userId;
+    const keepToken = targetUserId === actor.userId ? token : undefined;
+    const revokedCount = db.revokeAllSessionsForUser(targetUserId, keepToken);
+    res.json({ ok: true, revokedCount, dbStatus: db.getStatus() });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractToken(req);
+    if (token) {
+      db.logoutToken(token);
+    }
+    res.json({ ok: true });
+  });
+
+  // --- Spaces (Servers / Groups) ---
+  app.post('/api/spaces', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { name, topic, avatarText, avatarUrl, bannerUrl, bannerGradient } = req.body as {
+      name?: string;
+      topic?: string;
+      avatarText?: string;
+      avatarUrl?: string;
+      bannerUrl?: string;
+      bannerGradient?: string;
+    };
+    if (!name || !name.trim()) {
+      res.status(400).json({ error: 'Space name is required' });
+      return;
+    }
+    const { space, defaultRoom } = db.createSpace({
+      name,
+      topic,
+      avatarText,
+      avatarUrl,
+      bannerUrl,
+      bannerGradient,
+      ownerId: actor?.userId || '',
+    });
+    broadcast({
+      type: 'space_created',
+      space,
+      defaultRoom,
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    });
+    res.status(201).json({ space, defaultRoom });
+  });
+
+  app.patch('/api/spaces/:spaceId', (req, res) => {
+    const { spaceId } = req.params;
+    const updated = db.updateSpace(spaceId, req.body);
+    if (!updated) {
+      res.status(404).json({ error: 'Space not found' });
+      return;
+    }
+    broadcast({ type: 'space_updated', space: updated, spaces: db.getSpaces() });
+    res.json(updated);
+  });
+
+  app.delete('/api/spaces/:spaceId', (req, res) => {
+    const { spaceId } = req.params;
+    const ok = db.deleteSpace(spaceId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete the last remaining space' });
+      return;
+    }
+    broadcast({
+      type: 'spaces_updated',
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/spaces/update', (req, res) => {
+    const { spaceId, ...patch } = req.body as { spaceId?: string } & Record<string, unknown>;
+    if (!spaceId) {
+      res.status(400).json({ error: 'spaceId is required' });
+      return;
+    }
+    const updated = db.updateSpace(spaceId, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Space not found' });
+      return;
+    }
+    broadcast({ type: 'space_updated', space: updated, spaces: db.getSpaces() });
+    res.json(updated);
+  });
+
+  app.post('/api/spaces/delete', (req, res) => {
+    const { spaceId } = req.body as { spaceId?: string };
+    if (!spaceId) {
+      res.status(400).json({ error: 'spaceId is required' });
+      return;
+    }
+    const ok = db.deleteSpace(spaceId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete the last remaining space' });
+      return;
+    }
+    broadcast({
+      type: 'spaces_updated',
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({ ok: true, spaces: db.getSpaces(), rooms: db.getRooms() });
+  });
+
+  // --- Rooms & DMs ---
+  app.post('/api/rooms', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const {
+      name,
+      topic,
+      category,
+      sortOrder,
+      categoryOrder,
+      spaceId,
+      isDirect,
+      directUserId,
+      joinRule,
+      bannerGradient,
+      bannerUrl,
+    } = req.body as {
+      name?: string;
+      topic?: string;
+      category?: string;
+      sortOrder?: number;
+      categoryOrder?: number;
+      spaceId?: string;
+      isDirect?: boolean;
+      directUserId?: string;
+      joinRule?: 'public' | 'invite' | 'restricted';
+      bannerGradient?: string;
+      bannerUrl?: string;
+    };
+
+    if (!name || !name.trim()) {
+      res.status(400).json({ error: 'Room name is required' });
+      return;
+    }
+
+    const newRoom = db.createRoom({
+      name: sanitizeTextInput(name, 80),
+      topic: sanitizeTextInput(topic, 280),
+      category: sanitizeTextInput(category, 60) || 'Text Channels',
+      sortOrder: typeof sortOrder === 'number' ? sortOrder : undefined,
+      categoryOrder: typeof categoryOrder === 'number' ? categoryOrder : undefined,
+      spaceId,
+      isDirect,
+      directUserId,
+      joinRule,
+      bannerGradient,
+      bannerUrl,
+      creatorId: actor.userId,
+    });
+
+    broadcast({
+      type: 'room_created',
+      room: newRoom,
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    });
+    res.status(201).json(newRoom);
+  });
+
+  app.post('/api/rooms/reorder', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { spaceId, roomOrders, categoryLevels, customCategories } = req.body as {
+      spaceId?: string | null;
+      roomOrders?: Array<{
+        roomId: string;
+        category?: string;
+        sortOrder: number;
+        categoryOrder?: number;
+      }>;
+      categoryLevels?: Record<string, number>;
+      customCategories?: string[];
+    };
+    const result = db.reorderRoomsAndCategories({
+      spaceId,
+      roomOrders,
+      categoryLevels,
+      customCategories,
+    });
+    broadcast({
+      type: 'rooms_updated',
+      rooms: result.rooms,
+      spaces: result.spaces,
+      dbStatus: db.getStatus(),
+    });
+    res.json(result);
+  });
+
+  app.patch('/api/rooms/:roomId', (req, res) => {
+    const { roomId } = req.params;
+    const updated = db.updateRoom(roomId, req.body);
+    if (!updated) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    broadcast({ type: 'room_updated', room: updated, rooms: db.getRooms() });
+    res.json(updated);
+  });
+
+  app.delete('/api/rooms/:roomId', (req, res) => {
+    const { roomId } = req.params;
+    const ok = db.deleteRoom(roomId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete the last remaining room' });
+      return;
+    }
+    broadcast({
+      type: 'rooms_updated',
+      rooms: db.getRooms(),
+      spaces: db.getSpaces(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/rooms/update', (req, res) => {
+    const { roomId, ...patch } = req.body as { roomId?: string } & Record<string, unknown>;
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const updated = db.updateRoom(roomId, patch);
+    if (!updated) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    broadcast({ type: 'room_updated', room: updated, rooms: db.getRooms() });
+    res.json(updated);
+  });
+
+  app.post('/api/rooms/delete', (req, res) => {
+    const { roomId } = req.body as { roomId?: string };
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const ok = db.deleteRoom(roomId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete the last remaining room' });
+      return;
+    }
+    broadcast({
+      type: 'rooms_updated',
+      rooms: db.getRooms(),
+      spaces: db.getSpaces(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({ ok: true, rooms: db.getRooms(), spaces: db.getSpaces() });
+  });
+
+  // --- Timeline Events (Encrypted Messages, Stickers, GIFs, Files) ---
+  app.post('/api/rooms/:roomId/events', (req, res) => {
+    const { roomId } = req.params;
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    const {
+      senderId,
+      msgtype = 'm.text',
+      encryptedPayload,
+      plaintextFallback,
+      replyTo,
+      forwardedFrom,
+      pollData,
+      attachment,
+      stickerData,
+      gifData,
+    } = req.body as {
+      senderId?: string;
+      msgtype?: TimelineEvent['msgtype'];
+      encryptedPayload?: EncryptedWirePayload;
+      plaintextFallback?: string;
+      replyTo?: TimelineEvent['replyTo'];
+      forwardedFrom?: TimelineEvent['forwardedFrom'];
+      pollData?: PollData;
+      attachment?: AttachmentMetadata;
+      stickerData?: StickerItem;
+      gifData?: GifItem;
+    };
+
+    if (!encryptedPayload || !encryptedPayload.ciphertext || !encryptedPayload.iv) {
+      res.status(400).json({ error: 'Encrypted Megolm payload (ciphertext + iv) is required' });
+      return;
+    }
+
+    const resolvedSenderId =
+      actor?.userId || senderId || db.getPublicUsers()[0]?.userId || '@user:tizi.local';
+    const senderUser = db.getPublicUsers().find((u) => u.userId === resolvedSenderId);
+
+    if (senderUser) {
+      const perms = computeEffectivePermissions(
+        senderUser.powerLevel,
+        senderUser.roleIds || [],
+        db.getRoles()
+      );
+      if (!perms.sendMessages) {
+        res.status(403).json({ error: 'Your role does not permit sending messages.' });
+        return;
+      }
+      if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
+        res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
+        return;
+      }
+      if (
+        (msgtype === 'm.file' || msgtype === 'm.image' || msgtype === 'm.audio' || msgtype === 'm.video' || attachment) &&
+        !perms.attachFiles
+      ) {
+        res.status(403).json({ error: 'Your role does not permit uploading files or voice recordings.' });
+        return;
+      }
+      if (
+        typeof room.minSendPowerLevel === 'number' &&
+        senderUser.powerLevel < room.minSendPowerLevel
+      ) {
+        res.status(403).json({
+          error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
+        });
+        return;
+      }
+      if (
+        typeof room.slowmodeSeconds === 'number' &&
+        room.slowmodeSeconds > 0 &&
+        senderUser.powerLevel < 50
+      ) {
+        const roomEvents = db.getEventsByRoom()[roomId] || [];
+        const lastByUser = [...roomEvents]
+          .reverse()
+          .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
+        if (lastByUser) {
+          const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
+          if (elapsedSec < room.slowmodeSeconds) {
+            const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
+            res.status(429).json({
+              error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    const newEvent: TimelineEvent = {
+      eventId: `$ev_${crypto.randomBytes(6).toString('hex')}`,
+      roomId,
+      senderId: resolvedSenderId,
+      timestamp: Date.now(),
+      type: 'm.room.encrypted',
+      msgtype,
+      encryptedPayload,
+      plaintextFallback,
+      replyTo,
+      forwardedFrom,
+      pollData,
+      bookmarkedBy: [],
+      reactions: {},
+      attachment,
+      stickerData,
+      gifData,
+    };
+
+    db.addEvent(newEvent);
+    broadcast({ type: 'event_created', event: newEvent, dbStatus: db.getStatus() });
+    res.status(201).json(newEvent);
+  });
+
+  app.patch('/api/rooms/:roomId/events/:eventId', (req, res) => {
+    const { roomId, eventId } = req.params;
+    const target = db.findEvent(roomId, eventId);
+    if (!target) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    const {
+      encryptedPayload,
+      plaintextFallback,
+      reactionKey,
+      reactionUserId,
+      pollOptionId,
+      pollVoterId,
+      closePoll,
+      bookmarkUserId,
+    } = req.body as {
+      encryptedPayload?: EncryptedWirePayload;
+      plaintextFallback?: string;
+      reactionKey?: string;
+      reactionUserId?: string;
+      pollOptionId?: string;
+      pollVoterId?: string;
+      closePoll?: boolean;
+      bookmarkUserId?: string;
+    };
+
+    if (encryptedPayload && encryptedPayload.ciphertext) {
+      target.encryptedPayload = encryptedPayload;
+      if (typeof plaintextFallback === 'string') {
+        target.plaintextFallback = plaintextFallback;
+      }
+      target.editedAt = Date.now();
+    }
+
+    if (reactionKey && reactionUserId) {
+      const current = target.reactions[reactionKey] || [];
+      if (current.includes(reactionUserId)) {
+        target.reactions[reactionKey] = current.filter((u) => u !== reactionUserId);
+        if (target.reactions[reactionKey].length === 0) {
+          delete target.reactions[reactionKey];
+        }
+      } else {
+        target.reactions[reactionKey] = [...current, reactionUserId];
+      }
+    }
+
+    if (pollOptionId && target.pollData && !target.pollData.closed) {
+      const voter = pollVoterId || actor?.userId;
+      if (voter) {
+        const allowMultiple = Boolean(target.pollData.allowMultiple);
+        target.pollData.options = target.pollData.options.map((opt) => {
+          const hasVoted = opt.voterIds.includes(voter);
+          if (opt.id === pollOptionId) {
+            return {
+              ...opt,
+              voterIds: hasVoted
+                ? opt.voterIds.filter((id) => id !== voter)
+                : [...opt.voterIds, voter],
+            };
+          }
+          if (!allowMultiple && hasVoted) {
+            return {
+              ...opt,
+              voterIds: opt.voterIds.filter((id) => id !== voter),
+            };
+          }
+          return opt;
+        });
+      }
+    }
+
+    if (typeof closePoll === 'boolean' && target.pollData) {
+      target.pollData.closed = closePoll;
+    }
+
+    if (bookmarkUserId) {
+      const list = target.bookmarkedBy || [];
+      target.bookmarkedBy = list.includes(bookmarkUserId)
+        ? list.filter((u) => u !== bookmarkUserId)
+        : [...list, bookmarkUserId];
+    }
+
+    db.saveEvents(target);
+    broadcast({ type: 'event_updated', event: target });
+    res.json(target);
+  });
+
+  app.delete('/api/rooms/:roomId/events/:eventId', (req, res) => {
+    const { roomId, eventId } = req.params;
+    const target = db.findEvent(roomId, eventId);
+    if (!target) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    if (actor && target.senderId !== actor.userId) {
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (!perms.deleteOthersMessages) {
+        res.status(403).json({ error: 'Your role does not permit deleting messages from other members.' });
+        return;
+      }
+    }
+
+    target.redacted = true;
+    target.plaintextFallback = '[Message redacted]';
+    target.attachment = undefined;
+    target.stickerData = undefined;
+    target.gifData = undefined;
+    db.saveEvents(target);
+
+    broadcast({ type: 'event_updated', event: target });
+    res.json(target);
+  });
+
+  app.post('/api/rooms/:roomId/pin', (req, res) => {
+    const { roomId } = req.params;
+    const { eventId } = req.body as { eventId?: string };
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room || !eventId) {
+      res.status(404).json({ error: 'Room or eventId not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    if (actor) {
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (!perms.pinMessages) {
+        res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
+        return;
+      }
+    }
+
+    const pinned = room.pinnedEventIds.includes(eventId)
+      ? room.pinnedEventIds.filter((id) => id !== eventId)
+      : [...room.pinnedEventIds, eventId];
+
+    const updated = db.updateRoom(roomId, { pinnedEventIds: pinned });
+    broadcast({ type: 'room_updated', room: updated });
+    res.json(updated);
+  });
+
+  app.post('/api/rooms/:roomId/ratchet', (req, res) => {
+    const { roomId } = req.params;
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    const nextGen = room.ratchetGeneration + 1;
+    const nextSessionId = `megolm_${crypto.randomBytes(6).toString('hex')}`;
+    const updated = db.updateRoom(roomId, {
+      ratchetGeneration: nextGen,
+      sessionId: nextSessionId,
+    });
+
+    const logEntry = db.addAuditLog({
+      actorUserId: actor?.userId || '@admin:tizi.local',
+      peerUserId: roomId,
+      peerDeviceId: nextSessionId,
+      method: 'megolm-ratchet',
+      status: 'rotated',
+      details: `Rotated Megolm session key for #${room.name} to generation #${nextGen}`,
+    });
+
+    broadcast({ type: 'room_updated', room: updated, verificationLog: logEntry });
+    res.json({ room: updated, verificationLog: logEntry });
+  });
+
+  app.patch('/api/rooms/:roomId/topic', (req, res) => {
+    const { roomId } = req.params;
+    const { topic, name } = req.body as { topic?: string; name?: string };
+    const updated = db.updateRoom(roomId, { topic, name });
+    if (!updated) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    broadcast({ type: 'room_updated', room: updated });
+    res.json(updated);
+  });
+
+  app.post('/api/rooms/:roomId/join', (req, res) => {
+    const { roomId } = req.params;
+    const actor = db.getUserByToken(extractToken(req));
+    const { userId, message } = req.body as { userId?: string; message?: string };
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    const uid = userId || actor?.userId;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = Boolean(actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin')));
+    const pol = db.getSecurityPolicy(false);
+
+    // If requireJoinApproval is enabled or room is restricted/invite and caller is joining themselves (non-admin)
+    if (!isAdmin && uid === actor?.userId && (pol.requireJoinApproval || room.joinRule !== 'public')) {
+      const joinReq = db.createJoinRequest({
+        userId: uid,
+        targetType: 'room',
+        targetId: roomId,
+        message: message || `Requesting access to #${room.name}`,
+      });
+      broadcast({
+        type: 'join_requests_updated',
+        joinRequests: db.getJoinRequests(),
+      });
+      res.status(202).json({
+        pendingApproval: true,
+        joinRequest: joinReq,
+        message: `Join request sent to administrators for #${room.name}.`,
+      });
+      return;
+    }
+
+    if (!room.memberIds.includes(uid)) {
+      db.updateRoom(roomId, { memberIds: [...room.memberIds, uid] });
+      if (room.spaceId) {
+        const sp = db.getSpaces().find((s) => s.spaceId === room.spaceId);
+        if (sp && !sp.memberIds.includes(uid)) {
+          db.updateSpace(sp.spaceId, { memberIds: [...sp.memberIds, uid] });
+        }
+      }
+    }
+    const updated = db.getRooms().find((r) => r.roomId === roomId);
+    broadcast({
+      type: 'room_updated',
+      room: updated,
+      rooms: db.getRooms(),
+      spaces: db.getSpaces(),
+    });
+    res.json(updated);
+  });
+
+  // --- Flat POST Endpoints for Events & Room Actions (Safe for Preview Proxy) ---
+  app.post('/api/events/send', (req, res) => {
+    const {
+      roomId,
+      senderId,
+      msgtype = 'm.text',
+      encryptedPayload,
+      plaintextFallback,
+      replyTo,
+      forwardedFrom,
+      pollData,
+      attachment,
+      stickerData,
+      gifData,
+    } = req.body as {
+      roomId?: string;
+      senderId?: string;
+      msgtype?: TimelineEvent['msgtype'];
+      encryptedPayload?: EncryptedWirePayload;
+      plaintextFallback?: string;
+      replyTo?: TimelineEvent['replyTo'];
+      forwardedFrom?: TimelineEvent['forwardedFrom'];
+      pollData?: PollData;
+      attachment?: AttachmentMetadata;
+      stickerData?: StickerItem;
+      gifData?: GifItem;
+    };
+
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room || !roomId) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    if (!encryptedPayload || !encryptedPayload.ciphertext || !encryptedPayload.iv) {
+      res.status(400).json({ error: 'Encrypted Megolm payload (ciphertext + iv) is required' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    const resolvedSenderId =
+      actor?.userId || senderId || db.getPublicUsers()[0]?.userId || '@user:tizi.local';
+    const senderUser = db.getPublicUsers().find((u) => u.userId === resolvedSenderId);
+
+    if (senderUser) {
+      const perms = computeEffectivePermissions(
+        senderUser.powerLevel,
+        senderUser.roleIds || [],
+        db.getRoles()
+      );
+      if (!perms.sendMessages) {
+        res.status(403).json({ error: 'Your role does not permit sending messages.' });
+        return;
+      }
+      if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
+        res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
+        return;
+      }
+      if (
+        (msgtype === 'm.file' ||
+          msgtype === 'm.image' ||
+          msgtype === 'm.audio' ||
+          msgtype === 'm.video' ||
+          attachment) &&
+        !perms.attachFiles
+      ) {
+        res
+          .status(403)
+          .json({ error: 'Your role does not permit uploading files or voice recordings.' });
+        return;
+      }
+      if (
+        typeof room.minSendPowerLevel === 'number' &&
+        senderUser.powerLevel < room.minSendPowerLevel
+      ) {
+        res.status(403).json({
+          error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
+        });
+        return;
+      }
+      if (
+        typeof room.slowmodeSeconds === 'number' &&
+        room.slowmodeSeconds > 0 &&
+        senderUser.powerLevel < 50
+      ) {
+        const roomEvents = db.getEventsByRoom()[roomId] || [];
+        const lastByUser = [...roomEvents]
+          .reverse()
+          .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
+        if (lastByUser) {
+          const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
+          if (elapsedSec < room.slowmodeSeconds) {
+            const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
+            res.status(429).json({
+              error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    const newEvent: TimelineEvent = {
+      eventId: `$ev_${crypto.randomBytes(6).toString('hex')}`,
+      roomId,
+      senderId: resolvedSenderId,
+      timestamp: Date.now(),
+      type: 'm.room.encrypted',
+      msgtype,
+      encryptedPayload,
+      plaintextFallback,
+      replyTo,
+      forwardedFrom,
+      pollData,
+      bookmarkedBy: [],
+      reactions: {},
+      attachment,
+      stickerData,
+      gifData,
+    };
+
+    db.addEvent(newEvent);
+    broadcast({ type: 'event_created', event: newEvent, dbStatus: db.getStatus() });
+    res.status(201).json(newEvent);
+  });
+
+  app.post('/api/events/update', (req, res) => {
+    const {
+      roomId,
+      eventId,
+      encryptedPayload,
+      plaintextFallback,
+      reactionKey,
+      reactionUserId,
+      pollOptionId,
+      pollVoterId,
+      closePoll,
+      bookmarkUserId,
+    } = req.body as {
+      roomId?: string;
+      eventId?: string;
+      encryptedPayload?: EncryptedWirePayload;
+      plaintextFallback?: string;
+      reactionKey?: string;
+      reactionUserId?: string;
+      pollOptionId?: string;
+      pollVoterId?: string;
+      closePoll?: boolean;
+      bookmarkUserId?: string;
+    };
+
+    if (!roomId || !eventId) {
+      res.status(400).json({ error: 'roomId and eventId are required' });
+      return;
+    }
+    const target = db.findEvent(roomId, eventId);
+    if (!target) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+
+    if (encryptedPayload && encryptedPayload.ciphertext) {
+      target.encryptedPayload = encryptedPayload;
+      if (typeof plaintextFallback === 'string') {
+        target.plaintextFallback = plaintextFallback;
+      }
+      target.editedAt = Date.now();
+    }
+
+    if (reactionKey && reactionUserId) {
+      const current = target.reactions[reactionKey] || [];
+      if (current.includes(reactionUserId)) {
+        target.reactions[reactionKey] = current.filter((u) => u !== reactionUserId);
+        if (target.reactions[reactionKey].length === 0) {
+          delete target.reactions[reactionKey];
+        }
+      } else {
+        target.reactions[reactionKey] = [...current, reactionUserId];
+      }
+    }
+
+    if (pollOptionId && target.pollData && !target.pollData.closed) {
+      const voter = pollVoterId || actor?.userId;
+      if (voter) {
+        const allowMultiple = Boolean(target.pollData.allowMultiple);
+        target.pollData.options = target.pollData.options.map((opt) => {
+          const hasVoted = opt.voterIds.includes(voter);
+          if (opt.id === pollOptionId) {
+            return {
+              ...opt,
+              voterIds: hasVoted
+                ? opt.voterIds.filter((id) => id !== voter)
+                : [...opt.voterIds, voter],
+            };
+          }
+          if (!allowMultiple && hasVoted) {
+            return {
+              ...opt,
+              voterIds: opt.voterIds.filter((id) => id !== voter),
+            };
+          }
+          return opt;
+        });
+      }
+    }
+
+    if (typeof closePoll === 'boolean' && target.pollData) {
+      target.pollData.closed = closePoll;
+    }
+
+    if (bookmarkUserId) {
+      const list = target.bookmarkedBy || [];
+      target.bookmarkedBy = list.includes(bookmarkUserId)
+        ? list.filter((u) => u !== bookmarkUserId)
+        : [...list, bookmarkUserId];
+    }
+
+    db.saveEvents();
+    broadcast({ type: 'event_updated', event: target });
+    res.json(target);
+  });
+
+  app.post('/api/events/delete', (req, res) => {
+    const { roomId, eventId } = req.body as { roomId?: string; eventId?: string };
+    if (!roomId || !eventId) {
+      res.status(400).json({ error: 'roomId and eventId are required' });
+      return;
+    }
+    const target = db.findEvent(roomId, eventId);
+    if (!target) {
+      res.status(404).json({ error: 'Event not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    if (actor && target.senderId !== actor.userId) {
+      const perms = computeEffectivePermissions(
+        actor.powerLevel,
+        actor.roleIds || [],
+        db.getRoles()
+      );
+      if (!perms.deleteOthersMessages) {
+        res
+          .status(403)
+          .json({ error: 'Your role does not permit deleting messages from other members.' });
+        return;
+      }
+    }
+
+    target.redacted = true;
+    target.plaintextFallback = '[Message redacted]';
+    target.attachment = undefined;
+    target.stickerData = undefined;
+    target.gifData = undefined;
+    db.saveEvents(target);
+
+    broadcast({ type: 'event_updated', event: target });
+    res.json(target);
+  });
+
+  app.post('/api/rooms/pin', (req, res) => {
+    const { roomId, eventId } = req.body as { roomId?: string; eventId?: string };
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room || !roomId || !eventId) {
+      res.status(404).json({ error: 'Room or eventId not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    if (actor) {
+      const perms = computeEffectivePermissions(
+        actor.powerLevel,
+        actor.roleIds || [],
+        db.getRoles()
+      );
+      if (!perms.pinMessages) {
+        res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
+        return;
+      }
+    }
+
+    const pinned = room.pinnedEventIds.includes(eventId)
+      ? room.pinnedEventIds.filter((id) => id !== eventId)
+      : [...room.pinnedEventIds, eventId];
+
+    const updated = db.updateRoom(roomId, { pinnedEventIds: pinned });
+    broadcast({ type: 'room_updated', room: updated });
+    res.json(updated);
+  });
+
+  app.post('/api/rooms/ratchet', (req, res) => {
+    const { roomId } = req.body as { roomId?: string };
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room || !roomId) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+
+    const actor = db.getUserByToken(extractToken(req));
+    const nextGen = room.ratchetGeneration + 1;
+    const nextSessionId = `megolm_${crypto.randomBytes(6).toString('hex')}`;
+    const updated = db.updateRoom(roomId, {
+      ratchetGeneration: nextGen,
+      sessionId: nextSessionId,
+    });
+
+    const logEntry = db.addAuditLog({
+      actorUserId: actor?.userId || '@admin:tizi.local',
+      peerUserId: roomId,
+      peerDeviceId: nextSessionId,
+      method: 'megolm-ratchet',
+      status: 'rotated',
+      details: `Rotated Megolm session key for #${room.name} to generation #${nextGen}`,
+    });
+
+    broadcast({ type: 'room_updated', room: updated, verificationLog: logEntry });
+    res.json({ room: updated, verificationLog: logEntry });
+  });
+
+  app.post('/api/rooms/topic', (req, res) => {
+    const { roomId, topic, name } = req.body as {
+      roomId?: string;
+      topic?: string;
+      name?: string;
+    };
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const updated = db.updateRoom(roomId, { topic, name });
+    if (!updated) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    broadcast({ type: 'room_updated', room: updated });
+    res.json(updated);
+  });
+
+  app.post('/api/rooms/join', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { roomId, userId, message } = req.body as {
+      roomId?: string;
+      userId?: string;
+      message?: string;
+    };
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room || !roomId) {
+      res.status(404).json({ error: 'Room not found' });
+      return;
+    }
+    const uid = userId || actor?.userId;
+    if (!uid) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const isAdmin = Boolean(
+      actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin'))
+    );
+    const pol = db.getSecurityPolicy(false);
+
+    if (
+      !isAdmin &&
+      uid === actor?.userId &&
+      (pol.requireJoinApproval || room.joinRule !== 'public')
+    ) {
+      const joinReq = db.createJoinRequest({
+        userId: uid,
+        targetType: 'room',
+        targetId: roomId,
+        message: message || `Requesting access to #${room.name}`,
+      });
+      broadcast({
+        type: 'join_requests_updated',
+        joinRequests: db.getJoinRequests(),
+      });
+      res.status(202).json({
+        pendingApproval: true,
+        joinRequest: joinReq,
+        message: `Join request sent to administrators for #${room.name}.`,
+      });
+      return;
+    }
+
+    if (!room.memberIds.includes(uid)) {
+      db.updateRoom(roomId, { memberIds: [...room.memberIds, uid] });
+      if (room.spaceId) {
+        const sp = db.getSpaces().find((s) => s.spaceId === room.spaceId);
+        if (sp && !sp.memberIds.includes(uid)) {
+          db.updateSpace(sp.spaceId, { memberIds: [...sp.memberIds, uid] });
+        }
+      }
+    }
+    const updated = db.getRooms().find((r) => r.roomId === roomId);
+    broadcast({
+      type: 'room_updated',
+      room: updated,
+      rooms: db.getRooms(),
+      spaces: db.getSpaces(),
+    });
+    res.json(updated);
+  });
+
+  // --- Join Requests & Security Gate ---
+  app.get('/api/join-requests', (_req, res) => {
+    res.json({ joinRequests: db.getJoinRequests() });
+  });
+
+  app.post('/api/join-requests', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { targetType = 'server', targetId, message } = req.body as {
+      targetType?: 'server' | 'space' | 'room';
+      targetId?: string;
+      message?: string;
+    };
+    const joinReq = db.createJoinRequest({
+      userId: actor.userId,
+      targetType,
+      targetId: targetId || db.getSpaces()[0]?.spaceId || '!hq:tizi.local',
+      message: sanitizeTextInput(message, 280),
+    });
+    broadcast({
+      type: 'join_requests_updated',
+      joinRequests: db.getJoinRequests(),
+      verificationLogs: db.getVerificationLogs(),
+    });
+    res.status(201).json({ joinRequest: joinReq, joinRequests: db.getJoinRequests() });
+  });
+
+  app.post('/api/admin/join-requests/:requestId/resolve', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { decision } = req.body as { decision?: 'approved' | 'rejected' };
+    if (decision !== 'approved' && decision !== 'rejected') {
+      res.status(400).json({ error: 'Decision must be "approved" or "rejected"' });
+      return;
+    }
+    const resolved = db.resolveJoinRequest({
+      requestId: req.params.requestId,
+      decision,
+      adminUserId: actor.userId,
+    });
+    if (!resolved) {
+      res.status(404).json({ error: 'Join request not found' });
+      return;
+    }
+    broadcast({
+      type: 'join_requests_updated',
+      joinRequests: db.getJoinRequests(),
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      verificationLogs: db.getVerificationLogs(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({
+      ok: true,
+      joinRequest: resolved,
+      joinRequests: db.getJoinRequests(),
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+    });
+  });
+
+  app.get('/api/admin/security-policy', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const isAdmin = Boolean(
+      actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin'))
+    );
+    res.json(db.getSecurityPolicy(isAdmin));
+  });
+
+  app.patch('/api/admin/security-policy', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const updated = db.updateSecurityPolicy(req.body || {}, actor.userId);
+    broadcast({
+      type: 'security_policy_updated',
+      securityPolicy: db.getSecurityPolicy(false),
+      verificationLogs: db.getVerificationLogs(),
+    });
+    res.json({ ok: true, securityPolicy: updated });
+  });
+
+  app.post('/api/admin/security-policy', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const updated = db.updateSecurityPolicy(req.body || {}, actor.userId);
+    broadcast({
+      type: 'security_policy_updated',
+      securityPolicy: db.getSecurityPolicy(false),
+      verificationLogs: db.getVerificationLogs(),
+    });
+    res.json({ ok: true, securityPolicy: updated });
+  });
+
+  app.post('/api/admin/join-requests/resolve', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { requestId, decision } = req.body as {
+      requestId?: string;
+      decision?: 'approved' | 'rejected';
+    };
+    if (!requestId || (decision !== 'approved' && decision !== 'rejected')) {
+      res
+        .status(400)
+        .json({ error: 'requestId and decision ("approved" or "rejected") are required' });
+      return;
+    }
+    const resolved = db.resolveJoinRequest({
+      requestId,
+      decision,
+      adminUserId: actor.userId,
+    });
+    if (!resolved) {
+      res.status(404).json({ error: 'Join request not found' });
+      return;
+    }
+    broadcast({
+      type: 'join_requests_updated',
+      joinRequests: db.getJoinRequests(),
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      verificationLogs: db.getVerificationLogs(),
+      dbStatus: db.getStatus(),
+    });
+    res.json({
+      ok: true,
+      joinRequest: resolved,
+      joinRequests: db.getJoinRequests(),
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+    });
+  });
+
+  // --- Roles & Permissions ---
+  app.post('/api/roles', (req, res) => {
+    const role = req.body as ServerRole;
+    if (!role || !role.name) {
+      res.status(400).json({ error: 'Role name is required' });
+      return;
+    }
+    const saved = db.upsertRole({
+      ...role,
+      roleId: role.roleId || `role_${crypto.randomBytes(4).toString('hex')}`,
+    });
+    const roles = db.getRoles();
+    broadcast({ type: 'roles_updated', roles });
+    res.json({ role: saved, roles });
+  });
+
+  app.delete('/api/roles/:roleId', (req, res) => {
+    const ok = db.deleteRole(req.params.roleId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete default role' });
+      return;
+    }
+    const roles = db.getRoles();
+    const users = db.getPublicUsers();
+    broadcast({ type: 'roles_updated', roles, users });
+    res.json({ ok: true, roles, users });
+  });
+
+  app.post('/api/roles/delete', (req, res) => {
+    const { roleId } = req.body as { roleId?: string };
+    if (!roleId) {
+      res.status(400).json({ error: 'roleId is required' });
+      return;
+    }
+    const ok = db.deleteRole(roleId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete default role' });
+      return;
+    }
+    const roles = db.getRoles();
+    const users = db.getPublicUsers();
+    broadcast({ type: 'roles_updated', roles, users });
+    res.json({ ok: true, roles, users });
+  });
+
+  // --- Stickers & GIFs ---
+  app.post('/api/stickers', (req, res) => {
+    const { packName, name, shortcode, svgOrUrl } = req.body as Partial<StickerItem>;
+    if (!name || !svgOrUrl) {
+      res.status(400).json({ error: 'Sticker name and image are required' });
+      return;
+    }
+    const actor = db.getUserByToken(extractToken(req));
+    const sticker = db.addSticker({
+      stickerId: `stk_${crypto.randomBytes(5).toString('hex')}`,
+      packName: packName?.trim() || 'Uploaded',
+      name: name.trim(),
+      shortcode: shortcode?.trim() || `:${name.trim().toLowerCase().replace(/\s+/g, '_')}:`,
+      svgOrUrl,
+      createdBy: actor?.userId,
+      createdAt: Date.now(),
+    });
+    const stickers = db.getStickers();
+    const dbStatus = db.getStatus();
+    broadcast({ type: 'stickers_updated', stickers, dbStatus });
+    res.status(201).json({ sticker, stickers, dbStatus });
+  });
+
+  app.delete('/api/stickers/:stickerId', (req, res) => {
+    db.deleteSticker(req.params.stickerId);
+    const stickers = db.getStickers();
+    const dbStatus = db.getStatus();
+    broadcast({ type: 'stickers_updated', stickers, dbStatus });
+    res.json({ ok: true, stickers, dbStatus });
+  });
+
+  app.post('/api/stickers/delete', (req, res) => {
+    const { stickerId } = req.body as { stickerId?: string };
+    if (stickerId) {
+      db.deleteSticker(stickerId);
+    }
+    const stickers = db.getStickers();
+    const dbStatus = db.getStatus();
+    broadcast({ type: 'stickers_updated', stickers, dbStatus });
+    res.json({ ok: true, stickers, dbStatus });
+  });
+
+  app.post('/api/gifs', (req, res) => {
+    const { title, category, tags, url } = req.body as Partial<GifItem>;
+    if (!title || !url) {
+      res.status(400).json({ error: 'GIF title and image are required' });
+      return;
+    }
+    const gif = db.addGif({
+      gifId: `gif_${crypto.randomBytes(5).toString('hex')}`,
+      title: title.trim(),
+      category: category?.trim() || 'Uploaded',
+      tags: Array.isArray(tags) ? tags : [title.toLowerCase()],
+      url,
+      width: 260,
+      height: 150,
+    });
+    const gifs = db.getGifs();
+    broadcast({ type: 'gifs_updated', gifs });
+    res.status(201).json({ gif, gifs });
+  });
+
+  app.delete('/api/gifs/:gifId', (req, res) => {
+    db.deleteGif(req.params.gifId);
+    const gifs = db.getGifs();
+    broadcast({ type: 'gifs_updated', gifs });
+    res.json({ ok: true, gifs });
+  });
+
+  app.post('/api/gifs/delete', (req, res) => {
+    const { gifId } = req.body as { gifId?: string };
+    if (gifId) {
+      db.deleteGif(gifId);
+    }
+    const gifs = db.getGifs();
+    broadcast({ type: 'gifs_updated', gifs });
+    res.json({ ok: true, gifs });
+  });
+
+  // --- Users, Profiles, Verification, Admin Role Assignment ---
+  app.post('/api/users/verify', (req, res) => {
+    const { userId, method = 'sas-7-emoji' } = req.body as {
+      userId?: string;
+      method?: 'sas-7-emoji' | 'fingerprint-qr';
+    };
+    const actor = db.getUserByToken(extractToken(req));
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
+    const updated = db.updateUserProfile(userId, { verified: true });
+    if (!updated) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    const logEntry = db.addAuditLog({
+      actorUserId: actor?.userId || updated.userId,
+      peerUserId: updated.userId,
+      peerDeviceId: updated.deviceId,
+      method,
+      status: 'verified',
+      details: `Verified ${updated.displayName} (${updated.deviceId})`,
+    });
+
+    broadcast({ type: 'user_updated', user: updated, verificationLog: logEntry });
+    res.json({ user: updated, verificationLog: logEntry });
+  });
+
+  const handleUpdateUserProfile = (req: express.Request, res: express.Response) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const targetUserId = (req.body.userId as string) || actor?.userId;
+    if (!targetUserId) {
+      res.status(401).json({ error: 'Not authenticated' });
+      return;
+    }
+    const updated = db.updateUserProfile(targetUserId, req.body);
+    if (!updated) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const users = db.getPublicUsers();
+    broadcast({ type: 'user_updated', user: updated, users });
+    res.json(updated);
+  };
+
+  app.patch('/api/users/profile', handleUpdateUserProfile);
+  app.post('/api/users/profile', handleUpdateUserProfile);
+
+  app.post('/api/admin/users/create', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    try {
+      const { username, displayName, password, powerLevel, roleIds } = req.body as {
+        username?: string;
+        displayName?: string;
+        password?: string;
+        powerLevel?: number;
+        roleIds?: string[];
+      };
+      if (!username || !username.trim()) {
+        res.status(400).json({ error: 'Username is required' });
+        return;
+      }
+      const created = db.adminCreateUser({
+        username: sanitizeTextInput(username, 64),
+        displayName: sanitizeTextInput(displayName, 80),
+        password: password || 'tizi1234',
+        powerLevel: typeof powerLevel === 'number' ? powerLevel : 0,
+        roleIds,
+        actorUserId: actor?.userId || '@admin:tizi.local',
+      });
+      const payload = {
+        user: created,
+        users: db.getPublicUsers(),
+        spaces: db.getSpaces(),
+        rooms: db.getRooms(),
+        verificationLogs: db.getVerificationLogs(),
+        dbStatus: db.getStatus(),
+      };
+      broadcast({
+        type: 'users_updated',
+        ...payload,
+      });
+      res.status(201).json({ ok: true, ...payload });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to create account',
+      });
+    }
+  });
+
+  app.delete('/api/users/:userId', (req, res) => {
+    const ok = db.deleteUser(req.params.userId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete server owner or user not found' });
+      return;
+    }
+    const payload = {
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    };
+    broadcast({
+      type: 'users_updated',
+      ...payload,
+    });
+    res.json({ ok: true, ...payload });
+  });
+
+  app.post('/api/users/delete', (req, res) => {
+    const { userId } = req.body as { userId?: string };
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
+    const ok = db.deleteUser(userId);
+    if (!ok) {
+      res.status(400).json({ error: 'Cannot delete server owner or user not found' });
+      return;
+    }
+    const payload = {
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      dbStatus: db.getStatus(),
+    };
+    broadcast({
+      type: 'users_updated',
+      ...payload,
+    });
+    res.json({ ok: true, ...payload });
+  });
+
+  // --- Admin Database Engine Management & Live Migration ---
+  app.get('/api/admin/db/status', (_req, res) => {
+    res.json(db.getStatus());
+  });
+
+  app.post('/api/admin/db/config', async (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { driver, postgresUrl, mysqlUrl } = req.body as {
+      driver?: DatabaseDriverType;
+      postgresUrl?: string;
+      mysqlUrl?: string;
+    };
+
+    const currentDriver = db.getStatus().activeDriver;
+    const targetDriver = driver || currentDriver;
+    const migResult = await db.migrateDatabaseEngine({
+      sourceDriver: currentDriver,
+      targetDriver,
+      postgresUrl,
+      mysqlUrl,
+      actorUserId: actor?.userId,
+    });
+
+    broadcast({
+      type: 'db_status_updated',
+      dbStatus: migResult.status,
+      verificationLogs: db.getVerificationLogs(),
+    });
+    res.json({
+      ok: migResult.ok,
+      message: migResult.message,
+      receipt: migResult.receipt,
+      dbStatus: migResult.status,
+    });
+  });
+
+  app.post('/api/admin/db/migrate', async (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { sourceDriver, targetDriver, postgresUrl, mysqlUrl } = req.body as {
+      sourceDriver?: DatabaseDriverType;
+      targetDriver?: DatabaseDriverType;
+      postgresUrl?: string;
+      mysqlUrl?: string;
+    };
+    if (!targetDriver) {
+      res.status(400).json({ error: 'targetDriver is required' });
+      return;
+    }
+    const result = await db.migrateDatabaseEngine({
+      sourceDriver: sourceDriver || db.getStatus().activeDriver,
+      targetDriver,
+      postgresUrl,
+      mysqlUrl,
+      actorUserId: actor?.userId,
+    });
+    broadcast({
+      type: 'db_status_updated',
+      dbStatus: result.status,
+      verificationLogs: db.getVerificationLogs(),
+    });
+    res.json(result);
+  });
+
+  app.post('/api/admin/db/import', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { snapshot, targetDriver } = req.body as {
+      snapshot?: Record<string, unknown>;
+      targetDriver?: DatabaseDriverType;
+    };
+    if (!snapshot || typeof snapshot !== 'object') {
+      res.status(400).json({ error: 'Valid snapshot JSON object is required' });
+      return;
+    }
+    const result = db.importDatabaseSnapshot(snapshot, targetDriver, actor?.userId);
+    broadcast({
+      type: 'users_updated',
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      joinRequests: db.getJoinRequests(),
+      verificationLogs: db.getVerificationLogs(),
+      dbStatus: result.status,
+    });
+    res.json(result);
+  });
+
+  app.post('/api/admin/db/query', async (req, res) => {
+    const { sql } = req.body as { sql?: string };
+    if (!sql || !sql.trim()) {
+      res.status(400).json({ error: 'SQL query is required' });
+      return;
+    }
+    const result = await db.executeSqlQueryAsync(sql);
+    res.json({ ...result, dbStatus: db.getStatus() });
+  });
+
+  app.get('/api/admin/db/export', (_req, res) => {
+    res.json(db.exportSnapshot());
+  });
+
+  // --- Cursor-Paginated Room Event History (Indexed SQLite / Relational Query) ---
+  app.get('/api/rooms/events', (req, res) => {
+    const roomId = String(req.query.roomId || '');
+    const beforeTimestamp = req.query.before ? Number(req.query.before) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : 50;
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    res.json(db.getPaginatedRoomEvents({ roomId, beforeTimestamp, limit }));
+  });
+
+  app.post('/api/rooms/events/page', (req, res) => {
+    const { roomId, beforeTimestamp, limit = 50 } = req.body as {
+      roomId?: string;
+      beforeTimestamp?: number;
+      limit?: number;
+    };
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    res.json(db.getPaginatedRoomEvents({ roomId, beforeTimestamp, limit }));
+  });
+
+  // --- Per-Device ECDH P-256 Public Key Registry & Wrapped Room Key Envelopes ---
+  app.post('/api/users/device-key', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const { userId, deviceId, publicKeyJwk, fingerprint } = req.body as {
+      userId?: string;
+      deviceId?: string;
+      publicKeyJwk?: JsonWebKey;
+      fingerprint?: string;
+    };
+    const targetUserId = actor?.userId || userId;
+    if (!targetUserId || !publicKeyJwk || typeof publicKeyJwk !== 'object') {
+      res.status(400).json({ error: 'userId and publicKeyJwk are required' });
+      return;
+    }
+    const updated = db.registerDeviceEcdhKey({
+      userId: targetUserId,
+      deviceId,
+      publicKeyJwk,
+      fingerprint,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const users = db.getPublicUsers();
+    broadcast({ type: 'user_updated', user: updated, users });
+    res.json({ ok: true, user: updated, users });
+  });
+
+  app.post('/api/e2ee/wrap-key', (req, res) => {
+    const envelope = req.body;
+    if (!envelope || !envelope.roomId || !envelope.recipientUserId || !envelope.wrappedKeyCiphertext) {
+      res.status(400).json({ error: 'Valid WrappedRoomKeyEnvelope is required' });
+      return;
+    }
+    const saved = db.storeWrappedRoomKeyEnvelope(envelope);
+    broadcast({ type: 'room_key_wrapped', envelope: saved });
+    res.json({ ok: true, envelope: saved });
+  });
+
+  app.get('/api/e2ee/wrapped-keys', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const userId = String(req.query.userId || actor?.userId || '');
+    const roomId = req.query.roomId ? String(req.query.roomId) : undefined;
+    if (!userId) {
+      res.status(400).json({ error: 'userId is required' });
+      return;
+    }
+    res.json({ envelopes: db.getWrappedRoomKeyEnvelopes(userId, roomId) });
+  });
+
+  // --- Real-Time WebRTC P2P Audio Signaling (SDP Offer/Answer + ICE Candidates) ---
+  const webrtcSignalsByRoom: Record<string, Array<Record<string, unknown>>> = {};
+
+  app.post('/api/webrtc/signal', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    const {
+      roomId,
+      fromUserId,
+      fromDeviceId,
+      toUserId = '*',
+      signalType,
+      sdp,
+      candidate,
+    } = req.body as {
+      roomId?: string;
+      fromUserId?: string;
+      fromDeviceId?: string;
+      toUserId?: string;
+      signalType?: 'offer' | 'answer' | 'ice-candidate' | 'peer-ready' | 'peer-leave';
+      sdp?: string;
+      candidate?: {
+        candidate: string;
+        sdpMid?: string | null;
+        sdpMLineIndex?: number | null;
+      };
+    };
+
+    const senderId = actor?.userId || fromUserId;
+    if (!roomId || !senderId || !signalType) {
+      res.status(400).json({ error: 'roomId, fromUserId, and signalType are required' });
+      return;
+    }
+
+    const packet = {
+      signalId: `sig_${crypto.randomBytes(5).toString('hex')}`,
+      roomId,
+      fromUserId: senderId,
+      fromDeviceId: fromDeviceId || actor?.deviceId || 'WEB_DEVICE',
+      toUserId,
+      signalType,
+      sdp,
+      candidate,
+      timestamp: Date.now(),
+    };
+
+    if (!webrtcSignalsByRoom[roomId]) {
+      webrtcSignalsByRoom[roomId] = [];
+    }
+    webrtcSignalsByRoom[roomId].push(packet);
+    if (webrtcSignalsByRoom[roomId].length > 100) {
+      webrtcSignalsByRoom[roomId] = webrtcSignalsByRoom[roomId].slice(-100);
+    }
+
+    broadcast({
+      type: 'webrtc_signal',
+      signal: packet,
+    });
+
+    res.json({ ok: true, signal: packet });
+  });
+
+  app.get('/api/webrtc/signals', (req, res) => {
+    const roomId = String(req.query.roomId || '');
+    const since = Number(req.query.since || 0);
+    const list = (webrtcSignalsByRoom[roomId] || []).filter(
+      (s) => Number(s.timestamp || 0) > since
+    );
+    res.json({ roomId, signals: list });
+  });
+
+  // Ensure any unmatched /api/* route returns JSON 404 instead of falling through to Vite's HTML index
+  app.use('/api', (req, res) => {
+    res.status(404).json({
+      error: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+    });
+  });
+
+  // Express error middleware to return JSON instead of HTML stack traces
+  app.use(
+    (
+      err: Error,
+      req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (req.originalUrl.startsWith('/api/')) {
+        res.status(500).json({
+          error: err?.message || 'Internal server error',
+        });
+        return;
+      }
+      next(err);
+    }
+  );
+
+  if (process.env.NODE_ENV !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.use((_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    // eslint-disable-next-line no-console
+    console.log(`tizi All-in-One E2EE Server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start tizi server:', err);
+  process.exit(1);
+});

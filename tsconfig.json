@@ -1,0 +1,38 @@
+{
+  "compilerOptions": {
+    "sourceMap": true,
+    "jsx": "react",
+    "target": "ES2016",
+    "module": "ES2020",
+    "allowJs": true,
+    "strict": true,
+    "esModuleInterop": true,
+    "moduleResolution": "Node",
+    "resolveJsonModule": true,
+    "outDir": "dist",
+    "skipLibCheck": true,
+    "lib": ["ES2016", "DOM"]
+  },
+  "exclude": ["node_modules", "dist"],
+  "include": [
+    "src/index.tsx",
+    "src/vite-env.d.ts",
+    "src/types/node-sqlite.d.ts",
+    "src/shared",
+    "src/crypto",
+    "src/server",
+    "src/app/cinny-node",
+    "src/app/components/sidebar",
+    "src/app/components/page",
+    "src/app/components/sequence-card",
+    "src/app/components/setting-tile",
+    "src/app/components/typing-indicator",
+    "src/app/styles",
+    "src/app/pages/client/ClientLayout.tsx",
+    "src/app/utils/common.ts",
+    "src/app/utils/time.ts",
+    "src/app/utils/keyboard.ts",
+    "src/app/utils/mimeTypes.ts",
+    "server.ts"
+  ]
+}

@@ -1,0 +1,510 @@
+{
+  "activeDriver": "mysql",
+  "postgresUrl": "postgresql://local-embedded:5432/tizi_pg",
+  "mysqlUrl": "mysql://local-embedded:3306/tizi_mysql",
+  "users": [
+    {
+      "userId": "@mobjak:tizi.local",
+      "username": "mobjak",
+      "displayName": "Mobjak",
+      "avatarColor": "#85E0BA",
+      "bannerGradient": "",
+      "bio": "Server Owner",
+      "statusText": "Online",
+      "presence": "online",
+      "deviceId": "TIZI_MOBJAK_4D76",
+      "fingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
+      "verified": true,
+      "powerLevel": 100,
+      "roleIds": [
+        "role_admin",
+        "role_member"
+      ],
+      "banned": false,
+      "createdAt": 1793708936950,
+      "passwordHash": "d380de14bb8dabeb316631243b71c34b9d23162c569abd7d72b54e6ce81af130",
+      "passwordSalt": "feb2c4e3c2cd44637f68c2309eea54b9",
+      "ecdhPublicKeyJwk": {
+        "crv": "P-256",
+        "ext": true,
+        "key_ops": [],
+        "kty": "EC",
+        "x": "V4IvoXBGBt1JsKAC3lXUtq7xRCbXWd8BOBr4fKQswSY",
+        "y": "jVv6JFy9p8xaoYt2CZzUnNZzF9V0kjtSlR8agZSgXWE"
+      }
+    },
+    {
+      "userId": "@mobjak_owner:tizi.local",
+      "username": "mobjak_owner",
+      "displayName": "Mobjak",
+      "avatarColor": "#85E0BA",
+      "bannerGradient": "",
+      "bio": "Member",
+      "statusText": "Online",
+      "presence": "online",
+      "deviceId": "TIZI_MOBJAK_A10E",
+      "fingerprint": "AF38 AF14 5D76 26DB 473C 783B 1F50 18B7",
+      "verified": true,
+      "powerLevel": 50,
+      "roleIds": [
+        "role_moderator",
+        "role_member"
+      ],
+      "banned": false,
+      "createdAt": 1793894647165,
+      "passwordHash": "e1d969e3a63ef0987003435eb7444cffa4dadcf787d0d9b49632250792d400ed",
+      "passwordSalt": "5b0fe722f29ce4a7a273b20988a1c5ca"
+    },
+    {
+      "userId": "@elena_sec:tizi.local",
+      "username": "elena_sec",
+      "displayName": "Elena Vance",
+      "avatarColor": "#6366f1",
+      "bannerGradient": "",
+      "presence": "online",
+      "statusText": "Verified Member",
+      "bio": "Provisioned via Admin Control Center",
+      "deviceId": "TIZI_6EEE3A",
+      "fingerprint": "29DE E582 84E1 B26C C43C 0C89 2CEC A8B2",
+      "verified": true,
+      "powerLevel": 0,
+      "roleIds": [
+        "role_member"
+      ],
+      "banned": false,
+      "approvalStatus": "approved",
+      "createdAt": 1793993777552,
+      "passwordHash": "e8a59655fae832b1eb8f28f1ca8b44faa9d04ea45231e17bbaae82a83092d559",
+      "passwordSalt": "6367e6765a72f03d56640dc3638e5ee3f443e106bc7c3e91d2bc974b3af7a010"
+    }
+  ],
+  "sessions": [
+    {
+      "token": "tizi_tok_5fcb099b4019e308799508ac70837ca797602abaa2c549bc",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793708936950
+    },
+    {
+      "token": "tizi_tok_163eaacefe7f9d7c1b049c210d973ba93f418aad98928749",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793710605827
+    },
+    {
+      "token": "tizi_tok_7c862137273163869c1e3833f87e9b3fd3b2a7713a75aff3",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793712899368
+    },
+    {
+      "token": "tizi_tok_4145d69ec77d86403819a51daeb442d02bc32671981fe783",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793713986677
+    },
+    {
+      "token": "tizi_tok_f614665e559f9827bf541be4a9f6d2e514bd1ea89676e3d4",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793718488733
+    },
+    {
+      "token": "tizi_tok_cdf2812401a206f98959c1eec21a4a16644dbec4dba412f7",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793730540510
+    },
+    {
+      "token": "tizi_tok_7ce79d31fc2db0ba21baec40f8e079e6b354fccd9e7ea8cf",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793813691030
+    },
+    {
+      "token": "tizi_tok_e3cc58952297877d95cf4f04cfea5c70ccd26484630db8ac",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793814192166
+    },
+    {
+      "token": "tizi_tok_a85f525c5d23cbb7bf527eb02b9fbba521c99257eb79fa23",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793816139576
+    },
+    {
+      "token": "tizi_tok_14c8e423064891565014277b64ca452ec099167f32d003bb",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793816377773
+    },
+    {
+      "token": "tizi_tok_0291d0d134eaee3e500756e97c88827d8dc56c772112dda3",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793872801196
+    },
+    {
+      "token": "tizi_tok_292824cb5ac673b65691da7f8e95dfc178e24a83099fe6ed",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793876136077
+    },
+    {
+      "token": "tizi_tok_ee49ade733a1c354c3e3568a2501c3e0b5e7483a752d4814",
+      "userId": "@mobjak_owner:tizi.local",
+      "createdAt": 1793894647166
+    },
+    {
+      "token": "tizi_tok_9f1c9a81527e40443163b45582821e294a98ecd84484482b7b7d0eaed82b8546",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793899058210
+    },
+    {
+      "token": "tizi_tok_52398f81dc569e85fc9f1c3b8bbccd9de6885dac2c47b7fb4aa36aac1569383d",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1793987676496
+    }
+  ],
+  "spaces": [
+    {
+      "spaceId": "!hq:tizi.local",
+      "name": "General Server",
+      "alias": "#server:local",
+      "topic": "Main community server",
+      "avatarText": "GS",
+      "bannerGradient": "",
+      "ownerId": "@mobjak:tizi.local",
+      "roomIds": [
+        "!general:tizi.local",
+        "!announcements:tizi.local",
+        "!threat-intel-c0ac:tizi.local"
+      ],
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "bannedUserIds": [],
+      "createdAt": 1793707536541,
+      "categoryLevels": {
+        "Text Channels": 2,
+        "Information": 1,
+        "Voice Channels": 2,
+        "Security Ops": 1
+      },
+      "customCategories": [
+        "Security Ops"
+      ]
+    },
+    {
+      "spaceId": "!design-studio-6582:tizi.local",
+      "name": "Design Studio",
+      "alias": "#design-studio:local",
+      "topic": "Design Studio server",
+      "avatarText": "DE",
+      "bannerGradient": "",
+      "ownerId": "@mobjak:tizi.local",
+      "roomIds": [
+        "!general-design-studio-dcac:tizi.local",
+        "!ui-feedback-70ce:tizi.local"
+      ],
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local"
+      ],
+      "bannedUserIds": [],
+      "createdAt": 1793708978222,
+      "categoryLevels": {
+        "Text Channels": 0,
+        "Information": 1,
+        "Voice Channels": 2
+      },
+      "customCategories": [
+        "Text Channels",
+        "Information",
+        "Voice Channels"
+      ]
+    }
+  ],
+  "rooms": [
+    {
+      "roomId": "!general:tizi.local",
+      "spaceId": "!hq:tizi.local",
+      "name": "general",
+      "alias": "#general:local",
+      "topic": "General discussion",
+      "category": "Text Channels",
+      "isDirect": false,
+      "isEncrypted": true,
+      "joinRule": "public",
+      "bannerGradient": "linear-gradient(135deg, #4F46E5 0%, #7C3AED 50%, #DB2777 100%)",
+      "slowmodeSeconds": 5,
+      "minSendPowerLevel": 25,
+      "sessionId": "megolm_dac1b2876789",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1793707536541,
+      "bannerUrl": "",
+      "avatarUrl": "",
+      "isFavorite": false,
+      "sortOrder": 1,
+      "categoryOrder": 2
+    },
+    {
+      "roomId": "!announcements:tizi.local",
+      "spaceId": "!hq:tizi.local",
+      "name": "announcements",
+      "alias": "#announcements:local",
+      "topic": "Important updates and announcements",
+      "category": "Text Channels",
+      "isDirect": false,
+      "isEncrypted": true,
+      "joinRule": "public",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 50,
+      "sessionId": "megolm_8ad1990e9c27",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1793707536541,
+      "sortOrder": 2,
+      "categoryOrder": 2
+    },
+    {
+      "roomId": "!general-design-studio-dcac:tizi.local",
+      "spaceId": "!design-studio-6582:tizi.local",
+      "name": "general",
+      "alias": "#general-design-studio:local",
+      "topic": "General channel for Design Studio",
+      "category": "Text Channels",
+      "isDirect": false,
+      "isEncrypted": true,
+      "joinRule": "public",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 0,
+      "sessionId": "megolm_668f4038a358",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1793708978222,
+      "sortOrder": 2,
+      "categoryOrder": 0
+    },
+    {
+      "roomId": "!ui-feedback-70ce:tizi.local",
+      "spaceId": "!design-studio-6582:tizi.local",
+      "name": "ui-feedback",
+      "alias": "#ui-feedback:local",
+      "topic": "",
+      "category": "Text Channels",
+      "isDirect": false,
+      "isEncrypted": true,
+      "joinRule": "public",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 0,
+      "sessionId": "megolm_a0c5cb59804b",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1793708992443,
+      "sortOrder": 3,
+      "categoryOrder": 0
+    },
+    {
+      "roomId": "!threat-intel-c0ac:tizi.local",
+      "spaceId": "!hq:tizi.local",
+      "name": "threat-intel",
+      "alias": "#threat-intel:local",
+      "topic": "Zero-trust audit & security alerts",
+      "category": "Security Ops",
+      "sortOrder": 1,
+      "categoryOrder": 1,
+      "isDirect": false,
+      "isEncrypted": true,
+      "joinRule": "public",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 0,
+      "sessionId": "megolm_0ac5e69b868e",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1793899099554
+    },
+    {
+      "roomId": "!elena-vance-5775:tizi.local",
+      "name": "Elena Vance",
+      "alias": "#elena-vance:local",
+      "topic": "Direct message with Elena Vance",
+      "category": "Direct Messages",
+      "sortOrder": 0,
+      "categoryOrder": 0,
+      "isDirect": true,
+      "directUserId": "@elena_sec:tizi.local",
+      "isEncrypted": true,
+      "joinRule": "invite",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 0,
+      "sessionId": "megolm_05d8c92fe268",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@elena_sec:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1794495335547
+    },
+    {
+      "roomId": "!mobjak-49f8:tizi.local",
+      "name": "Mobjak",
+      "alias": "#mobjak:local",
+      "topic": "Direct message with Mobjak",
+      "category": "Direct Messages",
+      "sortOrder": 1,
+      "categoryOrder": 0,
+      "isDirect": true,
+      "directUserId": "@mobjak_owner:tizi.local",
+      "isEncrypted": true,
+      "joinRule": "invite",
+      "bannerGradient": "",
+      "slowmodeSeconds": 0,
+      "minSendPowerLevel": 0,
+      "sessionId": "megolm_77600b40c2a0",
+      "ratchetGeneration": 1,
+      "memberIds": [
+        "@mobjak:tizi.local",
+        "@mobjak_owner:tizi.local"
+      ],
+      "pinnedEventIds": [],
+      "unreadCount": 0,
+      "highlightCount": 0,
+      "createdAt": 1794495339935
+    }
+  ],
+  "roles": [
+    {
+      "roleId": "role_admin",
+      "name": "Owner / Admin",
+      "color": "#F59E0B",
+      "powerLevel": 100,
+      "isDefault": false,
+      "permissions": {
+        "sendMessages": true,
+        "sendStickersGifs": true,
+        "attachFiles": true,
+        "pinMessages": true,
+        "deleteOthersMessages": true,
+        "manageRooms": true,
+        "manageRoles": true,
+        "kickBanMembers": true,
+        "changeBanners": true,
+        "adminPanel": true
+      }
+    },
+    {
+      "roleId": "role_moderator",
+      "name": "Moderator",
+      "color": "#10B981",
+      "powerLevel": 50,
+      "isDefault": false,
+      "permissions": {
+        "sendMessages": true,
+        "sendStickersGifs": true,
+        "attachFiles": true,
+        "pinMessages": true,
+        "deleteOthersMessages": true,
+        "manageRooms": true,
+        "manageRoles": false,
+        "kickBanMembers": true,
+        "changeBanners": true,
+        "adminPanel": false
+      }
+    },
+    {
+      "roleId": "role_member",
+      "name": "Member",
+      "color": "#818CF8",
+      "powerLevel": 0,
+      "isDefault": true,
+      "permissions": {
+        "sendMessages": true,
+        "sendStickersGifs": true,
+        "attachFiles": true,
+        "pinMessages": true,
+        "deleteOthersMessages": false,
+        "manageRooms": false,
+        "manageRoles": false,
+        "kickBanMembers": false,
+        "changeBanners": false,
+        "adminPanel": false
+      }
+    }
+  ],
+  "stickers": [],
+  "gifs": [],
+  "events": [],
+  "verificationLogs": [],
+  "joinRequests": [],
+  "securityPolicy": {
+    "requireRegistrationKey": true,
+    "registrationKeyHint": "Enter the server registration key provided by your administrator",
+    "registrationKeyConfigured": true,
+    "registrationKeyValue": "TIZI-KEY-2026",
+    "requireJoinApproval": true,
+    "autoJoinDefaultRooms": false,
+    "strictRoomIsolation": true,
+    "rateLimitPerMinute": 90,
+    "sessionTtlHours": 168,
+    "updatedAt": 1793993349626
+  },
+  "lastMigration": {
+    "migrationId": "mig_a07be344",
+    "sourceDriver": "postgres",
+    "targetDriver": "mysql",
+    "startedAt": 1793993056654,
+    "completedAt": 1793993056660,
+    "durationMs": 6,
+    "rowsMigrated": {
+      "users": 2,
+      "sessions": 15,
+      "spaces": 2,
+      "rooms": 5,
+      "events": 1,
+      "roles": 3,
+      "stickers": 0,
+      "gifs": 0,
+      "audit_logs": 0,
+      "join_requests": 0
+    },
+    "checksumSha256": "9d504ddccb53a069f559f9185d568d8d608fdd37ef1a986e8fbf732f18850c06",
+    "status": "success",
+    "details": "Migrated all tables from POSTGRES to MYSQL. Connected to Local Embedded MySQL Engine (/app/applet/data/tizi-mysql.sqlite) and synced all relational tables."
+  }
+}
