@@ -231,13 +231,32 @@ function LinkPreviewCard({ url }: { url: string }) {
   );
 }
 
-function renderInlineTokens(text: string): React.ReactNode {
+function findMentionedUser(rawToken: string, users: UserProfile[]): UserProfile | undefined {
+  // rawToken starts with '@'
+  const clean = rawToken.slice(1).trim().toLowerCase();
+  if (!clean) return undefined;
+  const localpart = clean.split(':')[0];
+  return (
+    users.find((u) => u.username.toLowerCase() === clean) ||
+    users.find((u) => u.username.toLowerCase() === localpart) ||
+    users.find((u) => u.userId.toLowerCase() === rawToken.toLowerCase()) ||
+    users.find((u) => u.displayName.toLowerCase() === clean) ||
+    users.find((u) => u.displayName.toLowerCase().replace(/\s+/g, '') === clean.replace(/\s+/g, ''))
+  );
+}
+
+function renderInlineTokens(
+  text: string,
+  users: UserProfile[] = [],
+  currentUserId?: string,
+  onMentionClick?: (user: UserProfile) => void
+): React.ReactNode {
   const tokenRegex =
-    /(\|\|[^|]+\|\||`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>]+|@[a-zA-Z0-9_.-]+)/g;
+    /(\|\|[^|]+\|\||`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|https?:\/\/[^\s<>]+|@[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?)/g;
   const parts = text.split(tokenRegex);
 
   return parts.map((part, idx) => {
-    const key = `${idx}-${part.slice(0, 10)}`;
+    const key = `${idx}-${part.slice(0, 12)}`;
     if (part.startsWith('||') && part.endsWith('||') && part.length > 4) {
       return <SpoilerSpan key={key} text={part.slice(2, -2)} />;
     }
@@ -282,27 +301,86 @@ function renderInlineTokens(text: string): React.ReactNode {
         </a>
       );
     }
-    if (/^@[a-zA-Z0-9_.-]+$/.test(part)) {
+    if (/^@[a-zA-Z0-9_.-]+(?::[a-zA-Z0-9_.-]+)?$/.test(part)) {
+      const matchedUser = findMentionedUser(part, users);
+      const isSelfMention = Boolean(matchedUser && currentUserId && matchedUser.userId === currentUserId);
+      const label = matchedUser ? `@${matchedUser.displayName}` : part;
+      const accent = matchedUser?.powerLevel && matchedUser.powerLevel >= 100
+        ? '#F59E0B'
+        : isSelfMention
+          ? 'var(--tizi-accent)'
+          : '#10B981';
+
       return (
-        <span
+        <button
           key={key}
+          type="button"
+          data-testid={`mention-pill-${matchedUser ? matchedUser.username : part.slice(1)}`}
+          title={
+            matchedUser
+              ? `${matchedUser.displayName} (@${matchedUser.username}) — Click to open profile`
+              : `${part} — Click to view profile`
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            if (matchedUser && onMentionClick) {
+              onMentionClick(matchedUser);
+            } else if (onMentionClick && users.length > 0) {
+              const q = part.slice(1).toLowerCase();
+              const fallback = users.find(
+                (u) =>
+                  u.username.toLowerCase().includes(q) ||
+                  u.displayName.toLowerCase().includes(q)
+              );
+              if (fallback) onMentionClick(fallback);
+            }
+          }}
           style={{
-            padding: '1px 6px',
-            borderRadius: '4px',
-            backgroundColor: 'rgba(133, 224, 186, 0.18)',
-            color: '#85E0BA',
-            fontWeight: 600,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            padding: '1px 7px',
+            margin: '0 1px',
+            borderRadius: '6px',
+            border: `1px solid color-mix(in srgb, ${accent} 42%, transparent)`,
+            backgroundColor: `color-mix(in srgb, ${accent} 18%, transparent)`,
+            color: accent,
+            fontWeight: 700,
+            fontSize: '0.94em',
+            lineHeight: 1.35,
+            cursor: matchedUser || users.length > 0 ? 'pointer' : 'default',
+            fontFamily: 'inherit',
+            transition: 'all 120ms ease',
+            verticalAlign: 'baseline',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accent} 28%, transparent)`;
+            e.currentTarget.style.textDecoration = 'underline';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = `color-mix(in srgb, ${accent} 18%, transparent)`;
+            e.currentTarget.style.textDecoration = 'none';
           }}
         >
-          {part}
-        </span>
+          <span>{label}</span>
+        </button>
       );
     }
     return <React.Fragment key={key}>{part}</React.Fragment>;
   });
 }
 
-export function RichMarkdownBody({ text }: { text: string }) {
+export function RichMarkdownBody({
+  text,
+  users = [],
+  currentUserId,
+  onMentionClick,
+}: {
+  text: string;
+  users?: UserProfile[];
+  currentUserId?: string;
+  onMentionClick?: (user: UserProfile) => void;
+}) {
   if (!text) return null;
   const blocks = text.split(/(```[\s\S]*?```)/g);
   const urlMatches = text.match(/https?:\/\/[^\s<>`]+/g) || [];
@@ -334,14 +412,14 @@ export function RichMarkdownBody({ text }: { text: string }) {
                       opacity: 0.9,
                     }}
                   >
-                    {renderInlineTokens(line.slice(2))}
+                    {renderInlineTokens(line.slice(2), users, currentUserId, onMentionClick)}
                   </div>
                 );
               }
               return (
                 <React.Fragment key={`ln-${lIdx}`}>
                   {lIdx > 0 && <br />}
-                  {renderInlineTokens(line)}
+                  {renderInlineTokens(line, users, currentUserId, onMentionClick)}
                 </React.Fragment>
               );
             })}

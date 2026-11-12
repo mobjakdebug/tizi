@@ -115,7 +115,21 @@ function TiziStartingAnimation({
         }
       `}</style>
 
-      {/* Architectural kinetic wordmark using the exact app font */}
+      {/* tizi Brand Mark + Kinetic Wordmark */}
+      <img
+        src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+        alt="tizi"
+        draggable={false}
+        style={{
+          width: 68,
+          height: 68,
+          borderRadius: '18px',
+          objectFit: 'cover',
+          marginBottom: '12px',
+          border: '1px solid rgba(255, 255, 255, 0.14)',
+          boxShadow: '0 14px 36px rgba(0, 0, 0, 0.55)',
+        }}
+      />
       <div
         style={{
           position: 'relative',

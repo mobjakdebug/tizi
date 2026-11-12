@@ -243,13 +243,18 @@ export function CinnySidebarRail() {
                 label="tizi Home & Friends"
                 ariaLabel="Home"
                 active={activeTab === 'home' && selectedSpaceId === null}
-                accentBg
                 onClick={handleSelectHome}
               >
-                <Icon
-                  size="200"
-                  src={Icons.Home}
-                  filled={activeTab === 'home' && selectedSpaceId === null}
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+                  alt="tizi Home & Friends"
+                  draggable={false}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    display: 'block',
+                  }}
                 />
               </TiziRailButton>
 

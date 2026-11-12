@@ -144,7 +144,19 @@ export function TiziHomeView() {
       >
         {/* Zone 1: Context Title */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-          <Icon size="200" src={Icons.Home} style={{ color: 'var(--tizi-accent)' }} />
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+            alt="tizi"
+            draggable={false}
+            style={{
+              width: 26,
+              height: 26,
+              borderRadius: '7px',
+              objectFit: 'cover',
+              border: '1px solid var(--tizi-border-subtle)',
+              flexShrink: 0,
+            }}
+          />
           <span
             style={{
               fontSize: '15px',
@@ -153,7 +165,7 @@ export function TiziHomeView() {
               color: 'var(--tizi-text-primary)',
             }}
           >
-            Home
+            Home &amp; Friends
           </span>
           <span
             style={{

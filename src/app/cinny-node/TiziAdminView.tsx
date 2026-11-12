@@ -560,84 +560,76 @@ export function TiziAdminView() {
     >
       <div
         style={{
-          padding: '14px 24px',
+          height: '52px',
+          padding: '0 24px',
           backgroundColor: 'var(--tizi-bg-header)',
           borderBottom: '1px solid var(--tizi-border-subtle)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: '16px',
-          flexWrap: 'wrap',
+          flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-          <div
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+          <img
+            src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+            alt="tizi"
             style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '10px',
-              backgroundColor: 'color-mix(in srgb, var(--tizi-accent) 16%, transparent)',
-              color: 'var(--tizi-accent)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
+              width: '28px',
+              height: '28px',
+              borderRadius: '8px',
+              objectFit: 'cover',
+              border: '1px solid var(--tizi-border-subtle)',
               flexShrink: 0,
             }}
+          />
+          <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--tizi-text-primary)' }}>
+            Server Administration
+          </span>
+          <span
+            className="tizi-tabular"
+            style={{
+              fontSize: '11px',
+              fontWeight: 700,
+              color: '#23A55A',
+              backgroundColor: 'rgba(35, 165, 90, 0.14)',
+              border: '1px solid rgba(35, 165, 90, 0.35)',
+              padding: '2px 8px',
+              borderRadius: '6px',
+              fontFamily: 'monospace',
+            }}
           >
-            <Icon size="300" src={Icons.ShieldLock} />
-          </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{ fontSize: '15px', fontWeight: 800, color: 'var(--tizi-text-primary)' }}>
-                Server Administration &amp; Rule Governance
-              </span>
-              <span
-                className="tizi-tabular"
-                style={{
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: 'var(--tizi-accent)',
-                  backgroundColor: 'color-mix(in srgb, var(--tizi-accent) 14%, transparent)',
-                  padding: '2px 8px',
-                  borderRadius: '6px',
-                  fontFamily: 'monospace',
-                }}
-              >
-                {dbStatus?.activeDriver.toUpperCase() || 'SQLITE'}
-              </span>
-            </div>
-            <div style={{ fontSize: '12px', color: 'var(--tizi-text-muted)' }}>
-              Database switching &amp; migration, security policy, join requests, roles, and channel levels
-            </div>
-          </div>
+            ● {dbStatus?.activeDriver.toUpperCase() || 'SQLITE'}
+          </span>
         </div>
 
         <div
           style={{
             display: 'flex',
-            gap: '6px',
-            flexWrap: 'wrap',
+            gap: '4px',
+            alignItems: 'center',
             backgroundColor: 'var(--tizi-bg-sidebar)',
-            padding: '4px',
-            borderRadius: '11px',
+            padding: '3px',
+            borderRadius: '9px',
             border: '1px solid var(--tizi-border-subtle)',
           }}
         >
           {(
             [
-              { id: 'database', label: 'Database & Migration' },
+              { id: 'database', label: 'Databases' },
               {
                 id: 'security',
                 label:
                   pendingJoinRequests.length > 0
-                    ? `Security & Join Gate (${pendingJoinRequests.length} Pending)`
-                    : 'Security & Join Gate',
+                    ? `Security & Access (${pendingJoinRequests.length})`
+                    : 'Security & Access',
               },
-              { id: 'users', label: `Accounts (${users.length})` },
-              { id: 'roles', label: `Roles & Rules (${roles.length})` },
+              { id: 'users', label: `Members (${users.length})` },
+              { id: 'roles', label: `Roles (${roles.length})` },
               {
                 id: 'spaces',
-                label: `Channel Levels & Rules (${rooms.filter((r) => !r.isDirect).length})`,
+                label: `Channels (${rooms.filter((r) => !r.isDirect).length})`,
               },
             ] as const
           ).map((tab) => {
@@ -648,14 +640,14 @@ export function TiziAdminView() {
                 type="button"
                 onClick={() => setSubTab(tab.id)}
                 style={{
-                  height: '32px',
+                  height: '30px',
                   padding: '0 12px',
-                  borderRadius: '8px',
-                  border: active ? '1px solid var(--tizi-accent)' : '1px solid transparent',
+                  borderRadius: '6px',
+                  border: 'none',
                   backgroundColor: active ? 'var(--tizi-accent)' : 'transparent',
                   color: active ? '#FFFFFF' : 'var(--tizi-text-secondary)',
-                  fontSize: '12px',
-                  fontWeight: 700,
+                  fontSize: '12.5px',
+                  fontWeight: 600,
                   cursor: 'pointer',
                   transition: 'all 120ms ease',
                 }}
@@ -687,8 +679,8 @@ export function TiziAdminView() {
                       direction="Column"
                       gap="300"
                       style={{
-                        padding: config.space.S400,
-                        borderRadius: config.radii.R400,
+                        padding: '20px',
+                        borderRadius: '14px',
                         backgroundColor: 'var(--tizi-bg-elevated)',
                         border: '1px solid var(--tizi-border-subtle)',
                       }}
@@ -696,38 +688,45 @@ export function TiziAdminView() {
                       <Box justifyContent="SpaceBetween" alignItems="Center" wrap="Wrap" gap="200">
                         <Box direction="Column" gap="100">
                           <Text size="H4" style={{ color: 'var(--tizi-text-primary)' }}>
-                            Database Engines &amp; Connections
+                            Database Engines
                           </Text>
                           <Text size="T200" priority="300">
-                            {dbStatus?.engineVersion} ·{' '}
-                            {((dbStatus?.storageBytes || 0) / 1024).toFixed(1)} KB · Synced{' '}
-                            {dbStatus?.lastSyncAt
-                              ? new Date(dbStatus.lastSyncAt).toLocaleTimeString()
-                              : 'Just now'}
+                            Switch the active storage engine at any time or connect an external PostgreSQL / MySQL database.
                           </Text>
                         </Box>
-                        <span
-                          className="tizi-tabular"
-                          style={{
-                            padding: '5px 12px',
-                            borderRadius: '8px',
-                            backgroundColor: 'rgba(35, 165, 90, 0.14)',
-                            border: '1px solid rgba(35, 165, 90, 0.4)',
-                            color: '#23A55A',
-                            fontSize: '12px',
-                            fontWeight: 800,
-                          }}
-                        >
-                          ● Primary: {(dbStatus?.activeDriver || 'sqlite').toUpperCase()}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span
+                            className="tizi-tabular"
+                            style={{
+                              fontSize: '12px',
+                              color: 'var(--tizi-text-muted)',
+                            }}
+                          >
+                            {((dbStatus?.storageBytes || 0) / 1024).toFixed(1)} KB synced
+                          </span>
+                          <span
+                            className="tizi-tabular"
+                            style={{
+                              padding: '4px 10px',
+                              borderRadius: '8px',
+                              backgroundColor: 'rgba(35, 165, 90, 0.14)',
+                              border: '1px solid rgba(35, 165, 90, 0.4)',
+                              color: '#23A55A',
+                              fontSize: '12px',
+                              fontWeight: 700,
+                            }}
+                          >
+                            Primary: {(dbStatus?.activeDriver || 'sqlite').toUpperCase()}
+                          </span>
+                        </div>
                       </Box>
 
-                      {/* 4-Engine Connection Matrix showing exact target paths & URIs */}
+                      {/* 4-Engine Connection Matrix */}
                       <div
                         data-testid="database-connection-matrix"
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(225px, 1fr))',
                           gap: '12px',
                         }}
                       >
@@ -737,9 +736,8 @@ export function TiziAdminView() {
                               id: 'sqlite' as DatabaseDriverType,
                               name: 'SQLite WAL',
                               connected: dbStatus?.sqliteConnected !== false,
-                              modeLabel: 'Local WAL Engine',
+                              modeLabel: 'Local File Engine',
                               endpoint: dbStatus?.sqlitePath || '/app/applet/data/tizi.sqlite',
-                              subInfo: `${(((dbStatus?.sqliteSizeBytes || dbStatus?.storageBytes || 0)) / 1024).toFixed(1)} KB · 10 tables synced`,
                             },
                             {
                               id: 'postgres' as DatabaseDriverType,
@@ -748,15 +746,11 @@ export function TiziAdminView() {
                               modeLabel:
                                 dbStatus?.postgresMode === 'remote-pool'
                                   ? 'Remote pg.Pool'
-                                  : 'Embedded SQL Mirror',
+                                  : 'SQL Mirror Ready',
                               endpoint:
                                 dbStatus?.postgresTarget ||
                                 dbStatus?.postgresUrlMasked ||
                                 'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_db',
-                              subInfo:
-                                dbStatus?.postgresMode === 'remote-pool'
-                                  ? 'External PostgreSQL TCP host'
-                                  : 'Local SQL mirror + custom URI support',
                             },
                             {
                               id: 'mysql' as DatabaseDriverType,
@@ -765,23 +759,18 @@ export function TiziAdminView() {
                               modeLabel:
                                 dbStatus?.mysqlMode === 'remote-pool'
                                   ? 'Remote mysql2 Pool'
-                                  : 'Embedded SQL Mirror',
+                                  : 'SQL Mirror Ready',
                               endpoint:
                                 dbStatus?.mysqlTarget ||
                                 dbStatus?.mysqlUrlMasked ||
                                 'mysql://tizi_admin:****@127.0.0.1:3306/tizi_db',
-                              subInfo:
-                                dbStatus?.mysqlMode === 'remote-pool'
-                                  ? 'External MySQL TCP host'
-                                  : 'Local SQL mirror + custom URI support',
                             },
                             {
                               id: 'json' as DatabaseDriverType,
                               name: 'JSON Store',
                               connected: dbStatus?.jsonConnected !== false,
-                              modeLabel: 'Atomic JSON Snapshot',
+                              modeLabel: 'Document Snapshot',
                               endpoint: dbStatus?.jsonPath || '/app/applet/data/tizi-db.json',
-                              subInfo: `${(((dbStatus?.jsonSizeBytes || 0)) / 1024).toFixed(1)} KB · Real-time document sync`,
                             },
                           ]
                         ).map((eng) => {
@@ -792,7 +781,7 @@ export function TiziAdminView() {
                               data-testid={`db-engine-card-${eng.id}`}
                               style={{
                                 padding: '14px',
-                                borderRadius: '12px',
+                                borderRadius: '10px',
                                 backgroundColor: 'var(--tizi-bg-canvas)',
                                 border: isCurrentActive
                                   ? '1.5px solid var(--tizi-accent)'
@@ -814,8 +803,8 @@ export function TiziAdminView() {
                                 >
                                   <span
                                     style={{
-                                      fontSize: '13px',
-                                      fontWeight: 800,
+                                      fontSize: '13.5px',
+                                      fontWeight: 700,
                                       color: 'var(--tizi-text-primary)',
                                     }}
                                   >
@@ -824,7 +813,7 @@ export function TiziAdminView() {
                                   <span
                                     style={{
                                       fontSize: '10px',
-                                      fontWeight: 800,
+                                      fontWeight: 700,
                                       padding: '2px 7px',
                                       borderRadius: '6px',
                                       backgroundColor: isCurrentActive
@@ -842,16 +831,15 @@ export function TiziAdminView() {
                                     {isCurrentActive
                                       ? 'PRIMARY'
                                       : eng.connected
-                                        ? 'CONNECTED'
+                                        ? 'READY'
                                         : 'STANDBY'}
                                   </span>
                                 </div>
 
                                 <div
                                   style={{
-                                    fontSize: '11px',
-                                    fontWeight: 600,
-                                    color: 'var(--tizi-accent)',
+                                    fontSize: '11.5px',
+                                    color: 'var(--tizi-text-secondary)',
                                   }}
                                 >
                                   {eng.modeLabel}
@@ -860,29 +848,19 @@ export function TiziAdminView() {
                                 <div
                                   title={eng.endpoint}
                                   style={{
-                                    padding: '6px 8px',
+                                    padding: '5px 8px',
                                     borderRadius: '6px',
                                     backgroundColor: 'var(--tizi-bg-sidebar)',
                                     border: '1px solid var(--tizi-border-subtle)',
                                     fontFamily: 'monospace',
                                     fontSize: '10.5px',
-                                    color: 'var(--tizi-text-primary)',
+                                    color: 'var(--tizi-text-muted)',
                                     whiteSpace: 'nowrap',
                                     overflow: 'hidden',
                                     textOverflow: 'ellipsis',
                                   }}
                                 >
                                   {eng.endpoint}
-                                </div>
-
-                                <div
-                                  style={{
-                                    fontSize: '11px',
-                                    color: 'var(--tizi-text-muted)',
-                                    lineHeight: 1.3,
-                                  }}
-                                >
-                                  {eng.subInfo}
                                 </div>
                               </div>
 
@@ -893,7 +871,7 @@ export function TiziAdminView() {
                                 fill={isCurrentActive ? 'Soft' : 'Solid'}
                                 onClick={async () => {
                                   setSelectedDriver(eng.id);
-                                  setDbFeedback(`Switching active database engine to ${eng.name}...`);
+                                  setDbFeedback(`Switching primary engine to ${eng.name}...`);
                                   setDbFeedbackOk(true);
                                   const res = await configureDatabase({
                                     driver: eng.id,
@@ -910,188 +888,150 @@ export function TiziAdminView() {
                                   setDbFeedback(res.message);
                                 }}
                               >
-                                {isCurrentActive ? 'Active Primary Engine ✓' : `Use ${eng.name}`}
+                                {isCurrentActive ? 'Active Primary ✓' : `Switch to ${eng.name}`}
                               </Button>
                             </div>
                           );
                         })}
                       </div>
 
-                      {/* Table Row Counts */}
+                      {/* Compact Single-Line Table Counts Strip */}
                       {dbStatus && (
-                        <Box gap="200" wrap="Wrap">
-                          {Object.entries(dbStatus.tableCounts).map(([table, count]) => (
-                            <SequenceCard
-                              key={table}
-                              variant="Surface"
-                              direction="Column"
-                              gap="100"
-                              style={{
-                                padding: `${config.space.S200} ${config.space.S300}`,
-                                borderRadius: config.radii.R300,
-                                minWidth: toRem(110),
-                                backgroundColor: 'var(--tizi-bg-canvas)',
-                                border: '1px solid var(--tizi-border-subtle)',
-                              }}
-                            >
-                              <Text size="L400" priority="300">
-                                {table.toUpperCase()}
-                              </Text>
-                              <Text size="H4" className="tizi-tabular">
-                                {count}
-                              </Text>
-                            </SequenceCard>
-                          ))}
-                        </Box>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '8px',
+                            padding: '10px 14px',
+                            borderRadius: '10px',
+                            backgroundColor: 'var(--tizi-bg-canvas)',
+                            border: '1px solid var(--tizi-border-subtle)',
+                          }}
+                        >
+                          <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--tizi-text-muted)' }}>
+                            TABLE RECORDS
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+                            {Object.entries(dbStatus.tableCounts).map(([table, count]) => (
+                              <div key={table} style={{ display: 'flex', alignItems: 'baseline', gap: '5px' }}>
+                                <span style={{ fontSize: '11.5px', color: 'var(--tizi-text-secondary)' }}>
+                                  {table}:
+                                </span>
+                                <span
+                                  className="tizi-tabular"
+                                  style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--tizi-text-primary)' }}
+                                >
+                                  {count}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
                       )}
 
-                      <Line variant="Surface" size="300" />
-
-                      <Box direction="Column" gap="200">
-                        <Text size="L400">
-                          Configure Remote PostgreSQL / MySQL URI or Switch Driver
-                        </Text>
-                        <Box gap="200" wrap="Wrap">
-                          {(
-                            [
-                              { id: 'sqlite', label: 'SQLite (WAL Local Engine)' },
-                              { id: 'json', label: 'JSON File Store' },
-                              { id: 'postgres', label: 'PostgreSQL (pg.Pool)' },
-                              { id: 'mysql', label: 'MySQL / MariaDB (mysql2)' },
-                            ] as Array<{ id: DatabaseDriverType; label: string }>
-                          ).map((drv) => (
-                            <Button
-                              key={drv.id}
-                              size="300"
-                              variant={selectedDriver === drv.id ? 'Primary' : 'Secondary'}
-                              fill={selectedDriver === drv.id ? 'Solid' : 'Soft'}
+                      {/* Collapsible Remote URI Connection Settings */}
+                      <details
+                        style={{
+                          borderRadius: '10px',
+                          backgroundColor: 'var(--tizi-bg-canvas)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                          padding: '10px 14px',
+                        }}
+                      >
+                        <summary
+                          style={{
+                            cursor: 'pointer',
+                            fontSize: '12.5px',
+                            fontWeight: 700,
+                            color: 'var(--tizi-text-secondary)',
+                            userSelect: 'none',
+                          }}
+                        >
+                          Configure Custom Remote PostgreSQL / MySQL Connection URIs
+                        </summary>
+                        <div
+                          style={{
+                            marginTop: '12px',
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                            gap: '12px',
+                          }}
+                        >
+                          <Box direction="Column" gap="100">
+                            <Text size="T200" style={{ fontWeight: 700 }}>
+                              PostgreSQL URI (DATABASE_URL)
+                            </Text>
+                            <Input
+                              value={pgUrl}
+                              onChange={(e: any) => setPgUrl(e.target.value)}
+                              placeholder="postgresql://user:password@host:5432/tizi_db"
+                              variant="Surface"
+                              size="400"
                               radii="300"
-                              onClick={() => setSelectedDriver(drv.id)}
-                            >
-                              <Text size="B300">{drv.label}</Text>
-                            </Button>
-                          ))}
-                        </Box>
+                              style={{ fontFamily: 'monospace' }}
+                            />
+                          </Box>
 
-                        {(selectedDriver === 'postgres' || selectedDriver === 'mysql') && (
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                              gap: '12px',
-                            }}
-                          >
-                            <Box
-                              direction="Column"
-                              gap="100"
-                              style={{
-                                padding: '12px',
-                                borderRadius: '10px',
-                                backgroundColor: 'var(--tizi-bg-canvas)',
-                                border: '1px solid var(--tizi-border-subtle)',
-                              }}
-                            >
-                              <Text size="T200" style={{ fontWeight: 700 }}>
-                                PostgreSQL Connection URI (DATABASE_URL)
-                              </Text>
-                              <Text size="T200" priority="300">
-                                Active Target:{' '}
-                                <code>
-                                  {dbStatus?.postgresTarget ||
-                                    'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_db'}
-                                </code>
-                              </Text>
-                              <Input
-                                value={pgUrl}
-                                onChange={(e: any) => setPgUrl(e.target.value)}
-                                placeholder="postgresql://user:password@host:5432/tizi_db"
-                                variant="Surface"
-                                size="400"
-                                radii="300"
-                                style={{ fontFamily: 'monospace' }}
-                              />
-                            </Box>
-
-                            <Box
-                              direction="Column"
-                              gap="100"
-                              style={{
-                                padding: '12px',
-                                borderRadius: '10px',
-                                backgroundColor: 'var(--tizi-bg-canvas)',
-                                border: '1px solid var(--tizi-border-subtle)',
-                              }}
-                            >
-                              <Text size="T200" style={{ fontWeight: 700 }}>
-                                MySQL / MariaDB Connection URI (MYSQL_URL)
-                              </Text>
-                              <Text size="T200" priority="300">
-                                Active Target:{' '}
-                                <code>
-                                  {dbStatus?.mysqlTarget ||
-                                    'mysql://tizi_admin:****@127.0.0.1:3306/tizi_db'}
-                                </code>
-                              </Text>
-                              <Input
-                                value={myUrl}
-                                onChange={(e: any) => setMyUrl(e.target.value)}
-                                placeholder="mysql://root:password@host:3306/tizi_db"
-                                variant="Surface"
-                                size="400"
-                                radii="300"
-                                style={{ fontFamily: 'monospace' }}
-                              />
-                            </Box>
-                          </div>
-                        )}
-
-                        <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
-                          <Text size="T200" priority="300">
-                            SQLite File: <code>{dbStatus?.sqlitePath}</code> · JSON File:{' '}
-                            <code>{dbStatus?.jsonPath}</code>
-                          </Text>
+                          <Box direction="Column" gap="100">
+                            <Text size="T200" style={{ fontWeight: 700 }}>
+                              MySQL / MariaDB URI (MYSQL_URL)
+                            </Text>
+                            <Input
+                              value={myUrl}
+                              onChange={(e: any) => setMyUrl(e.target.value)}
+                              placeholder="mysql://root:password@host:3306/tizi_db"
+                              variant="Surface"
+                              size="400"
+                              radii="300"
+                              style={{ fontFamily: 'monospace' }}
+                            />
+                          </Box>
+                        </div>
+                        <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'flex-end' }}>
                           <Button
                             size="300"
                             variant="Primary"
                             radii="300"
                             onClick={handleSaveDriver}
                           >
-                            <Text size="B300">Test &amp; Apply Driver</Text>
+                            <Text size="B300">Save &amp; Test Connection</Text>
                           </Button>
-                        </Box>
+                        </div>
+                      </details>
 
-                        {dbFeedback && (
-                          <div
-                            data-testid="db-feedback-banner"
-                            style={{
-                              padding: '8px 12px',
-                              borderRadius: '8px',
-                              backgroundColor: dbFeedbackOk
-                                ? 'rgba(35, 165, 90, 0.14)'
-                                : 'rgba(242, 63, 67, 0.14)',
-                              border: `1px solid ${
-                                dbFeedbackOk ? 'rgba(35, 165, 90, 0.4)' : 'rgba(242, 63, 67, 0.4)'
-                              }`,
-                              color: dbFeedbackOk ? '#23A55A' : '#F23F43',
-                              fontSize: '12.5px',
-                              fontWeight: 600,
-                            }}
-                          >
-                            {dbFeedback}
-                          </div>
-                        )}
-                      </Box>
+                      {dbFeedback && (
+                        <div
+                          data-testid="db-feedback-banner"
+                          style={{
+                            padding: '8px 12px',
+                            borderRadius: '8px',
+                            backgroundColor: dbFeedbackOk
+                              ? 'rgba(35, 165, 90, 0.14)'
+                              : 'rgba(242, 63, 67, 0.14)',
+                            border: `1px solid ${
+                              dbFeedbackOk ? 'rgba(35, 165, 90, 0.4)' : 'rgba(242, 63, 67, 0.4)'
+                            }`,
+                            color: dbFeedbackOk ? '#23A55A' : '#F23F43',
+                            fontSize: '12.5px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {dbFeedback}
+                        </div>
+                      )}
                     </SequenceCard>
 
-                    {/* Full Bidirectional Database Migration Studio */}
+                    {/* Clean Live Migration & Backup Bar */}
                     <SequenceCard
                       variant="SurfaceVariant"
                       direction="Column"
                       gap="300"
                       data-testid="database-migration-studio"
                       style={{
-                        padding: config.space.S400,
-                        borderRadius: config.radii.R400,
+                        padding: '20px',
+                        borderRadius: '14px',
                         backgroundColor: 'var(--tizi-bg-elevated)',
                         border: '1px solid var(--tizi-border-subtle)',
                       }}
@@ -1099,12 +1039,10 @@ export function TiziAdminView() {
                       <Box justifyContent="SpaceBetween" alignItems="Center" wrap="Wrap" gap="200">
                         <Box direction="Column" gap="100">
                           <Text size="H4" style={{ color: 'var(--tizi-text-primary)' }}>
-                            Live Database Engine Migration &amp; Snapshot Studio
+                            Live Engine Migration &amp; Backups
                           </Text>
                           <Text size="T200" priority="300">
-                            Migrate all 10 tables (users, sessions, spaces, rooms, events, roles,
-                            stickers, gifs, audit_logs, join_requests) between SQLite, JSON,
-                            PostgreSQL, and MySQL with SHA-256 checksum verification.
+                            Copy all records between storage engines with SHA-256 verification or export a full snapshot.
                           </Text>
                         </Box>
 
@@ -1162,7 +1100,7 @@ export function TiziAdminView() {
                           }}
                         >
                           <Text size="L400" priority="300">
-                            1. SOURCE ENGINE (READ FROM)
+                            SOURCE ENGINE
                           </Text>
                           <Box gap="100" wrap="Wrap">
                             {(['sqlite', 'json', 'postgres', 'mysql'] as DatabaseDriverType[]).map(
@@ -1194,7 +1132,7 @@ export function TiziAdminView() {
                           }}
                         >
                           <Text size="L400" priority="300">
-                            2. TARGET ENGINE (MIGRATE INTO)
+                            TARGET ENGINE
                           </Text>
                           <Box gap="100" wrap="Wrap">
                             {(['sqlite', 'json', 'postgres', 'mysql'] as DatabaseDriverType[]).map(
@@ -1222,8 +1160,8 @@ export function TiziAdminView() {
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '8px',
-                            fontSize: '13px',
-                            color: 'var(--tizi-text-primary)',
+                            fontSize: '12.5px',
+                            color: 'var(--tizi-text-secondary)',
                             cursor: 'pointer',
                           }}
                         >
@@ -1233,8 +1171,7 @@ export function TiziAdminView() {
                             onChange={(e) => setSwitchActiveOnMigrate(e.target.checked)}
                           />
                           <span>
-                            Automatically switch active server database engine to{' '}
-                            <b>{migrationTarget.toUpperCase()}</b> after migration
+                            Switch primary server engine to <b>{migrationTarget.toUpperCase()}</b> after migration
                           </span>
                         </label>
 
@@ -1248,8 +1185,8 @@ export function TiziAdminView() {
                         >
                           <Text size="B300">
                             {isMigrating
-                              ? 'Migrating All Tables...'
-                              : `Migrate ${migrationSource.toUpperCase()} -> ${migrationTarget.toUpperCase()} & Switch`}
+                              ? 'Migrating Tables...'
+                              : `Migrate ${migrationSource.toUpperCase()} → ${migrationTarget.toUpperCase()}`}
                           </Text>
                         </Button>
                       </Box>

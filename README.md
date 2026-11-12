@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="public/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg" alt="tizi logo" width="84" style="border-radius: 18px;" />
+</p>
+
 # tizi — Self-Hosted End-to-End Encrypted Communication Platform
 
 **tizi** is a self-hosted, end-to-end encrypted real-time communication platform built with TypeScript, React, Express, WebSockets, WebRTC, and a hot-swappable multi-engine persistence layer (**SQLite WAL**, **PostgreSQL**, **MySQL / MariaDB**, and **Atomic JSON Snapshots**).

@@ -185,23 +185,19 @@ export function TiziAuthPage() {
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <div
+              <img
+                src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+                alt="tizi logo"
+                draggable={false}
                 style={{
-                  width: 34,
-                  height: 34,
+                  width: 38,
+                  height: 38,
                   borderRadius: '10px',
-                  backgroundColor: 'var(--tizi-accent)',
-                  color: '#FFFFFF',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontWeight: 800,
-                  fontSize: '18px',
-                  letterSpacing: '-0.04em',
+                  objectFit: 'cover',
+                  border: '1px solid rgba(255, 255, 255, 0.14)',
+                  boxShadow: '0 6px 18px rgba(0, 0, 0, 0.35)',
                 }}
-              >
-                t
-              </div>
+              />
               <span
                 style={{
                   fontSize: '24px',

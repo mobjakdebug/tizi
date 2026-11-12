@@ -367,6 +367,8 @@ export function CinnyRoomView() {
     return cmds.filter((c) => c.cmd.slice(1).startsWith(q));
   }, [composerText]);
 
+  const [selectedMentionIdx, setSelectedMentionIdx] = useState(0);
+
   const mentionSuggestions = useMemo(() => {
     const match = composerText.match(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/);
     if (!match) return [];
@@ -374,10 +376,43 @@ export function CinnyRoomView() {
     return users
       .filter(
         (u) =>
-          u.username.toLowerCase().includes(q) || u.displayName.toLowerCase().includes(q)
+          !q ||
+          u.username.toLowerCase().includes(q) ||
+          u.displayName.toLowerCase().includes(q)
       )
-      .slice(0, 5);
+      .slice(0, 8);
   }, [composerText, users]);
+
+  useEffect(() => {
+    setSelectedMentionIdx(0);
+  }, [mentionSuggestions.length, composerText]);
+
+  const applyMentionSuggestion = (targetUsername: string) => {
+    setComposerText((prev) => {
+      if (/(?:^|\s)@([a-zA-Z0-9_.-]*)$/.test(prev)) {
+        return prev.replace(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/, (m) =>
+          m.startsWith(' ') ? ` @${targetUsername} ` : `@${targetUsername} `
+        );
+      }
+      const needsSpace = prev.length > 0 && !prev.endsWith(' ');
+      return `${prev}${needsSpace ? ' ' : ''}@${targetUsername} `;
+    });
+    setTimeout(() => {
+      messageInputRef.current?.focus();
+    }, 0);
+  };
+
+  useEffect(() => {
+    const onInsertMention = (ev: Event) => {
+      const custom = ev as CustomEvent<{ username?: string }>;
+      const uname = custom.detail?.username;
+      if (uname) {
+        applyMentionSuggestion(uname);
+      }
+    };
+    window.addEventListener('tizi:insert-mention', onInsertMention as EventListener);
+    return () => window.removeEventListener('tizi:insert-mention', onInsertMention as EventListener);
+  }, []);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1123,7 +1158,12 @@ export function CinnyRoomView() {
               }}
             >
               {ev.msgtype === 'm.emote' ? `* ${sender.displayName} ` : ''}
-              <RichMarkdownBody text={dec.plaintext} />
+              <RichMarkdownBody
+                text={dec.plaintext}
+                users={users}
+                currentUserId={currentUser?.userId}
+                onMentionClick={(u) => setViewingProfileUser(u)}
+              />
             </MessageTextBody>
           )}
         {pollNode}
@@ -1132,6 +1172,14 @@ export function CinnyRoomView() {
         {attachmentNode}
         {reactionsNode}
       </Box>
+    );
+
+    const mentionsCurrentUser = Boolean(
+      currentUser &&
+        dec.plaintext &&
+        (dec.plaintext.toLowerCase().includes(`@${currentUser.username.toLowerCase()}`) ||
+          dec.plaintext.toLowerCase().includes(`@${currentUser.displayName.toLowerCase()}`) ||
+          dec.plaintext.toLowerCase().includes('@everyone'))
     );
 
     return (
@@ -1153,7 +1201,7 @@ export function CinnyRoomView() {
           id={`event-${ev.eventId}`}
           space="200"
           collapse={isCollapsed}
-          highlight={highlightedEventId === ev.eventId}
+          highlight={highlightedEventId === ev.eventId || mentionsCurrentUser}
           onMouseEnter={() => setHoveredEventId(ev.eventId)}
           onMouseLeave={() => setHoveredEventId((prev) => (prev === ev.eventId ? null : prev))}
           onContextMenu={(e: any) => {
@@ -1170,7 +1218,12 @@ export function CinnyRoomView() {
             position: 'relative',
             marginTop: isCollapsed ? 0 : `${messageSpacing}px`,
             borderRadius: '8px',
-            backgroundColor: isHovered ? 'var(--tizi-bg-hover)' : undefined,
+            borderLeft: mentionsCurrentUser ? '3px solid var(--tizi-accent)' : undefined,
+            backgroundColor: isHovered
+              ? 'var(--tizi-bg-hover)'
+              : mentionsCurrentUser
+                ? 'color-mix(in srgb, var(--tizi-accent) 8%, transparent)'
+                : undefined,
             transition: 'background-color 100ms ease',
           }}
         >
@@ -2218,69 +2271,196 @@ export function CinnyRoomView() {
             </Box>
           )}
 
-          {/* Slash Command & @Mention Autocomplete Bar */}
+          {/* Stoat-Style Slash Command & @Mention Autocomplete Popover */}
           {(slashSuggestions.length > 0 || mentionSuggestions.length > 0) && (
-            <SequenceCard
-              variant="Surface"
-              direction="Column"
-              gap="100"
+            <div
+              data-testid="mention-autocomplete-popover"
               style={{
                 marginBottom: '8px',
-                padding: '10px 12px',
-                borderRadius: '10px',
+                padding: '8px',
+                borderRadius: '12px',
                 backgroundColor: 'var(--tizi-bg-popover)',
                 border: '1px solid var(--tizi-border-strong)',
                 boxShadow: 'var(--tizi-shadow-float)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
               }}
             >
-              <Text size="L400" priority="300">
-                {slashSuggestions.length > 0 ? 'Slash Commands' : 'Mention Member'}
-              </Text>
-              <Box wrap="Wrap" gap="100">
-                {slashSuggestions.map((s) => (
-                  <Chip
-                    key={s.cmd}
-                    type="button"
-                    size="400"
-                    radii="300"
-                    variant="SurfaceVariant"
-                    onClick={() => {
-                      if (s.cmd === '/spoiler ') {
-                        setComposerText('||spoiler||');
-                      } else {
-                        setComposerText(s.cmd);
-                      }
-                      messageInputRef.current?.focus();
-                    }}
-                  >
-                    <Text size="T200">
-                      <b>{s.cmd.trim()}</b> · {s.desc}
-                    </Text>
-                  </Chip>
-                ))}
-                {mentionSuggestions.map((u) => (
-                  <Chip
-                    key={u.userId}
-                    type="button"
-                    size="400"
-                    radii="300"
-                    variant="SurfaceVariant"
-                    onClick={() => {
-                      setComposerText((prev) =>
-                        prev.replace(/(?:^|\s)@([a-zA-Z0-9_.-]*)$/, (m) =>
-                          m.startsWith(' ') ? ` @${u.username} ` : `@${u.username} `
-                        )
-                      );
-                      messageInputRef.current?.focus();
-                    }}
-                  >
-                    <Text size="T200">
-                      <b>{u.displayName}</b> (@{u.username})
-                    </Text>
-                  </Chip>
-                ))}
-              </Box>
-            </SequenceCard>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '2px 8px 4px',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '11px',
+                    fontWeight: 800,
+                    letterSpacing: '0.06em',
+                    textTransform: 'uppercase',
+                    color: 'var(--tizi-text-muted)',
+                  }}
+                >
+                  {slashSuggestions.length > 0 ? 'Slash Commands' : 'Members Matching @Mention'}
+                </span>
+                <span style={{ fontSize: '11px', color: 'var(--tizi-text-muted)' }}>
+                  ↑↓ to navigate · Enter or Tab to tag
+                </span>
+              </div>
+
+              {slashSuggestions.length > 0 && (
+                <Box wrap="Wrap" gap="100" style={{ padding: '0 4px' }}>
+                  {slashSuggestions.map((s) => (
+                    <Chip
+                      key={s.cmd}
+                      type="button"
+                      size="400"
+                      radii="300"
+                      variant="SurfaceVariant"
+                      onClick={() => {
+                        if (s.cmd === '/spoiler ') {
+                          setComposerText('||spoiler||');
+                        } else {
+                          setComposerText(s.cmd);
+                        }
+                        messageInputRef.current?.focus();
+                      }}
+                    >
+                      <Text size="T200">
+                        <b>{s.cmd.trim()}</b> · {s.desc}
+                      </Text>
+                    </Chip>
+                  ))}
+                </Box>
+              )}
+
+              {mentionSuggestions.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  {mentionSuggestions.map((u, idx) => {
+                    const isSelected = idx === selectedMentionIdx;
+                    const presenceColor =
+                      u.presence === 'idle'
+                        ? '#F59E0B'
+                        : u.presence === 'dnd'
+                          ? '#EF4444'
+                          : u.presence === 'offline'
+                            ? '#64748B'
+                            : '#10B981';
+                    return (
+                      <button
+                        key={u.userId}
+                        type="button"
+                        data-testid={`mention-option-${u.username}`}
+                        onMouseEnter={() => setSelectedMentionIdx(idx)}
+                        onClick={() => applyMentionSuggestion(u.username)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          backgroundColor: isSelected
+                            ? 'var(--tizi-accent-soft)'
+                            : 'transparent',
+                          color: 'var(--tizi-text-primary)',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          transition: 'background-color 100ms ease',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                          <div style={{ position: 'relative', width: 28, height: 28, flexShrink: 0 }}>
+                            <div
+                              style={{
+                                width: 28,
+                                height: 28,
+                                borderRadius: '50%',
+                                overflow: 'hidden',
+                                backgroundColor: u.avatarColor || 'var(--tizi-accent)',
+                                color: '#FFFFFF',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontWeight: 700,
+                                fontSize: '11px',
+                              }}
+                            >
+                              {u.avatarUrl ? (
+                                <img
+                                  src={u.avatarUrl}
+                                  alt={u.displayName}
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                              ) : (
+                                nameInitials(u.displayName, 2)
+                              )}
+                            </div>
+                            <span
+                              style={{
+                                position: 'absolute',
+                                right: -1,
+                                bottom: -1,
+                                width: 9,
+                                height: 9,
+                                borderRadius: '50%',
+                                backgroundColor: presenceColor,
+                                border: '2px solid var(--tizi-bg-popover)',
+                              }}
+                            />
+                          </div>
+                          <span style={{ fontWeight: 700, fontSize: '13px', color: 'var(--tizi-text-primary)' }}>
+                            {u.displayName}
+                          </span>
+                          <span style={{ fontSize: '12px', color: 'var(--tizi-text-muted)', fontFamily: 'monospace' }}>
+                            @{u.username}
+                          </span>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                          {u.powerLevel >= 100 ? (
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: '5px',
+                                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                                color: '#F59E0B',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Owner
+                            </span>
+                          ) : u.powerLevel >= 50 ? (
+                            <span
+                              style={{
+                                padding: '2px 7px',
+                                borderRadius: '5px',
+                                backgroundColor: 'rgba(99, 102, 241, 0.14)',
+                                color: '#818CF8',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Moderator
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: '11px', color: 'var(--tizi-text-muted)' }}>
+                              Member
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Hidden File Inputs */}
@@ -2843,6 +3023,29 @@ export function CinnyRoomView() {
                             )}px`;
                           }}
                           onKeyDown={(e: any) => {
+                            if (mentionSuggestions.length > 0) {
+                              if (e.key === 'ArrowDown') {
+                                e.preventDefault();
+                                setSelectedMentionIdx((prev) => (prev + 1) % mentionSuggestions.length);
+                                return;
+                              }
+                              if (e.key === 'ArrowUp') {
+                                e.preventDefault();
+                                setSelectedMentionIdx(
+                                  (prev) => (prev - 1 + mentionSuggestions.length) % mentionSuggestions.length
+                                );
+                                return;
+                              }
+                              if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                                e.preventDefault();
+                                const target =
+                                  mentionSuggestions[selectedMentionIdx] || mentionSuggestions[0];
+                                if (target) {
+                                  applyMentionSuggestion(target.username);
+                                }
+                                return;
+                              }
+                            }
                             if (e.key === 'Enter' && !e.shiftKey) {
                               e.preventDefault();
                               handleSubmit(e as any);
@@ -2889,8 +3092,8 @@ export function CinnyRoomView() {
                               : blockedByRole
                               ? 'Your current role does not allow sending messages'
                               : currentRoom.isDirect
-                              ? `Message @${currentRoom.name}`
-                              : `Message #${currentRoom.name}`
+                              ? `Message @${currentRoom.name} (type @ to tag)`
+                              : `Message #${currentRoom.name} (type @ to tag members)`
                           }
                           aria-label={`Message #${currentRoom.name}`}
                           style={{
@@ -2921,8 +3124,57 @@ export function CinnyRoomView() {
                   </Box>
                 )}
 
-                {/* Right Frameless Inline Cluster (GIF, Sticker, Emoji, Formatting, Voice, Send) */}
+                {/* Right Frameless Inline Cluster (@Mention, GIF, Sticker, Emoji, Formatting, Voice, Send) */}
                 <Box alignItems="Center" gap="100" shrink="No">
+                  <TooltipProvider
+                    position="Top"
+                    tooltip={
+                      <Tooltip>
+                        <Text>Tag / Mention a Member (@)</Text>
+                      </Tooltip>
+                    }
+                  >
+                    {(triggerRef) => (
+                      <button
+                        type="button"
+                        ref={triggerRef}
+                        data-testid="composer-mention-btn"
+                        aria-label="Mention Member"
+                        onClick={() => {
+                          setComposerText((prev) => {
+                            if (prev.endsWith('@')) return prev;
+                            const needsSpace = prev.length > 0 && !prev.endsWith(' ');
+                            return `${prev}${needsSpace ? ' ' : ''}@`;
+                          });
+                          setTimeout(() => messageInputRef.current?.focus(), 0);
+                        }}
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: '6px',
+                          border: 'none',
+                          backgroundColor:
+                            mentionSuggestions.length > 0
+                              ? 'var(--tizi-accent-soft)'
+                              : 'transparent',
+                          color:
+                            mentionSuggestions.length > 0
+                              ? 'var(--tizi-accent)'
+                              : 'var(--tizi-text-secondary)',
+                          fontWeight: 800,
+                          fontSize: '14px',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: 0,
+                        }}
+                      >
+                        @
+                      </button>
+                    )}
+                  </TooltipProvider>
+
                   {!isRecordingVoice && (
                     <TooltipProvider
                       position="Top"

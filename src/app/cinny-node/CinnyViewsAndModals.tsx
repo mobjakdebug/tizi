@@ -1316,11 +1316,15 @@ export function CinnyGlobalModals() {
     securityPolicy,
     deviceKeyBundle,
     rotateDeviceEcdhKeys,
+    roles,
   } = useCinnyNode();
 
   const [sasEmojis, setSasEmojis] = useState<SasEmojiItem[]>([]);
   const [forwardFilter, setForwardFilter] = useState('');
   const [quickSwitchQuery, setQuickSwitchQuery] = useState('');
+  const [profileModalTab, setProfileModalTab] = useState<'about' | 'mutual' | 'security'>('about');
+  const [profileModalNote, setProfileModalNote] = useState('');
+  const [copiedProfileField, setCopiedProfileField] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<
     'profile' | 'appearance' | 'voice' | 'keybinds' | 'security'
   >('profile');
@@ -1432,6 +1436,18 @@ export function CinnyGlobalModals() {
       setProfileBannerGradient(currentUser.bannerGradient || '');
     }
   }, [currentUser]);
+
+  useEffect(() => {
+    if (viewingProfileUser) {
+      setProfileModalTab('about');
+      try {
+        const saved = localStorage.getItem(`tizi_user_note_${viewingProfileUser.userId}`) || '';
+        setProfileModalNote(saved);
+      } catch {
+        setProfileModalNote('');
+      }
+    }
+  }, [viewingProfileUser]);
 
   // Enumerate real hardware audio input/output devices when Voice tab or Settings opens
   useEffect(() => {
@@ -3590,78 +3606,300 @@ export function CinnyGlobalModals() {
         </OverlayCenter>
       </Overlay>
 
-      {/* 8. User Profile Card Modal */}
+      {/* 8. Stoat-Inspired Multi-Tab User Profile Card Modal */}
       <Overlay
         open={viewingProfileUser !== null}
         backdrop={<OverlayBackdrop onClick={() => setViewingProfileUser(null)} />}
       >
         <OverlayCenter>
-          {viewingProfileUser && (
-            <Dialog
-              variant="Surface"
-              style={{
-                width: '92vw',
-                maxWidth: toRem(440),
-                overflow: 'hidden',
-                borderRadius: '18px',
-                backgroundColor: 'var(--tizi-bg-popover)',
-                border: '1px solid var(--tizi-border-strong)',
-                boxShadow: 'var(--tizi-shadow-float)',
-              }}
-            >
-              <Box
+          {viewingProfileUser && (() => {
+            const presence = viewingProfileUser.presence || 'online';
+            const presenceDotColor =
+              presence === 'online'
+                ? '#10B981'
+                : presence === 'idle'
+                  ? '#F59E0B'
+                  : presence === 'dnd'
+                    ? '#EF4444'
+                    : '#6E7785';
+            const presenceLabel =
+              presence === 'online'
+                ? 'Online'
+                : presence === 'idle'
+                  ? 'Idle'
+                  : presence === 'dnd'
+                    ? 'Do Not Disturb'
+                    : 'Offline';
+            const isSelf = currentUser?.userId === viewingProfileUser.userId;
+            const assignedRoles = roles.filter((r) => (viewingProfileUser.roleIds || []).includes(r.roleId));
+            const sharedSpaces = spaces.filter((s) => s.roomIds.length > 0);
+            const sharedRooms = rooms.filter((r) => !r.isDirect);
+
+            return (
+              <Dialog
+                variant="Surface"
+                data-testid="user-profile-modal"
                 style={{
-                  height: toRem(116),
-                  background: viewingProfileUser.bannerUrl
-                    ? `url(${viewingProfileUser.bannerUrl}) center/cover no-repeat`
-                    : viewingProfileUser.bannerGradient ||
-                      'linear-gradient(135deg, #163029 0%, #0D161E 100%)',
-                  position: 'relative',
+                  width: '94vw',
+                  maxWidth: toRem(510),
+                  overflow: 'hidden',
+                  borderRadius: '20px',
+                  backgroundColor: 'var(--tizi-bg-popover)',
+                  border: '1px solid var(--tizi-border-strong)',
+                  boxShadow: 'var(--tizi-shadow-float)',
                 }}
               >
-                <IconButton
-                  size="300"
-                  variant="Surface"
-                  aria-label="Close User Profile"
-                  onClick={() => setViewingProfileUser(null)}
-                  style={{ position: 'absolute', top: 12, right: 12 }}
+                {/* Stoat Profile Hero Banner */}
+                <Box
+                  style={{
+                    height: toRem(136),
+                    background: viewingProfileUser.bannerUrl
+                      ? `url(${viewingProfileUser.bannerUrl}) center/cover no-repeat`
+                      : viewingProfileUser.bannerGradient ||
+                        'linear-gradient(135deg, #E11D48 0%, #31102F 55%, #0F172A 100%)',
+                    position: 'relative',
+                  }}
                 >
-                  <Icon src={Icons.Cross} />
-                </IconButton>
-              </Box>
-
-              <Box direction="Column" gap="300" style={{ padding: '20px 24px 24px' }}>
-                <Box justifyContent="SpaceBetween" alignItems="Center">
-                  <Box alignItems="Center" gap="200">
-                    <div
+                  {/* Top-Right Badges & Close */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 12,
+                      right: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <span
                       style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: '50%',
-                        overflow: 'hidden',
-                        backgroundColor: viewingProfileUser.avatarColor,
-                        color: '#FFFFFF',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(10, 12, 16, 0.72)',
+                        backdropFilter: 'blur(8px)',
+                        border: '1px solid rgba(255,255,255,0.16)',
+                        color: viewingProfileUser.powerLevel >= 100 ? '#F59E0B' : '#F2F4F8',
+                        fontSize: '10.5px',
                         fontWeight: 800,
-                        fontSize: '18px',
-                        border: '3px solid var(--tizi-bg-popover)',
+                        letterSpacing: '0.04em',
                       }}
                     >
-                      {viewingProfileUser.avatarUrl ? (
-                        <img
-                          src={viewingProfileUser.avatarUrl}
-                          alt={viewingProfileUser.displayName}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
+                      {viewingProfileUser.powerLevel >= 100
+                        ? '👑 SERVER OWNER · PL 100'
+                        : viewingProfileUser.powerLevel >= 50
+                          ? '🛡️ MODERATOR · PL 50'
+                          : 'MEMBER'}
+                    </span>
+                    <IconButton
+                      size="300"
+                      variant="Surface"
+                      aria-label="Close User Profile"
+                      onClick={() => setViewingProfileUser(null)}
+                      style={{
+                        backgroundColor: 'rgba(10, 12, 16, 0.65)',
+                        color: '#FFFFFF',
+                        borderRadius: '999px',
+                      }}
+                    >
+                      <Icon src={Icons.Cross} />
+                    </IconButton>
+                  </div>
+                </Box>
+
+                {/* Overlapping Stoat Avatar + Quick Action Bar */}
+                <Box direction="Column" style={{ padding: '0 24px 22px' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-end',
+                      justifyContent: 'space-between',
+                      marginTop: '-42px',
+                      marginBottom: '14px',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    {/* Avatar with Presence Status Ring */}
+                    <div
+                      style={{
+                        position: 'relative',
+                        width: 84,
+                        height: 84,
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--tizi-bg-popover)',
+                        padding: 5,
+                        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          borderRadius: '50%',
+                          overflow: 'hidden',
+                          backgroundColor: viewingProfileUser.avatarColor,
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 800,
+                          fontSize: '24px',
+                        }}
+                      >
+                        {viewingProfileUser.avatarUrl ? (
+                          <img
+                            src={viewingProfileUser.avatarUrl}
+                            alt={viewingProfileUser.displayName}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <span>{nameInitials(viewingProfileUser.displayName, 2)}</span>
+                        )}
+                      </div>
+                      <span
+                        title={presenceLabel}
+                        style={{
+                          position: 'absolute',
+                          bottom: 3,
+                          right: 3,
+                          width: 20,
+                          height: 20,
+                          borderRadius: '50%',
+                          backgroundColor: presenceDotColor,
+                          border: '3.5px solid var(--tizi-bg-popover)',
+                        }}
+                      />
+                    </div>
+
+                    {/* Stoat Quick Action Toolbar */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        data-testid="profile-modal-mention-btn"
+                        onClick={() => {
+                          const targetUsername = viewingProfileUser.username;
+                          setViewingProfileUser(null);
+                          window.dispatchEvent(
+                            new CustomEvent('tizi:insert-mention', {
+                              detail: { username: targetUsername },
+                            })
+                          );
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '8px 13px',
+                          borderRadius: '10px',
+                          border: '1px solid var(--tizi-border-subtle)',
+                          backgroundColor: 'var(--tizi-bg-elevated)',
+                          color: 'var(--tizi-text-primary)',
+                          fontWeight: 700,
+                          fontSize: '12px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span style={{ color: 'var(--tizi-accent)', fontWeight: 800 }}>@</span>
+                        <span>Mention</span>
+                      </button>
+
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          data-testid="profile-modal-verify-btn"
+                          onClick={() => {
+                            const target = viewingProfileUser;
+                            setViewingProfileUser(null);
+                            setVerifyingUser(target);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '8px 13px',
+                            borderRadius: '10px',
+                            border: '1px solid var(--tizi-border-subtle)',
+                            backgroundColor: 'var(--tizi-bg-elevated)',
+                            color: 'var(--tizi-text-primary)',
+                            fontWeight: 700,
+                            fontSize: '12px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Icon size="100" src={Icons.ShieldUser} />
+                          <span>Verify E2EE</span>
+                        </button>
+                      )}
+
+                      {isSelf ? (
+                        <button
+                          type="button"
+                          data-testid="profile-modal-edit-btn"
+                          onClick={() => {
+                            setViewingProfileUser(null);
+                            setSettingsTab('profile');
+                            setIsSettingsOpen(true);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '8px 15px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            backgroundColor: 'var(--tizi-accent)',
+                            color: '#FFFFFF',
+                            fontWeight: 700,
+                            fontSize: '12px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Icon size="100" src={Icons.Pencil} />
+                          <span>Edit Profile</span>
+                        </button>
                       ) : (
-                        <span>{nameInitials(viewingProfileUser.displayName, 2)}</span>
+                        <button
+                          type="button"
+                          data-testid="profile-modal-dm-btn"
+                          onClick={() => {
+                            const target = viewingProfileUser;
+                            setViewingProfileUser(null);
+                            startDirectMessage(target);
+                          }}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '8px 15px',
+                            borderRadius: '10px',
+                            border: 'none',
+                            backgroundColor: 'var(--tizi-accent)',
+                            color: '#FFFFFF',
+                            fontWeight: 700,
+                            fontSize: '12px',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Icon size="100" src={Icons.Message} />
+                          <span>Message</span>
+                        </button>
                       )}
                     </div>
-                    <Box direction="Column" gap="100">
+                  </div>
+
+                  {/* Identity Block (Display Name, Pronouns, Handle, Status Bubble) */}
+                  <div
+                    style={{
+                      padding: '14px 16px',
+                      borderRadius: '14px',
+                      backgroundColor: 'var(--tizi-bg-sidebar)',
+                      border: '1px solid var(--tizi-border-subtle)',
+                      marginBottom: '12px',
+                    }}
+                  >
+                    <Box alignItems="Center" justifyContent="SpaceBetween" gap="200" wrap="Wrap">
                       <Box alignItems="Center" gap="100" wrap="Wrap">
-                        <Text size="H4" style={{ fontWeight: 800 }}>
+                        <Text size="H4" style={{ fontWeight: 800, color: 'var(--tizi-text-primary)' }}>
                           {viewingProfileUser.displayName}
                         </Text>
                         {viewingProfileUser.pronouns && (
@@ -3673,124 +3911,539 @@ export function CinnyGlobalModals() {
                               border: '1px solid var(--tizi-border-subtle)',
                               color: 'var(--tizi-text-secondary)',
                               fontSize: '11px',
-                              fontWeight: 600,
+                              fontWeight: 700,
                             }}
                           >
                             {viewingProfileUser.pronouns}
                           </span>
                         )}
+                        {viewingProfileUser.verified && (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px',
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+                              border: '1px solid rgba(16, 185, 129, 0.35)',
+                              color: '#10B981',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                            }}
+                          >
+                            ✓ E2EE Verified
+                          </span>
+                        )}
                       </Box>
-                      <Text size="T200" style={{ color: 'var(--tizi-text-muted)' }}>
-                        @{viewingProfileUser.username} · {viewingProfileUser.userId}
-                      </Text>
-                    </Box>
-                  </Box>
 
-                  {viewingProfileUser.powerLevel >= 100 && (
-                    <span
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          color: presenceDotColor,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 7,
+                            height: 7,
+                            borderRadius: '50%',
+                            backgroundColor: presenceDotColor,
+                          }}
+                        />
+                        {presenceLabel}
+                      </span>
+                    </Box>
+
+                    <div
                       style={{
-                        padding: '4px 10px',
-                        borderRadius: '8px',
-                        backgroundColor: 'rgba(245, 158, 11, 0.16)',
-                        border: '1px solid rgba(245, 158, 11, 0.35)',
-                        color: '#F59E0B',
-                        fontSize: '11.5px',
-                        fontWeight: 700,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        marginTop: '4px',
+                        flexWrap: 'wrap',
                       }}
                     >
-                      Owner
-                    </span>
-                  )}
-                </Box>
+                      <span
+                        style={{
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          color: 'var(--tizi-text-secondary)',
+                        }}
+                      >
+                        @{viewingProfileUser.username}
+                      </span>
+                      <span style={{ color: 'var(--tizi-text-muted)' }}>·</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(viewingProfileUser.userId);
+                          setCopiedProfileField('id');
+                          setTimeout(() => setCopiedProfileField(null), 1500);
+                        }}
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--tizi-text-muted)',
+                          fontSize: '11.5px',
+                          fontFamily: 'var(--tizi-font-mono)',
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                        title="Click to copy User ID"
+                      >
+                        {copiedProfileField === 'id' ? '✓ Copied User ID' : viewingProfileUser.userId}
+                      </button>
+                    </div>
 
-                {(viewingProfileUser.statusText || viewingProfileUser.statusEmoji) && (
+                    {(viewingProfileUser.statusText || viewingProfileUser.statusEmoji) && (
+                      <div
+                        style={{
+                          marginTop: '10px',
+                          padding: '8px 12px',
+                          borderRadius: '10px',
+                          backgroundColor: 'var(--tizi-bg-elevated)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                          color: 'var(--tizi-text-primary)',
+                          fontSize: '12.5px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                        }}
+                      >
+                        {viewingProfileUser.statusEmoji && (
+                          <span style={{ fontSize: '14px' }}>{viewingProfileUser.statusEmoji}</span>
+                        )}
+                        <span>{viewingProfileUser.statusText}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Stoat 3-Tab Profile Switcher */}
                   <div
                     style={{
-                      padding: '10px 14px',
-                      borderRadius: '12px',
-                      backgroundColor: 'var(--tizi-bg-elevated)',
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, 1fr)',
+                      gap: '4px',
+                      padding: '4px',
+                      borderRadius: '11px',
+                      backgroundColor: 'var(--tizi-bg-sidebar)',
                       border: '1px solid var(--tizi-border-subtle)',
-                      color: 'var(--tizi-text-primary)',
-                      fontSize: '13px',
+                      marginBottom: '12px',
                     }}
                   >
-                    {viewingProfileUser.statusEmoji ? `${viewingProfileUser.statusEmoji} ` : ''}
-                    {viewingProfileUser.statusText}
+                    {(
+                      [
+                        { id: 'about', label: 'About & Roles' },
+                        { id: 'mutual', label: `Mutual (${sharedRooms.length})` },
+                        { id: 'security', label: 'E2EE & Note' },
+                      ] as const
+                    ).map((t) => {
+                      const active = profileModalTab === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          data-testid={`profile-modal-tab-${t.id}`}
+                          onClick={() => setProfileModalTab(t.id)}
+                          style={{
+                            padding: '7px 8px',
+                            borderRadius: '8px',
+                            border: 'none',
+                            backgroundColor: active ? 'var(--tizi-accent)' : 'transparent',
+                            color: active ? '#FFFFFF' : 'var(--tizi-text-secondary)',
+                            fontSize: '11.5px',
+                            fontWeight: active ? 700 : 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {t.label}
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
 
-                {viewingProfileUser.bio && (
-                  <Box direction="Column" gap="100">
-                    <Text
-                      size="L400"
+                  {/* TAB 1: ABOUT & ROLES */}
+                  {profileModalTab === 'about' && (
+                    <div
                       style={{
-                        color: 'var(--tizi-text-muted)',
-                        fontSize: '11px',
-                        letterSpacing: '0.06em',
-                        fontWeight: 700,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                        maxHeight: '250px',
+                        overflowY: 'auto',
                       }}
                     >
-                      ABOUT ME
-                    </Text>
-                    <Text size="T300" style={{ color: 'var(--tizi-text-secondary)' }}>
-                      {viewingProfileUser.bio}
-                    </Text>
-                  </Box>
-                )}
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.07em',
+                            color: 'var(--tizi-text-muted)',
+                            textTransform: 'uppercase',
+                            marginBottom: '5px',
+                          }}
+                        >
+                          About Me
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12.5px',
+                            lineHeight: 1.5,
+                            color: viewingProfileUser.bio
+                              ? 'var(--tizi-text-primary)'
+                              : 'var(--tizi-text-muted)',
+                          }}
+                        >
+                          {viewingProfileUser.bio || 'No bio set yet.'}
+                        </div>
+                      </div>
 
-                <Box justifyContent="End" gap="200">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = viewingProfileUser;
-                      setViewingProfileUser(null);
-                      setVerifyingUser(target);
-                    }}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid var(--tizi-border-subtle)',
-                      backgroundColor: 'var(--tizi-bg-elevated)',
-                      color: 'var(--tizi-text-primary)',
-                      fontWeight: 700,
-                      fontSize: '12.5px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Icon size="100" src={Icons.ShieldUser} />
-                    <span>Verify Device</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = viewingProfileUser;
-                      setViewingProfileUser(null);
-                      startDirectMessage(target);
-                    }}
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      padding: '9px 16px',
-                      borderRadius: '10px',
-                      border: 'none',
-                      backgroundColor: 'var(--tizi-accent)',
-                      color: '#FFFFFF',
-                      fontWeight: 700,
-                      fontSize: '12.5px',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    <Icon size="100" src={Icons.Message} />
-                    <span>Message</span>
-                  </button>
+                      {/* Server Roles */}
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.07em',
+                            color: 'var(--tizi-text-muted)',
+                            textTransform: 'uppercase',
+                            marginBottom: '8px',
+                          }}
+                        >
+                          Roles &amp; Permissions
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {viewingProfileUser.powerLevel >= 100 && (
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                                backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                                border: '1px solid rgba(245, 158, 11, 0.35)',
+                                color: '#F59E0B',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#F59E0B',
+                                }}
+                              />
+                              Server Owner
+                            </span>
+                          )}
+                          {assignedRoles.map((r) => (
+                            <span
+                              key={r.roleId}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                padding: '4px 10px',
+                                borderRadius: '999px',
+                                backgroundColor: 'var(--tizi-bg-elevated)',
+                                border: '1px solid var(--tizi-border-subtle)',
+                                color: 'var(--tizi-text-primary)',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              <span
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: '50%',
+                                  backgroundColor: r.color,
+                                }}
+                              />
+                              {r.name}
+                            </span>
+                          ))}
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              backgroundColor: 'var(--tizi-bg-elevated)',
+                              border: '1px solid var(--tizi-border-subtle)',
+                              color: 'var(--tizi-text-secondary)',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                            }}
+                          >
+                            Power Level {viewingProfileUser.powerLevel}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 2: MUTUAL CHANNELS & SERVERS */}
+                  {profileModalTab === 'mutual' && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                        maxHeight: '250px',
+                        overflowY: 'auto',
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.07em',
+                            color: 'var(--tizi-text-muted)',
+                            textTransform: 'uppercase',
+                            marginBottom: '6px',
+                          }}
+                        >
+                          Mutual Servers ({sharedSpaces.length})
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                          {sharedSpaces.map((sp) => (
+                            <button
+                              key={sp.spaceId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedSpaceId(sp.spaceId);
+                                setViewingProfileUser(null);
+                              }}
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid var(--tizi-border-subtle)',
+                                backgroundColor: 'var(--tizi-bg-elevated)',
+                                color: 'var(--tizi-text-primary)',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {sp.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.07em',
+                            color: 'var(--tizi-text-muted)',
+                            textTransform: 'uppercase',
+                            marginBottom: '6px',
+                          }}
+                        >
+                          Mutual Channels ({sharedRooms.length})
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          {sharedRooms.slice(0, 6).map((rm) => (
+                            <button
+                              key={rm.roomId}
+                              type="button"
+                              onClick={() => {
+                                setSelectedRoomId(rm.roomId);
+                                setViewingProfileUser(null);
+                              }}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                backgroundColor:
+                                  rm.roomId === selectedRoomId
+                                    ? 'var(--tizi-accent-soft)'
+                                    : 'var(--tizi-bg-elevated)',
+                                color: 'var(--tizi-text-primary)',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                textAlign: 'left',
+                              }}
+                            >
+                              <span># {rm.name}</span>
+                              <span style={{ fontSize: '11px', color: 'var(--tizi-text-muted)' }}>
+                                Jump →
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* TAB 3: E2EE SECURITY & PRIVATE NOTE */}
+                  {profileModalTab === 'security' && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                        maxHeight: '250px',
+                        overflowY: 'auto',
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <Box alignItems="Center" justifyContent="SpaceBetween" style={{ marginBottom: '6px' }}>
+                          <span
+                            style={{
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              letterSpacing: '0.07em',
+                              color: 'var(--tizi-text-muted)',
+                              textTransform: 'uppercase',
+                            }}
+                          >
+                            E2EE Device Identity ({viewingProfileUser.deviceId})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(viewingProfileUser.fingerprint);
+                              setCopiedProfileField('fp');
+                              setTimeout(() => setCopiedProfileField(null), 1500);
+                            }}
+                            style={{
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--tizi-accent)',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              padding: 0,
+                            }}
+                          >
+                            {copiedProfileField === 'fp' ? '✓ Copied' : 'Copy Key'}
+                          </button>
+                        </Box>
+                        <div
+                          style={{
+                            padding: '8px 10px',
+                            borderRadius: '8px',
+                            backgroundColor: 'var(--tizi-bg-canvas)',
+                            border: '1px solid var(--tizi-border-subtle)',
+                            fontFamily: 'var(--tizi-font-mono)',
+                            fontSize: '11px',
+                            color: 'var(--tizi-text-secondary)',
+                            wordBreak: 'break-all',
+                          }}
+                        >
+                          {viewingProfileUser.fingerprint}
+                        </div>
+                      </div>
+
+                      <div
+                        style={{
+                          padding: '12px 14px',
+                          borderRadius: '12px',
+                          backgroundColor: 'var(--tizi-bg-sidebar)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            letterSpacing: '0.07em',
+                            color: 'var(--tizi-text-muted)',
+                            textTransform: 'uppercase',
+                            marginBottom: '6px',
+                          }}
+                        >
+                          Private Note (Only visible to you)
+                        </div>
+                        <textarea
+                          value={profileModalNote}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setProfileModalNote(next);
+                            try {
+                              localStorage.setItem(
+                                `tizi_user_note_${viewingProfileUser.userId}`,
+                                next
+                              );
+                            } catch {
+                              // ignore storage quota
+                            }
+                          }}
+                          placeholder={`Click to add a private note for @${viewingProfileUser.username}...`}
+                          rows={2}
+                          style={{
+                            width: '100%',
+                            padding: '8px 10px',
+                            borderRadius: '8px',
+                            border: '1px solid var(--tizi-border-subtle)',
+                            backgroundColor: 'var(--tizi-bg-canvas)',
+                            color: 'var(--tizi-text-primary)',
+                            fontSize: '12px',
+                            resize: 'vertical',
+                            fontFamily: 'inherit',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </Box>
-              </Box>
-            </Dialog>
-          )}
+              </Dialog>
+            );
+          })()}
         </OverlayCenter>
       </Overlay>
 
