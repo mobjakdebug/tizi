@@ -71,7 +71,7 @@ export function CinnyMembersDrawer() {
     rotateDeviceEcdhKeys,
   } = useCinnyNode();
 
-  const [activeTab, setActiveTabState] = useState<RightDrawerTab>('people');
+  const [activeTab, setActiveTabState] = useState<RightDrawerTab>('room');
   const [roomSubTab, setRoomSubTab] = useState<RoomMediaSubTab>('overview');
   const [query, setQuery] = useState('');
   const [hoveredMemberId, setHoveredMemberId] = useState<string | null>(null);
@@ -331,16 +331,36 @@ export function CinnyMembersDrawer() {
           >
             <button
               type="button"
+              data-testid="right-tab-room"
+              onClick={() => setActiveTabState('room')}
+              style={{
+                padding: '4px 8px',
+                borderRadius: '6px',
+                border: 'none',
+                backgroundColor: activeTab === 'room' ? 'var(--tizi-accent)' : 'transparent',
+                color: activeTab === 'room' ? '#FFFFFF' : 'var(--tizi-text-secondary)',
+                fontWeight: 700,
+                fontSize: '11.5px',
+                whiteSpace: 'nowrap',
+                cursor: 'pointer',
+                transition: 'all 120ms ease',
+              }}
+            >
+              Room Info
+            </button>
+            <button
+              type="button"
               data-testid="right-tab-people"
               onClick={() => setActiveTabState('people')}
               style={{
-                padding: '4px 9px',
+                padding: '4px 8px',
                 borderRadius: '6px',
                 border: 'none',
                 backgroundColor: activeTab === 'people' ? 'var(--tizi-accent)' : 'transparent',
                 color: activeTab === 'people' ? '#FFFFFF' : 'var(--tizi-text-secondary)',
                 fontWeight: 700,
                 fontSize: '11.5px',
+                whiteSpace: 'nowrap',
                 cursor: 'pointer',
                 transition: 'all 120ms ease',
               }}
@@ -352,36 +372,19 @@ export function CinnyMembersDrawer() {
               data-testid="right-tab-profile"
               onClick={() => setActiveTabState('profile')}
               style={{
-                padding: '4px 9px',
+                padding: '4px 8px',
                 borderRadius: '6px',
                 border: 'none',
                 backgroundColor: activeTab === 'profile' ? 'var(--tizi-accent)' : 'transparent',
                 color: activeTab === 'profile' ? '#FFFFFF' : 'var(--tizi-text-secondary)',
                 fontWeight: 700,
                 fontSize: '11.5px',
+                whiteSpace: 'nowrap',
                 cursor: 'pointer',
                 transition: 'all 120ms ease',
               }}
             >
               Profile
-            </button>
-            <button
-              type="button"
-              data-testid="right-tab-room"
-              onClick={() => setActiveTabState('room')}
-              style={{
-                padding: '4px 9px',
-                borderRadius: '6px',
-                border: 'none',
-                backgroundColor: activeTab === 'room' ? 'var(--tizi-accent)' : 'transparent',
-                color: activeTab === 'room' ? '#FFFFFF' : 'var(--tizi-text-secondary)',
-                fontWeight: 700,
-                fontSize: '11.5px',
-                cursor: 'pointer',
-                transition: 'all 120ms ease',
-              }}
-            >
-              Room Info
             </button>
           </div>
 
@@ -421,109 +424,6 @@ export function CinnyMembersDrawer() {
               gap="300"
               style={{ padding: '12px 10px' }}
             >
-              {/* Search Filter */}
-              <div style={{ padding: '0 2px' }}>
-                <Input
-                  value={query}
-                  onChange={(e: any) => setQuery(e.target.value)}
-                  placeholder="Filter room members..."
-                  aria-label="Search members"
-                  variant="Surface"
-                  size="300"
-                  radii="300"
-                  before={<Icon size="50" src={Icons.Search} />}
-                  after={
-                    query ? (
-                      <IconButton
-                        size="300"
-                        radii="300"
-                        variant="Surface"
-                        aria-label="Clear member search"
-                        onClick={() => setQuery('')}
-                      >
-                        <Icon size="50" src={Icons.Cross} />
-                      </IconButton>
-                    ) : undefined
-                  }
-                />
-              </div>
-
-              {/* Channel Quick Summary Strip */}
-              {currentRoom && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '6px',
-                    padding: '8px 10px',
-                    borderRadius: '10px',
-                    backgroundColor: 'var(--tizi-bg-elevated)',
-                    border: '1px solid var(--tizi-border-subtle)',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-                    <Icon
-                      size="50"
-                      src={currentRoom.isDirect ? Icons.User : Icons.Hash}
-                      style={{ color: 'var(--tizi-accent)', flexShrink: 0 }}
-                    />
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        fontWeight: 700,
-                        color: 'var(--tizi-text-primary)',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
-                    >
-                      {currentRoom.name}
-                    </span>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTabState('room');
-                        setRoomSubTab('pins');
-                      }}
-                      style={{
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-canvas)',
-                        color: 'var(--tizi-text-secondary)',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      📌 {pinnedEvents.length}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTabState('room');
-                        setRoomSubTab('files');
-                      }}
-                      style={{
-                        padding: '2px 7px',
-                        borderRadius: '6px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-canvas)',
-                        color: 'var(--tizi-text-secondary)',
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      📎 {fileEvents.length}
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* Role Groups */}
               {groupedByRole.map((group) => (
                 <Box key={group.label} direction="Column" gap="100">

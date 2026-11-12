@@ -168,8 +168,18 @@
     {
       "token": "tizi_tok_7b08971ceefc8b8f8240928a338142b197fe11406f079fc298e8d54238d9cbeb",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1794519025469,
-      "expiresAt": 1795123825469
+      "createdAt": 1794519025469
+    },
+    {
+      "token": "tizi_tok_24bdce1f9e13d9a3e4db60e4cf049223d752ab23b9b5315b3315ce624c992cc3",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1794520906662
+    },
+    {
+      "token": "tizi_tok_33fb9dea5be110579f77839088ad063a1a7588572ca24ed37dd779f2b2a90093",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1794521537304,
+      "expiresAt": 1795126337304
     }
   ],
   "spaces": [
@@ -492,30 +502,7 @@
   ],
   "stickers": [],
   "gifs": [],
-  "events": [
-    {
-      "eventId": "$ev_da1a3810fee9",
-      "roomId": "!general:tizi.local",
-      "senderId": "@mobjak:tizi.local",
-      "timestamp": 1794519061574,
-      "type": "m.room.encrypted",
-      "msgtype": "m.text",
-      "encryptedPayload": {
-        "algorithm": "m.megolm.v1.aes-sha2",
-        "sessionId": "megolm_dac1b2876789",
-        "ratchetIndex": 1,
-        "senderDeviceId": "TIZI_MOBJAK_4D76",
-        "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
-        "iv": "z3EO+NNWgjKczImc",
-        "ciphertext": "W9N0qzmzOQbjNWhZNFT4jJZCI8f7H6jSydNDNhJyvO54d9g8j1trTwArQHLbY99kBhCgOPwiO4pzT2sfhcVy68NedNyrLZzKzQXnzGo=",
-        "aad": "!general:tizi.local|@mobjak:tizi.local|megolm_dac1b2876789|1",
-        "mac": "4eee2b50c661f53b9b7cd3393431df65"
-      },
-      "plaintextFallback": "@maya_dev Hey check out the new Stoat profile and right menu!",
-      "bookmarkedBy": [],
-      "reactions": {}
-    }
-  ],
+  "events": [],
   "verificationLogs": [],
   "joinRequests": [],
   "securityPolicy": {

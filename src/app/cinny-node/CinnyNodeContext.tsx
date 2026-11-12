@@ -869,9 +869,11 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       setVerificationLogs(data.verificationLogs);
 
       if (data.rooms.length > 0) {
-        setSelectedRoomId((prev) =>
-          data.rooms.some((r) => r.roomId === prev) ? prev : data.rooms[0].roomId
-        );
+        setSelectedRoomId((prev) => {
+          if (data.rooms.some((r) => r.roomId === prev)) return prev;
+          const firstChannel = data.rooms.find((r) => !r.isDirect);
+          return (firstChannel || data.rooms[0]).roomId;
+        });
       } else {
         setSelectedRoomId('');
       }
