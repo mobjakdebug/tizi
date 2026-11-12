@@ -22,8 +22,8 @@
       ],
       "banned": false,
       "createdAt": 1793708936950,
-      "passwordHash": "d380de14bb8dabeb316631243b71c34b9d23162c569abd7d72b54e6ce81af130",
-      "passwordSalt": "feb2c4e3c2cd44637f68c2309eea54b9",
+      "passwordHash": "b13532c5cdd4ccb1cb538df4b7e0dd628b2c7bad0ed3d162c4822300cb8f6f31",
+      "passwordSalt": "f0f222ac3bf64f65dd5b4f71bba54bf45d729fdcbb79537c4f74345fc994a91c",
       "ecdhPublicKeyJwk": {
         "crv": "P-256",
         "ext": true,
@@ -34,38 +34,16 @@
       }
     },
     {
-      "userId": "@mobjak_owner:tizi.local",
-      "username": "mobjak_owner",
-      "displayName": "Mobjak",
-      "avatarColor": "#85E0BA",
-      "bannerGradient": "",
-      "bio": "Member",
-      "statusText": "Online",
-      "presence": "online",
-      "deviceId": "TIZI_MOBJAK_A10E",
-      "fingerprint": "AF38 AF14 5D76 26DB 473C 783B 1F50 18B7",
-      "verified": true,
-      "powerLevel": 50,
-      "roleIds": [
-        "role_moderator",
-        "role_member"
-      ],
-      "banned": false,
-      "createdAt": 1793894647165,
-      "passwordHash": "e1d969e3a63ef0987003435eb7444cffa4dadcf787d0d9b49632250792d400ed",
-      "passwordSalt": "5b0fe722f29ce4a7a273b20988a1c5ca"
-    },
-    {
-      "userId": "@elena_sec:tizi.local",
-      "username": "elena_sec",
-      "displayName": "Elena Vance",
-      "avatarColor": "#6366f1",
+      "userId": "@maya_dev:tizi.local",
+      "username": "maya_dev",
+      "displayName": "Maya Lin",
+      "avatarColor": "#0ea5e9",
       "bannerGradient": "",
       "presence": "online",
       "statusText": "Verified Member",
       "bio": "Provisioned via Admin Control Center",
-      "deviceId": "TIZI_6EEE3A",
-      "fingerprint": "29DE E582 84E1 B26C C43C 0C89 2CEC A8B2",
+      "deviceId": "TIZI_8CD6F0",
+      "fingerprint": "A3EB 21B8 0EE9 3BEB D288 9572 493B 81F2",
       "verified": true,
       "powerLevel": 0,
       "roleIds": [
@@ -73,9 +51,17 @@
       ],
       "banned": false,
       "approvalStatus": "approved",
-      "createdAt": 1793993777552,
-      "passwordHash": "e8a59655fae832b1eb8f28f1ca8b44faa9d04ea45231e17bbaae82a83092d559",
-      "passwordSalt": "6367e6765a72f03d56640dc3638e5ee3f443e106bc7c3e91d2bc974b3af7a010"
+      "createdAt": 1794515332784,
+      "passwordHash": "ff61f2c8b2b60bd6d5dccd892b4fea807b77c4dd6a21f76fce37205a216bdef6",
+      "passwordSalt": "5ff1d5fa3acc2051604b2892b8ab3387a14cba9e7fdc5ed861c77459c8b4484e",
+      "ecdhPublicKeyJwk": {
+        "crv": "P-256",
+        "ext": true,
+        "key_ops": [],
+        "kty": "EC",
+        "x": "Vq7UmXA6K34hR4VX35EpxfNbc-1ow17cDl-VRiJQ0TI",
+        "y": "FO7ZsyiJ5r__t3_jGH-Ge7HKBcu-qODZTdhs0w-vde0"
+      }
     }
   ],
   "sessions": [
@@ -88,11 +74,6 @@
       "token": "tizi_tok_163eaacefe7f9d7c1b049c210d973ba93f418aad98928749",
       "userId": "@mobjak:tizi.local",
       "createdAt": 1793710605827
-    },
-    {
-      "token": "tizi_tok_7c862137273163869c1e3833f87e9b3fd3b2a7713a75aff3",
-      "userId": "@mobjak:tizi.local",
-      "createdAt": 1793712899368
     },
     {
       "token": "tizi_tok_4145d69ec77d86403819a51daeb442d02bc32671981fe783",
@@ -153,6 +134,24 @@
       "token": "tizi_tok_52398f81dc569e85fc9f1c3b8bbccd9de6885dac2c47b7fb4aa36aac1569383d",
       "userId": "@mobjak:tizi.local",
       "createdAt": 1793987676496
+    },
+    {
+      "token": "tizi_tok_7c862137273163869c1e3833f87e9b3fd3b2a7713a75aff3",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1794515310054,
+      "expiresAt": 1795120110054
+    },
+    {
+      "token": "tizi_tok_de73f5357483a501ce0843b239f2629d7ce7cfabe6393cc9efa8e6e93e333ff9",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1794515332765,
+      "expiresAt": 1795120132765
+    },
+    {
+      "token": "tizi_tok_1bc805434b7490cd372af015b3a76918c3a668dbf33e330df66046e51a8b59eb",
+      "userId": "@maya_dev:tizi.local",
+      "createdAt": 1794515367053,
+      "expiresAt": 1795120167053
     }
   ],
   "spaces": [
@@ -172,7 +171,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "bannedUserIds": [],
       "createdAt": 1793707536541,
@@ -235,7 +235,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "pinnedEventIds": [],
       "unreadCount": 0,
@@ -265,7 +266,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "pinnedEventIds": [],
       "unreadCount": 0,
@@ -292,7 +294,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "pinnedEventIds": [],
       "unreadCount": 0,
@@ -319,7 +322,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "pinnedEventIds": [],
       "unreadCount": 0,
@@ -348,7 +352,8 @@
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local"
+        "@elena_sec:tizi.local",
+        "@maya_dev:tizi.local"
       ],
       "pinnedEventIds": [],
       "unreadCount": 0,
@@ -470,10 +475,31 @@
   "stickers": [],
   "gifs": [],
   "events": [],
-  "verificationLogs": [],
+  "verificationLogs": [
+    {
+      "id": "log_6cc0d8c148",
+      "timestamp": 1794515332784,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "admin-action",
+      "status": "verified",
+      "details": "Admin created account @maya_dev:tizi.local (PL 0)"
+    },
+    {
+      "id": "log_726669489e",
+      "timestamp": 1794515296590,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@security:tizi.local",
+      "peerDeviceId": "SECURITY_GATE",
+      "method": "security-gate",
+      "status": "verified",
+      "details": "Updated security policy: regKey=OFF, joinApproval=ON, strictIsolation=ON"
+    }
+  ],
   "joinRequests": [],
   "securityPolicy": {
-    "requireRegistrationKey": true,
+    "requireRegistrationKey": false,
     "registrationKeyHint": "Enter the server registration key provided by your administrator",
     "registrationKeyConfigured": true,
     "registrationKeyValue": "TIZI-KEY-2026",
@@ -482,7 +508,7 @@
     "strictRoomIsolation": true,
     "rateLimitPerMinute": 90,
     "sessionTtlHours": 168,
-    "updatedAt": 1793993349626
+    "updatedAt": 1794515296590
   },
   "lastMigration": {
     "migrationId": "mig_a07be344",

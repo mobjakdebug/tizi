@@ -339,7 +339,7 @@ export interface TiziThemeOption {
 export const TIZI_THEMES: TiziThemeOption[] = [
   {
     id: DarkTheme.id,
-    label: 'Stoat Obsidian',
+    label: 'tizi Obsidian',
     subtitle: 'Deep slate & obsidian',
     badge: 'Deep slate & obsidian',
     swatch: '#181920',

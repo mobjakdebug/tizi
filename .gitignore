@@ -5,10 +5,3 @@ devAssets
 
 .DS_Store
 .idea
-.aistudio
-antislop
-antislop-*
-antislop.md
-public/assets/aistudio
-data/*.sqlite*
-.env

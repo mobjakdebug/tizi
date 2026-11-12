@@ -14,6 +14,7 @@ import {
 } from './CinnyViewsAndModals';
 import { TiziAuthPage } from './TiziAuthPage';
 import { TiziAdminView } from './TiziAdminView';
+import { TiziHomeView } from './TiziHomeView';
 import { TiziCustomContextMenu } from './TiziCustomContextMenu';
 import { TiziMobileBottomBar } from './TiziMobileBottomBar';
 
@@ -198,12 +199,16 @@ function CinnyNodeWorkspace() {
     loading,
     authenticated,
     currentUser,
+    effectivePermissions,
     activeTab,
     selectedRoomId,
     openContextMenu,
     closeContextMenu,
     highContrast,
   } = useCinnyNode();
+  const canAccessAdmin = Boolean(
+    currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
+  );
 
   const [minIntroElapsed, setMinIntroElapsed] = useState(false);
   const [hideIntroOverlay, setHideIntroOverlay] = useState(false);
@@ -278,10 +283,9 @@ function CinnyNodeWorkspace() {
       {activeTab === 'explore' && <CinnyExploreView />}
       {activeTab === 'inbox' && <CinnyInboxView />}
       {activeTab === 'search' && <CinnySearchView />}
-      {activeTab === 'admin' && <TiziAdminView />}
-      {(activeTab === 'home' || activeTab === 'direct' || activeTab === 'space') && (
-        <CinnyRoomView />
-      )}
+      {activeTab === 'admin' && (canAccessAdmin ? <TiziAdminView /> : <TiziHomeView />)}
+      {activeTab === 'home' && <TiziHomeView />}
+      {(activeTab === 'direct' || activeTab === 'space') && <CinnyRoomView />}
     </>
   );
 

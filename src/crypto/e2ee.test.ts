@@ -573,6 +573,22 @@ test('Per-device ECDH P-256 key exchange, WebRTC signaling validation, and SQL c
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+test('Role-based access control strictly restricts adminPanel to Server Owner / Admin', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tizi-rbac-test-'));
+  const db = new TiziDatabase(tmpDir);
+  const roles = db.getRoles();
 
+  const memberPerms = computeEffectivePermissions(0, ['role_member'], roles);
+  assert.equal(memberPerms.adminPanel, false, 'Regular member must NOT have adminPanel access');
+  assert.equal(memberPerms.manageRoles, false, 'Regular member must NOT have manageRoles access');
 
+  const modPerms = computeEffectivePermissions(50, ['role_moderator', 'role_member'], roles);
+  assert.equal(modPerms.adminPanel, false, 'Moderator must NOT have adminPanel access');
+  assert.equal(modPerms.pinMessages, true, 'Moderator should have pinMessages access');
 
+  const adminPerms = computeEffectivePermissions(100, ['role_admin'], roles);
+  assert.equal(adminPerms.adminPanel, true, 'Server Owner / Admin must have adminPanel access');
+  assert.equal(adminPerms.manageRoles, true, 'Server Owner / Admin must have manageRoles access');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});

@@ -2810,7 +2810,7 @@ export function CinnyGlobalModals() {
                       {newSpaceName.trim() || 'New Server Workspace'}
                     </Text>
                     <Text size="T200" style={{ color: 'rgba(255,255,255,0.8)', fontSize: '12px' }}>
-                      {newSpaceTopic.trim() || 'Encrypted Matrix Workspace'}
+                      {newSpaceTopic.trim() || 'Encrypted tizi Server'}
                     </Text>
                   </Box>
                 </div>
@@ -5192,7 +5192,7 @@ export function CinnyGlobalModals() {
                             {(
                               [
                                 { id: 'modern', label: 'Modern (Cozy Avatars)' },
-                                { id: 'compact', label: 'Compact (IRC / Matrix)' },
+                                { id: 'compact', label: 'Compact (IRC)' },
                                 { id: 'bubble', label: 'Chat Bubbles' },
                               ] as Array<{ id: MessageLayoutMode; label: string }>
                             ).map((m) => {

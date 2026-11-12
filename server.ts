@@ -63,7 +63,7 @@ export function sanitizeTextInput(raw?: string, maxLen = 4000): string {
 function buildBootstrap(token?: string): BootstrapResponse {
   const currentUser = db.getUserByToken(token);
   const isAdmin = Boolean(
-    currentUser && (currentUser.powerLevel >= 50 || currentUser.roleIds?.includes('role_admin'))
+    currentUser && (currentUser.powerLevel >= 100 || currentUser.roleIds?.includes('role_admin'))
   );
   return {
     authenticated: Boolean(currentUser),
@@ -1527,12 +1527,27 @@ async function startServer() {
     res.status(201).json({ joinRequest: joinReq, joinRequests: db.getJoinRequests() });
   });
 
-  app.post('/api/admin/join-requests/:requestId/resolve', (req, res) => {
+  const requireAdmin = (req: express.Request, res: express.Response): UserProfile | null => {
     const actor = db.getUserByToken(extractToken(req));
     if (!actor) {
       res.status(401).json({ error: 'Authentication required' });
-      return;
+      return null;
     }
+    const perms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    if (!perms.adminPanel && actor.powerLevel < 100 && !actor.roleIds?.includes('role_admin')) {
+      res.status(403).json({ error: 'Administrator privileges required' });
+      return null;
+    }
+    return actor;
+  };
+
+  app.post('/api/admin/join-requests/:requestId/resolve', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { decision } = req.body as { decision?: 'approved' | 'rejected' };
     if (decision !== 'approved' && decision !== 'rejected') {
       res.status(400).json({ error: 'Decision must be "approved" or "rejected"' });
@@ -1569,17 +1584,14 @@ async function startServer() {
   app.get('/api/admin/security-policy', (req, res) => {
     const actor = db.getUserByToken(extractToken(req));
     const isAdmin = Boolean(
-      actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin'))
+      actor && (actor.powerLevel >= 100 || actor.roleIds?.includes('role_admin'))
     );
     res.json(db.getSecurityPolicy(isAdmin));
   });
 
   app.patch('/api/admin/security-policy', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    if (!actor) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const updated = db.updateSecurityPolicy(req.body || {}, actor.userId);
     broadcast({
       type: 'security_policy_updated',
@@ -1590,11 +1602,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/security-policy', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    if (!actor) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const updated = db.updateSecurityPolicy(req.body || {}, actor.userId);
     broadcast({
       type: 'security_policy_updated',
@@ -1605,11 +1614,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/join-requests/resolve', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    if (!actor) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { requestId, decision } = req.body as {
       requestId?: string;
       decision?: 'approved' | 'rejected';
@@ -1650,6 +1656,8 @@ async function startServer() {
 
   // --- Roles & Permissions ---
   app.post('/api/roles', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const role = req.body as ServerRole;
     if (!role || !role.name) {
       res.status(400).json({ error: 'Role name is required' });
@@ -1665,6 +1673,8 @@ async function startServer() {
   });
 
   app.delete('/api/roles/:roleId', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const ok = db.deleteRole(req.params.roleId);
     if (!ok) {
       res.status(400).json({ error: 'Cannot delete default role' });
@@ -1677,6 +1687,8 @@ async function startServer() {
   });
 
   app.post('/api/roles/delete', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { roleId } = req.body as { roleId?: string };
     if (!roleId) {
       res.status(400).json({ error: 'roleId is required' });
@@ -1804,12 +1816,36 @@ async function startServer() {
 
   const handleUpdateUserProfile = (req: express.Request, res: express.Response) => {
     const actor = db.getUserByToken(extractToken(req));
-    const targetUserId = (req.body.userId as string) || actor?.userId;
-    if (!targetUserId) {
+    if (!actor) {
       res.status(401).json({ error: 'Not authenticated' });
       return;
     }
-    const updated = db.updateUserProfile(targetUserId, req.body);
+    const perms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    const isAdminOrRoleManager = Boolean(
+      perms.adminPanel ||
+        perms.manageRoles ||
+        actor.powerLevel >= 100 ||
+        actor.roleIds?.includes('role_admin')
+    );
+    const targetUserId = (req.body.userId as string) || actor.userId;
+    if (targetUserId !== actor.userId && !isAdminOrRoleManager) {
+      res
+        .status(403)
+        .json({ error: 'Cannot modify another member profile without administrator privileges' });
+      return;
+    }
+    const patch = { ...(req.body || {}) };
+    if (!isAdminOrRoleManager) {
+      delete patch.powerLevel;
+      delete patch.roleIds;
+      delete patch.banned;
+      delete patch.approvalStatus;
+    }
+    const updated = db.updateUserProfile(targetUserId, patch);
     if (!updated) {
       res.status(404).json({ error: 'User not found' });
       return;
@@ -1823,7 +1859,8 @@ async function startServer() {
   app.post('/api/users/profile', handleUpdateUserProfile);
 
   app.post('/api/admin/users/create', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     try {
       const { username, displayName, password, powerLevel, roleIds } = req.body as {
         username?: string;
@@ -1842,7 +1879,7 @@ async function startServer() {
         password: password || 'tizi1234',
         powerLevel: typeof powerLevel === 'number' ? powerLevel : 0,
         roleIds,
-        actorUserId: actor?.userId || '@admin:tizi.local',
+        actorUserId: actor.userId,
       });
       const payload = {
         user: created,
@@ -1865,6 +1902,8 @@ async function startServer() {
   });
 
   app.delete('/api/users/:userId', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const ok = db.deleteUser(req.params.userId);
     if (!ok) {
       res.status(400).json({ error: 'Cannot delete server owner or user not found' });
@@ -1884,6 +1923,8 @@ async function startServer() {
   });
 
   app.post('/api/users/delete', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { userId } = req.body as { userId?: string };
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
@@ -1908,12 +1949,15 @@ async function startServer() {
   });
 
   // --- Admin Database Engine Management & Live Migration ---
-  app.get('/api/admin/db/status', (_req, res) => {
+  app.get('/api/admin/db/status', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     res.json(db.getStatus());
   });
 
   app.post('/api/admin/db/config', async (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { driver, postgresUrl, mysqlUrl } = req.body as {
       driver?: DatabaseDriverType;
       postgresUrl?: string;
@@ -1927,7 +1971,7 @@ async function startServer() {
       targetDriver,
       postgresUrl,
       mysqlUrl,
-      actorUserId: actor?.userId,
+      actorUserId: actor.userId,
     });
 
     broadcast({
@@ -1944,7 +1988,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/db/migrate', async (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { sourceDriver, targetDriver, postgresUrl, mysqlUrl } = req.body as {
       sourceDriver?: DatabaseDriverType;
       targetDriver?: DatabaseDriverType;
@@ -1960,7 +2005,7 @@ async function startServer() {
       targetDriver,
       postgresUrl,
       mysqlUrl,
-      actorUserId: actor?.userId,
+      actorUserId: actor.userId,
     });
     broadcast({
       type: 'db_status_updated',
@@ -1971,7 +2016,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/db/import', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { snapshot, targetDriver } = req.body as {
       snapshot?: Record<string, unknown>;
       targetDriver?: DatabaseDriverType;
@@ -1980,7 +2026,7 @@ async function startServer() {
       res.status(400).json({ error: 'Valid snapshot JSON object is required' });
       return;
     }
-    const result = db.importDatabaseSnapshot(snapshot, targetDriver, actor?.userId);
+    const result = db.importDatabaseSnapshot(snapshot, targetDriver, actor.userId);
     broadcast({
       type: 'users_updated',
       users: db.getPublicUsers(),
@@ -1994,6 +2040,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/db/query', async (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     const { sql } = req.body as { sql?: string };
     if (!sql || !sql.trim()) {
       res.status(400).json({ error: 'SQL query is required' });
@@ -2003,7 +2051,9 @@ async function startServer() {
     res.json({ ...result, dbStatus: db.getStatus() });
   });
 
-  app.get('/api/admin/db/export', (_req, res) => {
+  app.get('/api/admin/db/export', (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
     res.json(db.exportSnapshot());
   });
 

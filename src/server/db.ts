@@ -1482,8 +1482,8 @@ export class TiziDatabase {
       }
     } catch {}
 
-    const pgMasked = maskUrl(this.postgresUrl) || 'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_matrix';
-    const myMasked = maskUrl(this.mysqlUrl) || 'mysql://tizi_admin:****@127.0.0.1:3306/tizi_matrix';
+    const pgMasked = maskUrl(this.postgresUrl) || 'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_db';
+    const myMasked = maskUrl(this.mysqlUrl) || 'mysql://tizi_admin:****@127.0.0.1:3306/tizi_db';
 
     const postgresMode: 'remote-pool' | 'embedded-local' | 'disconnected' =
       this.pgPool && this.pgConnected

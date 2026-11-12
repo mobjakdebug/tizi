@@ -1,6 +1,6 @@
 {
   "name": "tizi",
-  "description": "tizi — All-in-one End-to-End Encrypted Node.js chat platform with multi-database support (SQLite, PostgreSQL, MySQL, JSON), custom context menus, stickers, GIFs, roles, permissions, and Cinny Folds UI.",
+  "description": "tizi — Self-Hosted End-to-End Encrypted Communication Platform with WebRTC Voice, Multi-Engine Database Governance (SQLite, PostgreSQL, MySQL, JSON), and Real-Time Channels.",
   "requestFramePermissions": [
     "microphone",
     "camera"

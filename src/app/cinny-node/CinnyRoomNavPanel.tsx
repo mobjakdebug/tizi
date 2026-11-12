@@ -416,10 +416,8 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
     setSelectedRoomId(roomId);
     if (targetRoom?.isDirect) {
       setActiveTab('direct');
-    } else if (selectedSpaceId) {
-      setActiveTab('space');
     } else {
-      setActiveTab('home');
+      setActiveTab('space');
     }
     onRoomSelected?.();
   };

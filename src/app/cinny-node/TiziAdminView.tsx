@@ -226,6 +226,9 @@ const PERMISSION_DESCRIPTIONS: Record<
 
 export function TiziAdminView() {
   const {
+    currentUser,
+    effectivePermissions,
+    setActiveTab,
     dbStatus,
     securityPolicy,
     joinRequests,
@@ -250,6 +253,9 @@ export function TiziAdminView() {
     toggleFavoriteRoom,
     startDirectMessage,
   } = useCinnyNode();
+  const canAccessAdmin = Boolean(
+    currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
+  );
 
   const [subTab, setSubTab] = useState<'database' | 'security' | 'users' | 'roles' | 'spaces'>(
     'database'
@@ -333,8 +339,38 @@ export function TiziAdminView() {
   }, [securityPolicy?.registrationKeyValue]);
 
   useEffect(() => {
+    if (!canAccessAdmin) return;
     runAdminSqlQuery(PRESET_SQL_QUERIES[0].sql).then(setSqlResult).catch(() => {});
-  }, [runAdminSqlQuery]);
+  }, [runAdminSqlQuery, canAccessAdmin]);
+
+  if (!canAccessAdmin) {
+    return (
+      <Box
+        grow="Yes"
+        direction="Column"
+        alignItems="Center"
+        justifyContent="Center"
+        gap="300"
+        style={{
+          height: '100%',
+          padding: '32px',
+          backgroundColor: 'var(--tizi-bg-canvas)',
+          color: 'var(--tizi-text-primary)',
+        }}
+      >
+        <Icon size="600" src={Icons.ShieldLock} style={{ color: '#EF4444' }} />
+        <Text size="H3" style={{ fontWeight: 800 }}>
+          Administrator Access Required
+        </Text>
+        <Text size="T300" style={{ color: 'var(--tizi-text-muted)', maxWidth: 420, textAlign: 'center' }}>
+          Only the Server Owner or members granted the Server Admin Console permission can access database engines, security policies, and role management.
+        </Text>
+        <Button variant="Primary" onClick={() => setActiveTab('home')}>
+          Return to Home
+        </Button>
+      </Box>
+    );
+  }
 
   const pendingJoinRequests = joinRequests.filter((r) => r.status === 'pending');
 
@@ -716,7 +752,7 @@ export function TiziAdminView() {
                               endpoint:
                                 dbStatus?.postgresTarget ||
                                 dbStatus?.postgresUrlMasked ||
-                                'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_matrix',
+                                'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_db',
                               subInfo:
                                 dbStatus?.postgresMode === 'remote-pool'
                                   ? 'External PostgreSQL TCP host'
@@ -733,7 +769,7 @@ export function TiziAdminView() {
                               endpoint:
                                 dbStatus?.mysqlTarget ||
                                 dbStatus?.mysqlUrlMasked ||
-                                'mysql://tizi_admin:****@127.0.0.1:3306/tizi_matrix',
+                                'mysql://tizi_admin:****@127.0.0.1:3306/tizi_db',
                               subInfo:
                                 dbStatus?.mysqlMode === 'remote-pool'
                                   ? 'External MySQL TCP host'
@@ -962,13 +998,13 @@ export function TiziAdminView() {
                                 Active Target:{' '}
                                 <code>
                                   {dbStatus?.postgresTarget ||
-                                    'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_matrix'}
+                                    'postgresql://tizi_admin:****@127.0.0.1:5432/tizi_db'}
                                 </code>
                               </Text>
                               <Input
                                 value={pgUrl}
                                 onChange={(e: any) => setPgUrl(e.target.value)}
-                                placeholder="postgresql://user:password@host:5432/tizi_matrix"
+                                placeholder="postgresql://user:password@host:5432/tizi_db"
                                 variant="Surface"
                                 size="400"
                                 radii="300"
@@ -993,13 +1029,13 @@ export function TiziAdminView() {
                                 Active Target:{' '}
                                 <code>
                                   {dbStatus?.mysqlTarget ||
-                                    'mysql://tizi_admin:****@127.0.0.1:3306/tizi_matrix'}
+                                    'mysql://tizi_admin:****@127.0.0.1:3306/tizi_db'}
                                 </code>
                               </Text>
                               <Input
                                 value={myUrl}
                                 onChange={(e: any) => setMyUrl(e.target.value)}
-                                placeholder="mysql://root:password@host:3306/tizi_matrix"
+                                placeholder="mysql://root:password@host:3306/tizi_db"
                                 variant="Surface"
                                 size="400"
                                 radii="300"

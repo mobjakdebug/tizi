@@ -11,7 +11,7 @@ import { Sidebar, SidebarContent } from '../components/sidebar';
 import { nameInitials } from '../utils/common';
 import { useCinnyNode } from './CinnyNodeContext';
 
-interface StoatRailButtonProps {
+interface TiziRailButtonProps {
   label: string;
   ariaLabel: string;
   active?: boolean;
@@ -23,7 +23,7 @@ interface StoatRailButtonProps {
   children: React.ReactNode;
 }
 
-function StoatRailButton({
+function TiziRailButton({
   label,
   ariaLabel,
   active = false,
@@ -33,7 +33,7 @@ function StoatRailButton({
   onClick,
   onContextMenu,
   children,
-}: StoatRailButtonProps) {
+}: TiziRailButtonProps) {
   const [hovered, setHovered] = useState(false);
 
   return (
@@ -47,7 +47,7 @@ function StoatRailButton({
         height: 48,
       }}
     >
-      {/* Stoat Left Edge Active / Hover Indicator Pill */}
+      {/* Left Edge Active / Hover Indicator */}
       <span
         aria-hidden="true"
         style={{
@@ -158,9 +158,7 @@ function StoatRailButton({
             border: '2px solid var(--tizi-bg-rail)',
             pointerEvents: 'none',
           }}
-        >
-          {badgeCount}
-        </span>
+        />
       )}
     </div>
   );
@@ -168,13 +166,14 @@ function StoatRailButton({
 
 export function CinnySidebarRail() {
   const {
+    currentUser,
+    effectivePermissions,
     spaces,
     selectedSpaceId,
     setSelectedSpaceId,
     activeTab,
     setActiveTab,
     rooms,
-    selectedRoomId,
     setSelectedRoomId,
     callsByRoom,
     joinRequests,
@@ -185,16 +184,14 @@ export function CinnySidebarRail() {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const directRooms = rooms.filter((r) => r.isDirect);
-  const generalRooms = rooms.filter((r) => !r.isDirect);
   const pendingCount = joinRequests.filter((jr) => jr.status === 'pending').length;
+  const canAccessAdmin = Boolean(
+    currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
+  );
 
   const handleSelectHome = () => {
     setSelectedSpaceId(null);
     setActiveTab('home');
-    const currentIsGeneral = generalRooms.some((r) => r.roomId === selectedRoomId);
-    if (!currentIsGeneral && generalRooms.length > 0) {
-      setSelectedRoomId(generalRooms[0].roomId);
-    }
   };
 
   const handleSelectDirect = () => {
@@ -241,21 +238,12 @@ export function CinnySidebarRail() {
                 paddingBottom: '8px',
               }}
             >
-              {/* Stoat Home / Friends & Direct Messages Hub */}
-              <StoatRailButton
-                label="Direct Messages & Friends"
-                ariaLabel="Direct Messages"
-                active={activeTab === 'direct'}
-                accentBg
-                onClick={handleSelectDirect}
-              >
-                <Icon size="200" src={Icons.User} filled={activeTab === 'direct'} />
-              </StoatRailButton>
-
-              <StoatRailButton
-                label="All Channels Overview"
+              {/* tizi Home & Friends Hub */}
+              <TiziRailButton
+                label="tizi Home & Friends"
                 ariaLabel="Home"
                 active={activeTab === 'home' && selectedSpaceId === null}
+                accentBg
                 onClick={handleSelectHome}
               >
                 <Icon
@@ -263,9 +251,18 @@ export function CinnySidebarRail() {
                   src={Icons.Home}
                   filled={activeTab === 'home' && selectedSpaceId === null}
                 />
-              </StoatRailButton>
+              </TiziRailButton>
 
-              {/* Stoat Horizontal Divider */}
+              <TiziRailButton
+                label="Direct Messages"
+                ariaLabel="Direct Messages"
+                active={activeTab === 'direct'}
+                onClick={handleSelectDirect}
+              >
+                <Icon size="200" src={Icons.User} filled={activeTab === 'direct'} />
+              </TiziRailButton>
+
+              {/* Horizontal Divider */}
               <div
                 style={{
                   width: 30,
@@ -276,7 +273,7 @@ export function CinnySidebarRail() {
                 }}
               />
 
-              {/* Stoat Server Squircle List */}
+              {/* Server Squircle List */}
               {spaces.map((space) => {
                 const activeSpaceId =
                   selectedSpaceId && spaces.some((s) => s.spaceId === selectedSpaceId)
@@ -291,7 +288,7 @@ export function CinnySidebarRail() {
                 );
 
                 return (
-                  <StoatRailButton
+                  <TiziRailButton
                     key={space.spaceId}
                     label={space.name}
                     ariaLabel={space.name}
@@ -327,28 +324,28 @@ export function CinnySidebarRail() {
                         {nameInitials(space.avatarText || space.name, 2)}
                       </span>
                     )}
-                  </StoatRailButton>
+                  </TiziRailButton>
                 );
               })}
 
               {/* Create New Server */}
-              <StoatRailButton
+              <TiziRailButton
                 label="Create Server"
                 ariaLabel="Create New Space"
                 onClick={() => setIsCreateSpaceOpen(true)}
               >
                 <Icon size="200" src={Icons.Plus} style={{ color: '#10B981' }} />
-              </StoatRailButton>
+              </TiziRailButton>
 
               {/* Discover Public Servers & Channels */}
-              <StoatRailButton
+              <TiziRailButton
                 label="Discover Servers & Channels"
                 ariaLabel="Explore Public Rooms"
                 active={activeTab === 'explore'}
                 onClick={() => setActiveTab('explore')}
               >
                 <Icon size="200" src={Icons.Explore} filled={activeTab === 'explore'} />
-              </StoatRailButton>
+              </TiziRailButton>
             </div>
           </Scroll>
         }
@@ -364,33 +361,35 @@ export function CinnySidebarRail() {
               borderTop: '1px solid var(--tizi-border-subtle)',
             }}
           >
-            <StoatRailButton
+            <TiziRailButton
               label="Search Messages"
               ariaLabel="Search Messages"
               active={activeTab === 'search'}
               onClick={() => setActiveTab('search')}
             >
               <Icon size="200" src={Icons.Search} filled={activeTab === 'search'} />
-            </StoatRailButton>
+            </TiziRailButton>
 
-            <StoatRailButton
+            <TiziRailButton
               label="Saved & Inbox"
               ariaLabel="Inbox"
               active={activeTab === 'inbox'}
               onClick={() => setActiveTab('inbox')}
             >
               <Icon size="200" src={Icons.Bell} filled={activeTab === 'inbox'} />
-            </StoatRailButton>
+            </TiziRailButton>
 
-            <StoatRailButton
-              label="Server Administration & Databases"
-              ariaLabel="Admin & Database Panel"
-              active={activeTab === 'admin'}
-              badgeCount={pendingCount}
-              onClick={() => setActiveTab('admin')}
-            >
-              <Icon size="200" src={Icons.ShieldLock} filled={activeTab === 'admin'} />
-            </StoatRailButton>
+            {canAccessAdmin && (
+              <TiziRailButton
+                label="Server Administration & Databases"
+                ariaLabel="Admin & Database Panel"
+                active={activeTab === 'admin'}
+                badgeCount={pendingCount}
+                onClick={() => setActiveTab('admin')}
+              >
+                <Icon size="200" src={Icons.ShieldLock} filled={activeTab === 'admin'} />
+              </TiziRailButton>
+            )}
           </div>
         }
       />
