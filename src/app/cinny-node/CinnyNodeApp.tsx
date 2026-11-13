@@ -208,6 +208,417 @@ class ModalErrorBoundary extends React.Component<
   }
 }
 
+function TiziPendingApprovalView() {
+  const {
+    currentUser,
+    joinRequests,
+    logoutAccount,
+    savedAccounts,
+    switchAccount,
+    updateCurrentUserProfile,
+  } = useCinnyNode();
+  const [checking, setChecking] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [editDisplayName, setEditDisplayName] = useState(currentUser?.displayName || '');
+  const [editBio, setEditBio] = useState(currentUser?.bio || '');
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  if (!currentUser) return null;
+
+  const isRejected = currentUser.approvalStatus === 'rejected';
+  const myRequest = joinRequests.find((r) => r.userId === currentUser.userId);
+
+  const handleCheckStatus = async () => {
+    setChecking(true);
+    setStatusMessage('');
+    try {
+      const tok = localStorage.getItem('tizi_auth_token');
+      const res = await fetch('/api/bootstrap', {
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.currentUser?.approvalStatus === 'approved') {
+          window.location.reload();
+          return;
+        }
+        setStatusMessage(
+          data?.currentUser?.approvalStatus === 'rejected'
+            ? 'Your join request was declined by an administrator.'
+            : 'Still awaiting administrator review. This page will unlock automatically once approved.'
+        );
+      }
+    } catch {
+      setStatusMessage('Unable to reach server right now.');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleSaveWaitingProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    try {
+      await updateCurrentUserProfile({
+        displayName: editDisplayName.trim() || currentUser.username,
+        bio: editBio.trim(),
+      });
+      setStatusMessage('Profile updated while waiting for approval.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        updateCurrentUserProfile({ avatarUrl: reader.result });
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <div
+      style={{
+        width: '100%',
+        height: '100%',
+        minHeight: '100vh',
+        backgroundColor: '#191B22',
+        color: '#F3F4F6',
+        fontFamily: config.font.Inter,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '24px',
+        overflowY: 'auto',
+      }}
+    >
+      <div
+        style={{
+          width: '100%',
+          maxWidth: '520px',
+          backgroundColor: '#21242D',
+          borderRadius: '16px',
+          border: '1px solid rgba(255,255,255,0.08)',
+          boxShadow: '0 24px 64px rgba(0,0,0,0.55)',
+          overflow: 'hidden',
+        }}
+      >
+        {/* Top Banner */}
+        <div
+          style={{
+            padding: '24px 28px',
+            background: isRejected
+              ? 'linear-gradient(135deg, #4C1D24 0%, #2A151B 100%)'
+              : 'linear-gradient(135deg, #3B4268 0%, #252940 100%)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '16px',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <img
+              src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+              alt="tizi"
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '12px',
+                objectFit: 'cover',
+                border: '1px solid rgba(255,255,255,0.18)',
+              }}
+            />
+            <div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '3px 10px',
+                  borderRadius: '999px',
+                  backgroundColor: isRejected
+                    ? 'rgba(248, 113, 113, 0.2)'
+                    : 'rgba(129, 140, 248, 0.22)',
+                  color: isRejected ? '#FCA5A5' : '#C7D2FE',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  letterSpacing: '0.03em',
+                  textTransform: 'uppercase',
+                  marginBottom: '4px',
+                }}
+              >
+                <span
+                  style={{
+                    width: '7px',
+                    height: '7px',
+                    borderRadius: '50%',
+                    backgroundColor: isRejected ? '#F87171' : '#818CF8',
+                  }}
+                />
+                {isRejected ? 'Access Declined' : 'Awaiting Admin Approval'}
+              </div>
+              <div style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF' }}>
+                {isRejected ? 'Membership Request Declined' : 'Welcome to tizi'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          <div
+            style={{
+              fontSize: '14px',
+              lineHeight: 1.55,
+              color: '#D1D5DB',
+              backgroundColor: '#191B22',
+              padding: '14px 16px',
+              borderRadius: '10px',
+              border: '1px solid rgba(255,255,255,0.06)',
+            }}
+          >
+            {isRejected ? (
+              <>
+                An administrator reviewed your registration request for{' '}
+                <strong style={{ color: '#FFFFFF' }}>@{currentUser.username}</strong> and declined
+                access to this server.
+              </>
+            ) : (
+              <>
+                Your account <strong style={{ color: '#FFFFFF' }}>@{currentUser.username}</strong>{' '}
+                is registered and encrypted. An administrator has been notified — this screen will
+                automatically open the workspace the moment your request is approved.
+              </>
+            )}
+            {myRequest?.message && (
+              <div
+                style={{
+                  marginTop: '10px',
+                  paddingTop: '10px',
+                  borderTop: '1px solid rgba(255,255,255,0.06)',
+                  fontSize: '12px',
+                  color: '#9CA3AF',
+                }}
+              >
+                Request note: <span style={{ color: '#E5E7EB' }}>"{myRequest.message}"</span>
+              </div>
+            )}
+          </div>
+
+          {/* Profile customization card while waiting */}
+          <form
+            onSubmit={handleSaveWaitingProfile}
+            style={{
+              backgroundColor: '#2B2E3B',
+              borderRadius: '12px',
+              padding: '16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px',
+            }}
+          >
+            <div
+              style={{
+                fontSize: '11px',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+                color: '#9CA3AF',
+              }}
+            >
+              Customize Your Profile While Waiting
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <label
+                style={{
+                  position: 'relative',
+                  width: '56px',
+                  height: '56px',
+                  borderRadius: '50%',
+                  backgroundColor: currentUser.avatarColor || '#5865F2',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '20px',
+                  fontWeight: 800,
+                  color: '#FFFFFF',
+                  cursor: 'pointer',
+                  overflow: 'hidden',
+                  flexShrink: 0,
+                  border: '2px solid rgba(255,255,255,0.16)',
+                }}
+                title="Click to upload avatar"
+              >
+                {currentUser.avatarUrl ? (
+                  <img
+                    src={currentUser.avatarUrl}
+                    alt={currentUser.displayName}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  />
+                ) : (
+                  (currentUser.displayName || currentUser.username).slice(0, 2).toUpperCase()
+                )}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleAvatarUpload}
+                  style={{ display: 'none' }}
+                />
+              </label>
+              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <input
+                  type="text"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  placeholder="Display Name"
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    backgroundColor: '#191B22',
+                    color: '#FFFFFF',
+                    fontSize: '13px',
+                    outline: 'none',
+                  }}
+                />
+                <input
+                  type="text"
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  placeholder="Status / Bio"
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid rgba(255,255,255,0.1)',
+                    backgroundColor: '#191B22',
+                    color: '#D1D5DB',
+                    fontSize: '12px',
+                    outline: 'none',
+                  }}
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                style={{
+                  padding: '9px 14px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: '#5865F2',
+                  color: '#FFFFFF',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                {savingProfile ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
+
+          {statusMessage && (
+            <div
+              style={{
+                fontSize: '12px',
+                color: '#A5B4FC',
+                backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                padding: '10px 12px',
+                borderRadius: '8px',
+              }}
+            >
+              {statusMessage}
+            </div>
+          )}
+
+          {/* Actions */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+            <button
+              type="button"
+              onClick={handleCheckStatus}
+              disabled={checking}
+              style={{
+                flex: 1,
+                padding: '11px 16px',
+                borderRadius: '10px',
+                border: 'none',
+                backgroundColor: '#3B4268',
+                color: '#FFFFFF',
+                fontSize: '13px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              {checking ? 'Checking Status...' : 'Check Approval Status'}
+            </button>
+            <button
+              type="button"
+              onClick={() => logoutAccount()}
+              style={{
+                padding: '11px 16px',
+                borderRadius: '10px',
+                border: '1px solid rgba(255,255,255,0.12)',
+                backgroundColor: 'transparent',
+                color: '#E5E7EB',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Sign Out
+            </button>
+          </div>
+
+          {savedAccounts.filter((a) => a.userId !== currentUser.userId).length > 0 && (
+            <div
+              style={{
+                paddingTop: '12px',
+                borderTop: '1px solid rgba(255,255,255,0.08)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+              }}
+            >
+              <div style={{ fontSize: '11px', fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase' }}>
+                Switch to Saved Account
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {savedAccounts
+                  .filter((a) => a.userId !== currentUser.userId)
+                  .map((acc) => (
+                    <button
+                      key={acc.userId}
+                      type="button"
+                      onClick={() => switchAccount(acc.token)}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '8px',
+                        border: '1px solid rgba(255,255,255,0.1)',
+                        backgroundColor: '#191B22',
+                        color: '#E5E7EB',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      @{acc.username}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CinnyNodeWorkspace() {
   const {
     loading,
@@ -222,6 +633,11 @@ function CinnyNodeWorkspace() {
   } = useCinnyNode();
   const canAccessAdmin = Boolean(
     currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
+  );
+  const isAwaitingApproval = Boolean(
+    currentUser &&
+      currentUser.powerLevel < 100 &&
+      (currentUser.approvalStatus === 'pending' || currentUser.approvalStatus === 'rejected')
   );
 
   const [minIntroElapsed, setMinIntroElapsed] = useState(false);
@@ -325,6 +741,8 @@ function CinnyNodeWorkspace() {
         >
           <TiziAuthPage />
         </div>
+      ) : !loading && authenticated && currentUser && isAwaitingApproval ? (
+        <TiziPendingApprovalView />
       ) : !loading && authenticated && currentUser ? (
         <Box
           grow="Yes"

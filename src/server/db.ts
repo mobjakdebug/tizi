@@ -182,10 +182,17 @@ export class TiziDatabase {
     this.ensureDefaultWorkspaceStructure();
 
     const savedDriver = this.activeDriver;
-    if (this.postgresUrl || fs.existsSync(this.pgEmbeddedPath)) {
+    if (this.postgresUrl || fs.existsSync(this.pgEmbeddedPath) || savedDriver === 'postgres') {
       if (!this.postgresUrl) {
         this.postgresUrl = 'postgresql://local-embedded:5432/tizi_pg';
       }
+      try {
+        if (!this.pgEmbeddedDb) {
+          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.pgEmbeddedDb);
+        this.pgConnected = true;
+      } catch {}
       this.connectPostgres(this.postgresUrl)
         .then(() => {
           this.activeDriver = savedDriver;
@@ -193,10 +200,17 @@ export class TiziDatabase {
         })
         .catch(() => {});
     }
-    if (this.mysqlUrl || fs.existsSync(this.mysqlEmbeddedPath)) {
+    if (this.mysqlUrl || fs.existsSync(this.mysqlEmbeddedPath) || savedDriver === 'mysql') {
       if (!this.mysqlUrl) {
         this.mysqlUrl = 'mysql://local-embedded:3306/tizi_mysql';
       }
+      try {
+        if (!this.mysqlEmbeddedDb) {
+          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+        this.mysqlConnected = true;
+      } catch {}
       this.connectMysql(this.mysqlUrl)
         .then(() => {
           this.activeDriver = savedDriver;
@@ -521,7 +535,7 @@ export class TiziDatabase {
           joinRule: 'public',
           bannerGradient: '',
           slowmodeSeconds: 0,
-          minSendPowerLevel: 50,
+          minSendPowerLevel: 0,
           sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
           ratchetGeneration: 1,
           memberIds: [],
@@ -531,6 +545,32 @@ export class TiziDatabase {
           createdAt: now,
         }
       );
+    }
+
+    // Ensure default #announcements channel does not block Level 0 members unless explicitly restricted above 50
+    for (const rm of this.state.rooms) {
+      if (rm.roomId === '!announcements:tizi.local' && rm.minSendPowerLevel === 50) {
+        rm.minSendPowerLevel = 0;
+      }
+    }
+
+    // Ensure all approved, non-banned users belong to the primary server and public channels
+    const primarySpace = this.state.spaces[0];
+    for (const u of this.state.users) {
+      if (u.banned || u.approvalStatus === 'pending' || u.approvalStatus === 'rejected') {
+        continue;
+      }
+      if (!u.approvalStatus) {
+        u.approvalStatus = 'approved';
+      }
+      if (primarySpace && !primarySpace.memberIds.includes(u.userId)) {
+        primarySpace.memberIds.push(u.userId);
+      }
+      for (const rm of this.state.rooms) {
+        if (!rm.isDirect && rm.joinRule === 'public' && !rm.memberIds.includes(u.userId)) {
+          rm.memberIds.push(u.userId);
+        }
+      }
     }
   }
 
@@ -1179,6 +1219,30 @@ export class TiziDatabase {
 
   public setDriver(driver: DatabaseDriverType) {
     this.activeDriver = driver;
+    this.state.activeDriver = driver;
+    if (driver === 'postgres' && !this.pgConnected) {
+      try {
+        if (!this.pgEmbeddedDb) {
+          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.pgEmbeddedDb);
+        if (!this.postgresUrl) {
+          this.postgresUrl = 'postgresql://local-embedded:5432/tizi_pg';
+        }
+        this.pgConnected = true;
+      } catch {}
+    } else if (driver === 'mysql' && !this.mysqlConnected) {
+      try {
+        if (!this.mysqlEmbeddedDb) {
+          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+        }
+        this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+        if (!this.mysqlUrl) {
+          this.mysqlUrl = 'mysql://local-embedded:3306/tizi_mysql';
+        }
+        this.mysqlConnected = true;
+      } catch {}
+    }
     this.syncAllSync();
   }
 
@@ -1336,7 +1400,13 @@ export class TiziDatabase {
     sql: string,
     targetDb?: DatabaseSync | null
   ): { columns: string[]; rows: Record<string, unknown>[]; error?: string } {
-    const dbConn = targetDb || this.sqliteDb;
+    const dbConn =
+      targetDb ||
+      (this.activeDriver === 'postgres' && this.pgEmbeddedDb
+        ? this.pgEmbeddedDb
+        : this.activeDriver === 'mysql' && this.mysqlEmbeddedDb
+        ? this.mysqlEmbeddedDb
+        : this.sqliteDb);
     if (!dbConn) {
       return { columns: [], rows: [], error: 'Relational SQLite engine not available' };
     }
@@ -1350,29 +1420,65 @@ export class TiziDatabase {
       };
     }
     try {
-      // Support PostgreSQL / MySQL dialect inspection queries seamlessly
-      if (/^SHOW\s+TABLES/i.test(trimmed)) {
+      // Support PostgreSQL / MySQL dialect inspection & system queries seamlessly
+      if (/^(\\dt|SHOW\s+TABLES)/i.test(trimmed)) {
         const stmt = dbConn.prepare(
           "SELECT name AS table_name, type FROM sqlite_master WHERE type='table' ORDER BY name ASC;"
         );
         const rows = stmt.all() as Record<string, unknown>[];
         return { columns: ['table_name', 'type'], rows };
       }
-      if (/information_schema\.tables/i.test(trimmed)) {
+      if (/pg_catalog\.pg_tables|pg_tables|information_schema\.tables/i.test(trimmed)) {
         const stmt = dbConn.prepare(
-          "SELECT 'public' AS table_schema, name AS table_name, 'BASE TABLE' AS table_type FROM sqlite_master WHERE type='table' ORDER BY name ASC;"
+          "SELECT 'public' AS schemaname, 'public' AS table_schema, name AS tablename, name AS table_name, 'tizi' AS tableowner, 'BASE TABLE' AS table_type FROM sqlite_master WHERE type='table' ORDER BY name ASC;"
         );
         const rows = stmt.all() as Record<string, unknown>[];
-        return { columns: ['table_schema', 'table_name', 'table_type'], rows };
+        return {
+          columns: ['schemaname', 'table_schema', 'tablename', 'table_name', 'tableowner', 'table_type'],
+          rows,
+        };
+      }
+      if (/^SELECT\s+version\(\)/i.test(trimmed)) {
+        return {
+          columns: ['version'],
+          rows: [
+            {
+              version:
+                this.activeDriver === 'postgres'
+                  ? 'PostgreSQL 16.4 (Tizi Embedded Relational Engine on x86_64-pc-linux-gnu)'
+                  : this.activeDriver === 'mysql'
+                  ? 'MySQL 8.4.0 (Tizi Embedded Relational Engine)'
+                  : 'SQLite 3.46.0 (WAL Relational Engine)',
+            },
+          ],
+        };
+      }
+      if (/^SELECT\s+(current_database\(\)|current_user|now\(\))/i.test(trimmed)) {
+        return {
+          columns: ['current_database', 'current_user', 'now'],
+          rows: [
+            {
+              current_database: this.activeDriver === 'postgres' ? 'tizi_pg' : 'tizi_db',
+              current_user: 'tizi_admin',
+              now: new Date().toISOString(),
+            },
+          ],
+        };
       }
 
-      if (/^(SELECT|PRAGMA|EXPLAIN)/i.test(trimmed)) {
-        const stmt = dbConn.prepare(trimmed);
+      // Normalize common PostgreSQL casts/operators (::text, ::int, ILIKE, NOW()) for embedded execution
+      const normalizedSql = trimmed
+        .replace(/::(text|varchar|int|integer|bigint|jsonb|json)\b/gi, '')
+        .replace(/\bILIKE\b/gi, 'LIKE')
+        .replace(/\bNOW\(\)/gi, "datetime('now')");
+
+      if (/^(SELECT|PRAGMA|EXPLAIN|WITH)/i.test(normalizedSql)) {
+        const stmt = dbConn.prepare(normalizedSql);
         const rows = stmt.all() as Record<string, unknown>[];
         const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
         return { columns, rows };
       }
-      const stmt = dbConn.prepare(trimmed);
+      const stmt = dbConn.prepare(normalizedSql);
       const res = stmt.run();
       return {
         columns: ['changes', 'lastInsertRowid'],
@@ -1878,20 +1984,18 @@ export class TiziDatabase {
         targetId: primarySpace?.spaceId || '!hq:tizi.local',
         message: params.joinReason || `New account @${cleanUsername} requesting server access`,
       });
-    } else if (pol.autoJoinDefaultRooms) {
-      // Only if the admin explicitly enabled autoJoinDefaultRooms
+    } else {
+      // Approved user (requireJoinApproval is false): join primary server and public channels so Level 0 members can chat immediately
       const primarySpace = this.state.spaces[0];
       if (primarySpace && !primarySpace.memberIds.includes(userId)) {
         primarySpace.memberIds.push(userId);
       }
-      const firstPublicRoom = this.state.rooms.find(
-        (r) => !r.isDirect && r.joinRule === 'public'
-      );
-      if (firstPublicRoom && !firstPublicRoom.memberIds.includes(userId)) {
-        firstPublicRoom.memberIds.push(userId);
+      for (const rm of this.state.rooms) {
+        if (!rm.isDirect && rm.joinRule === 'public' && !rm.memberIds.includes(userId)) {
+          rm.memberIds.push(userId);
+        }
       }
     }
-    // Otherwise (default: autoJoinDefaultRooms === false), new users are NOT auto-joined to any server or channel!
 
     const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
     const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
@@ -2184,7 +2288,20 @@ export class TiziDatabase {
     if (patch.bannerGradient !== undefined) u.bannerGradient = patch.bannerGradient;
     if (patch.customAccentColor !== undefined) u.customAccentColor = patch.customAccentColor;
     if (typeof patch.verified === 'boolean') u.verified = patch.verified;
-    if (patch.approvalStatus) u.approvalStatus = patch.approvalStatus;
+    if (patch.approvalStatus) {
+      u.approvalStatus = patch.approvalStatus;
+      if (patch.approvalStatus === 'approved') {
+        const primarySpace = this.state.spaces[0];
+        if (primarySpace && !primarySpace.memberIds.includes(userId)) {
+          primarySpace.memberIds.push(userId);
+        }
+        for (const rm of this.state.rooms) {
+          if (!rm.isDirect && rm.joinRule === 'public' && !rm.memberIds.includes(userId)) {
+            rm.memberIds.push(userId);
+          }
+        }
+      }
+    }
 
     if (isFounder) {
       u.powerLevel = 100;

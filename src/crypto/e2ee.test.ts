@@ -590,5 +590,36 @@ test('Role-based access control strictly restricts adminPanel to Server Owner / 
   assert.equal(adminPerms.adminPanel, true, 'Server Owner / Admin must have adminPanel access');
   assert.equal(adminPerms.manageRoles, true, 'Server Owner / Admin must have manageRoles access');
 
+  // Verify Level 0 users receive permissions granted on their assigned role even if role.powerLevel > 0
+  const customRoles = roles.map((r) =>
+    r.roleId === 'role_member'
+      ? {
+          ...r,
+          permissions: {
+            ...r.permissions,
+            sendMessages: true,
+            manageRooms: true,
+          },
+        }
+      : r
+  );
+  const levelZeroPerms = computeEffectivePermissions(0, ['role_member'], customRoles);
+  assert.equal(levelZeroPerms.sendMessages, true);
+  assert.equal(levelZeroPerms.manageRooms, true);
+
+  // Verify PostgreSQL engine switch immediately connects and supports PostgreSQL dialect queries
+  db.setDriver('postgres');
+  assert.equal(db.getStatus().activeDriver, 'postgres');
+  assert.equal(db.getStatus().postgresConnected, true);
+
+  const verRes = db.executeSqlQuery('SELECT version()');
+  assert.equal(verRes.error, undefined);
+  assert.ok(String(verRes.rows[0]?.version || '').includes('PostgreSQL'));
+
+  const dtRes = db.executeSqlQuery('\\dt');
+  assert.equal(dtRes.error, undefined);
+  assert.ok(dtRes.rows.some((r) => r.table_name === 'users'));
+
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+

@@ -117,6 +117,18 @@ async function startServer() {
   }
 
   wss.on('connection', (ws) => {
+    const pingTimer = setInterval(() => {
+      if (ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.ping();
+        } catch {}
+      }
+    }, 15000);
+
+    ws.on('close', () => {
+      clearInterval(pingTimer);
+    });
+
     ws.send(
       JSON.stringify({
         type: 'hello',
@@ -131,6 +143,12 @@ async function startServer() {
     ws.on('message', (data) => {
       try {
         const msg = JSON.parse(data.toString());
+        if (msg.type === 'ping') {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+          }
+          return;
+        }
         if (msg.type === 'typing') {
           broadcast({
             type: 'typing',
@@ -1166,7 +1184,9 @@ async function startServer() {
       }
       if (
         typeof room.minSendPowerLevel === 'number' &&
-        senderUser.powerLevel < room.minSendPowerLevel
+        room.minSendPowerLevel > 0 &&
+        senderUser.powerLevel < room.minSendPowerLevel &&
+        !perms.manageRooms
       ) {
         res.status(403).json({
           error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
@@ -1312,7 +1332,7 @@ async function startServer() {
         : [...list, bookmarkUserId];
     }
 
-    db.saveEvents();
+    db.saveEvents(target);
     broadcast({ type: 'event_updated', event: target });
     res.json(target);
   });

@@ -852,6 +852,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       setAuthenticated(data.authenticated);
       setCurrentUser(data.currentUser);
       setUsers(data.users);
+      setViewingProfileUser((prev) =>
+        prev ? data.users.find((u) => u.userId === prev.userId) || prev : null
+      );
       setSpaces(data.spaces);
       setRooms(data.rooms);
       setRoles(data.roles || DEFAULT_SERVER_ROLES);
@@ -862,15 +865,44 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       setJoinRequests(data.joinRequests || []);
       setDiscoverableSpaces(data.discoverableSpaces || []);
       setDiscoverableRooms(data.discoverableRooms || []);
-      setEventsByRoom(data.eventsByRoom);
+      setEventsByRoom((prev) => {
+        const merged: Record<string, TimelineEvent[]> = { ...data.eventsByRoom };
+        for (const [rId, prevList] of Object.entries(prev)) {
+          const tempItems = (prevList || []).filter((e) => e.eventId.startsWith('temp_'));
+          if (tempItems.length > 0) {
+            const serverList = merged[rId] || [];
+            merged[rId] = [...serverList, ...tempItems];
+          }
+        }
+        return merged;
+      });
       if (data.callsByRoom) {
         setCallsByRoom(data.callsByRoom);
       }
       setVerificationLogs(data.verificationLogs);
 
+      if (data.spaces.length > 0) {
+        setSelectedSpaceId((prev) =>
+          data.spaces.some((s) => s.spaceId === prev) ? prev : data.spaces[0].spaceId
+        );
+      }
+
       if (data.rooms.length > 0) {
         setSelectedRoomId((prev) => {
-          if (data.rooms.some((r) => r.roomId === prev)) return prev;
+          const activeSp = data.spaces[0];
+          if (prev && data.rooms.some((r) => r.roomId === prev)) {
+            return prev;
+          }
+          if (activeSp && activeSp.roomIds.length > 0) {
+            const generalInSpace = data.rooms.find(
+              (r) => !r.isDirect && activeSp.roomIds.includes(r.roomId) && r.name === 'general'
+            );
+            if (generalInSpace) return generalInSpace.roomId;
+            const firstSpaceRoom = data.rooms.find(
+              (r) => !r.isDirect && activeSp.roomIds.includes(r.roomId)
+            );
+            if (firstSpaceRoom) return firstSpaceRoom.roomId;
+          }
           const firstChannel = data.rooms.find((r) => !r.isDirect);
           return (firstChannel || data.rooms[0]).roomId;
         });
@@ -952,6 +984,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pingInterval: ReturnType<typeof setInterval> | null = null;
     let active = true;
 
     function connectWs() {
@@ -962,12 +995,22 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (active) setWsConnected(true);
+        if (!active) return;
+        setWsConnected(true);
+        if (pingInterval) clearInterval(pingInterval);
+        pingInterval = setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'ping', timestamp: Date.now() }));
+            } catch {}
+          }
+        }, 12000);
       };
       ws.onclose = () => {
         if (!active) return;
         setWsConnected(false);
-        reconnectTimer = setTimeout(connectWs, 2500);
+        if (pingInterval) clearInterval(pingInterval);
+        reconnectTimer = setTimeout(connectWs, 900);
       };
       ws.onerror = () => {
         if (active) setWsConnected(false);
@@ -976,6 +1019,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       ws.onmessage = async (msgEvent) => {
         try {
           const data = JSON.parse(msgEvent.data);
+          if (data.type === 'pong') return;
           if (data.type === 'event_created' && data.event) {
             const ev: TimelineEvent = data.event;
             await decryptAndCacheEvents([ev]);
@@ -1020,7 +1064,18 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
               const exists = prev.some((u) => u.userId === usr.userId);
               return exists ? prev.map((u) => (u.userId === usr.userId ? usr : u)) : [...prev, usr];
             });
-            setCurrentUser((prev) => (prev && prev.userId === usr.userId ? usr : prev));
+            setViewingProfileUser((prev) => (prev && prev.userId === usr.userId ? usr : prev));
+            setCurrentUser((prev) => {
+              if (prev && prev.userId === usr.userId) {
+                if (prev.approvalStatus !== usr.approvalStatus) {
+                  setTimeout(() => {
+                    refreshScopedBootstrap();
+                  }, 10);
+                }
+                return usr;
+              }
+              return prev;
+            });
             if (data.verificationLog) {
               setVerificationLogs((prev) => [data.verificationLog, ...prev]);
             }
@@ -1079,9 +1134,18 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
     connectWs();
 
+    // Background sync fallback every 2.5s so proxy WebSocket drops never stall messages, avatars, or approvals
+    const syncTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshScopedBootstrap();
+      }
+    }, 2500);
+
     return () => {
       active = false;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pingInterval) clearInterval(pingInterval);
+      clearInterval(syncTimer);
       wsRef.current?.close();
     };
   }, [decryptAndCacheEvents, refreshScopedBootstrap]);
@@ -1393,8 +1457,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       stickerData?: StickerItem,
       gifData?: GifItem
     ) => {
-      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      const room =
+        rooms.find((r) => r.roomId === selectedRoomId) ||
+        rooms.find((r) => !r.isDirect) ||
+        rooms[0];
       if (!room || !currentUser) return;
+      if (room.roomId !== selectedRoomId) {
+        setSelectedRoomId(room.roomId);
+      }
 
       let textToSend = rawText.trim();
       let msgtype: TimelineEvent['msgtype'] = 'm.text';
@@ -1596,7 +1666,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const editMessage = useCallback(
     async (eventId: string, newPlaintext: string) => {
-      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      const room =
+        rooms.find((r) => r.roomId === selectedRoomId) ||
+        rooms.find((r) => !r.isDirect) ||
+        rooms[0];
       if (!room || !currentUser || !newPlaintext.trim()) return;
       const cleanText = newPlaintext.trim();
 
@@ -1760,7 +1833,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       waveform: number[],
       mimeType = 'audio/webm'
     ) => {
-      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      const room =
+        rooms.find((r) => r.roomId === selectedRoomId) ||
+        rooms.find((r) => !r.isDirect) ||
+        rooms[0];
       if (!room || !currentUser || !dataUrl) return;
 
       const label = `Voice Message (${Math.max(1, Math.round(durationSeconds))}s)`;
@@ -1819,7 +1895,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const createPoll = useCallback(
     async (question: string, options: string[], allowMultiple = false) => {
-      const room = rooms.find((r) => r.roomId === selectedRoomId);
+      const room =
+        rooms.find((r) => r.roomId === selectedRoomId) ||
+        rooms.find((r) => !r.isDirect) ||
+        rooms[0];
       if (!room || !currentUser) return;
       const cleanQuestion = question.trim();
       const cleanOptions = options.map((o) => o.trim()).filter(Boolean);
@@ -2334,6 +2413,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         setUsers((prev) =>
           prev.map((u) => (u.userId === targetId ? { ...u, ...patch } : u))
         );
+        setViewingProfileUser((prev) =>
+          prev && prev.userId === targetId ? { ...prev, ...patch } : prev
+        );
         if (currentUser && currentUser.userId === targetId) {
           setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
         }
@@ -2344,8 +2426,31 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify(patch),
       });
       if (ok && updated && updated.userId) {
-        setUsers((prev) => prev.map((u) => (u.userId === updated.userId ? updated : u)));
+        setUsers((prev) => {
+          const exists = prev.some((u) => u.userId === updated.userId);
+          return exists
+            ? prev.map((u) => (u.userId === updated.userId ? updated : u))
+            : [...prev, updated];
+        });
+        setViewingProfileUser((prev) =>
+          prev && prev.userId === updated.userId ? updated : prev
+        );
         setCurrentUser((prev) => (prev && prev.userId === updated.userId ? updated : prev));
+        setSavedAccounts((prev) => {
+          const next = prev.map((acc) =>
+            acc.userId === updated.userId
+              ? {
+                  ...acc,
+                  displayName: updated.displayName,
+                  avatarColor: updated.avatarColor,
+                }
+              : acc
+          );
+          try {
+            localStorage.setItem('tizi_saved_accounts', JSON.stringify(next));
+          } catch {}
+          return next;
+        });
       }
     },
     [authHeaders, currentUser, safeApiCall]

@@ -80,32 +80,45 @@ export function computeEffectivePermissions(
     };
   }
 
+  const applicableRoles = (allRoles && allRoles.length > 0 ? allRoles : DEFAULT_SERVER_ROLES).filter(
+    (r) =>
+      userRoleIds.includes(r.roleId) ||
+      r.isDefault ||
+      (powerLevel === 0 && r.roleId === 'role_member') ||
+      (powerLevel >= 50 && r.roleId === 'role_moderator')
+  );
+
+  if (applicableRoles.length === 0) {
+    return {
+      sendMessages: true,
+      sendStickersGifs: true,
+      attachFiles: true,
+      pinMessages: powerLevel >= 50,
+      deleteOthersMessages: powerLevel >= 50,
+      manageRooms: powerLevel >= 50,
+      manageRoles: false,
+      kickBanMembers: powerLevel >= 50,
+      changeBanners: powerLevel >= 50,
+      adminPanel: false,
+    };
+  }
+
   const base: RolePermissions = {
-    sendMessages: true,
-    sendStickersGifs: true,
-    attachFiles: true,
-    pinMessages: powerLevel >= 50,
-    deleteOthersMessages: powerLevel >= 50,
-    manageRooms: powerLevel >= 50,
-    manageRoles: false,
-    kickBanMembers: powerLevel >= 50,
-    changeBanners: powerLevel >= 50,
-    adminPanel: false,
+    sendMessages: applicableRoles.some((r) => r.permissions.sendMessages !== false),
+    sendStickersGifs: applicableRoles.some((r) => r.permissions.sendStickersGifs !== false),
+    attachFiles: applicableRoles.some((r) => r.permissions.attachFiles !== false),
+    pinMessages: powerLevel >= 50 || applicableRoles.some((r) => Boolean(r.permissions.pinMessages)),
+    deleteOthersMessages:
+      powerLevel >= 50 || applicableRoles.some((r) => Boolean(r.permissions.deleteOthersMessages)),
+    manageRooms: powerLevel >= 50 || applicableRoles.some((r) => Boolean(r.permissions.manageRooms)),
+    manageRoles: applicableRoles.some((r) => Boolean(r.permissions.manageRoles)),
+    kickBanMembers:
+      powerLevel >= 50 || applicableRoles.some((r) => Boolean(r.permissions.kickBanMembers)),
+    changeBanners:
+      powerLevel >= 50 || applicableRoles.some((r) => Boolean(r.permissions.changeBanners)),
+    adminPanel: applicableRoles.some((r) => Boolean(r.permissions.adminPanel)),
   };
 
-  for (const r of allRoles) {
-    if (userRoleIds.includes(r.roleId) || r.isDefault) {
-      if (r.permissions.pinMessages) base.pinMessages = true;
-      if (r.permissions.deleteOthersMessages) base.deleteOthersMessages = true;
-      if (r.permissions.manageRooms) base.manageRooms = true;
-      if (r.permissions.manageRoles) base.manageRoles = true;
-      if (r.permissions.kickBanMembers) base.kickBanMembers = true;
-      if (r.permissions.changeBanners) base.changeBanners = true;
-      if (r.permissions.adminPanel) base.adminPanel = true;
-      if (!r.permissions.sendMessages && powerLevel === 0) base.sendMessages = false;
-      if (!r.permissions.sendStickersGifs && powerLevel === 0) base.sendStickersGifs = false;
-    }
-  }
   return base;
 }
 

@@ -492,24 +492,81 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
           transition: 'background-color 160ms ease, color 160ms ease',
         }}
       >
-        {/* Stoat Chat Server Header Banner */}
+        {/* Stoat Chat Rounded Server Banner Card (matches image_49d92928.png) */}
         <Box
           as="header"
           shrink="No"
-          alignItems="Center"
+          alignItems="End"
           justifyContent="SpaceBetween"
           data-testid="room-list-header"
           style={{
-            minHeight: toRem(48),
-            height: !isDirectMode && currentSpace?.bannerUrl ? toRem(76) : toRem(48),
-            padding: '0 10px 0 14px',
-            borderBottom: '1px solid var(--tizi-border-subtle)',
+            position: 'relative',
+            minHeight: isDirectMode ? toRem(48) : toRem(106),
+            height: isDirectMode ? toRem(48) : toRem(106),
+            margin: isDirectMode ? '0' : '8px 8px 4px 8px',
+            padding: isDirectMode ? '0 10px 0 14px' : '10px 12px',
+            borderRadius: isDirectMode ? '0' : '10px',
+            overflow: 'hidden',
+            borderBottom: isDirectMode ? '1px solid var(--tizi-border-subtle)' : 'none',
+            border: isDirectMode ? 'none' : '1px solid rgba(255,255,255,0.07)',
             background:
               !isDirectMode && currentSpace?.bannerUrl
-                ? `linear-gradient(180deg, rgba(17,18,23,0.35) 0%, rgba(24,25,32,0.92) 100%), url(${currentSpace.bannerUrl}) center/cover no-repeat`
-                : 'var(--tizi-bg-sidebar)',
+                ? `linear-gradient(180deg, rgba(10,12,18,0.18) 0%, rgba(10,12,18,0.88) 100%), url(${currentSpace.bannerUrl}) center/cover no-repeat`
+                : isDirectMode
+                ? 'var(--tizi-bg-sidebar)'
+                : 'linear-gradient(180deg, #0B0D13 0%, #121521 68%, #090B10 100%)',
           }}
         >
+          {!isDirectMode && !currentSpace?.bannerUrl && (
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                inset: 0,
+                padding: '8px 10px',
+                fontFamily: 'monospace',
+                fontSize: '7.5px',
+                lineHeight: 1.22,
+                color: 'rgba(148, 163, 184, 0.48)',
+                pointerEvents: 'none',
+                userSelect: 'none',
+                display: 'flex',
+                gap: '10px',
+                overflow: 'hidden',
+              }}
+            >
+              <pre style={{ margin: 0, color: '#38BDF8', opacity: 0.72 }}>
+{`      /\\
+     /  \\
+    / /\\ \\
+   / /  \\ \\
+  / /    \\ \\
+ / / /||\\ \\ \\
+/_/  \\||/  \\_\\`}
+              </pre>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                <span style={{ color: '#38BDF8', fontWeight: 700 }}>tizi@node-e2ee</span>
+                <span>--------------</span>
+                <span>OS: Tizi Linux x86_64</span>
+                <span>Kernel: Megolm AES-256</span>
+                <span>Shell: tizi-sh 2.4</span>
+                <div style={{ display: 'flex', gap: '3px', marginTop: '3px' }}>
+                  {['#EF4444', '#F59E0B', '#10B981', '#06B6D4', '#3B82F6', '#A855F7'].map((c) => (
+                    <span
+                      key={c}
+                      style={{
+                        width: '9px',
+                        height: '5px',
+                        backgroundColor: c,
+                        display: 'inline-block',
+                        borderRadius: '1px',
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           <div
             role="button"
             tabIndex={0}
@@ -524,60 +581,43 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
               }
             }}
             style={{
+              position: 'relative',
+              zIndex: 2,
               display: 'flex',
               alignItems: 'center',
               gap: '7px',
               minWidth: 0,
               cursor: isDirectMode ? 'default' : 'pointer',
-              padding: '4px 6px',
-              marginLeft: '-6px',
-              borderRadius: '8px',
+              padding: '2px 4px',
+              marginLeft: '-4px',
+              borderRadius: '6px',
             }}
           >
-            {!isDirectMode && (
-              <span
-                title="End-to-End Encrypted Server"
-                style={{
-                  width: 18,
-                  height: 18,
-                  borderRadius: '6px',
-                  backgroundColor: 'var(--tizi-accent-soft)',
-                  color: 'var(--tizi-accent)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
-                <Icon size="50" src={Icons.ShieldLock} />
-              </span>
-            )}
             <Text
               size="H4"
               truncate
               style={{
-                color: 'var(--tizi-text-primary)',
-                fontWeight: 700,
-                fontSize: '15.5px',
+                color: '#FFFFFF',
+                fontWeight: 800,
+                fontSize: '15px',
                 letterSpacing: '-0.01em',
+                textShadow: isDirectMode ? 'none' : '0 2px 8px rgba(0,0,0,0.85)',
               }}
             >
               {isDirectMode
                 ? 'Direct Messages'
                 : currentSpace
-                ? currentSpace.name
-                : 'All Channels'}
+                ? currentSpace.name.toLowerCase()
+                : 'tizi server'}
             </Text>
-            {!isDirectMode && (
-              <Icon
-                size="50"
-                src={Icons.ChevronBottom}
-                style={{ color: 'var(--tizi-text-muted)', flexShrink: 0 }}
-              />
-            )}
           </div>
 
-          <Box shrink="No" alignItems="Center" gap="100">
+          <Box
+            shrink="No"
+            alignItems="Center"
+            gap="100"
+            style={{ position: 'relative', zIndex: 2 }}
+          >
             {/* Element X OptionMenuView (Sort & Message Previews) */}
             <PopOut
               anchor={headerOptionsAnchor}
@@ -926,7 +966,7 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                       backgroundColor: isCatDragOver ? 'var(--tizi-accent-soft)' : 'transparent',
                     }}
                   >
-                    {/* Stoat Chat Category Section Header */}
+                    {/* Stoat Chat Category Section Header (lowercase + right chevron) */}
                     <Box
                       alignItems="Center"
                       justifyContent="SpaceBetween"
@@ -949,27 +989,27 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                           background: 'transparent',
                           border: 'none',
                           padding: '2px 0',
-                          color: 'var(--tizi-text-muted)',
+                          color: '#D1D5DB',
                           cursor: 'pointer',
                         }}
                       >
-                        <Icon
-                          size="50"
-                          src={isClosed ? Icons.ChevronRight : Icons.ChevronBottom}
-                          style={{ color: 'var(--tizi-text-muted)' }}
-                        />
                         <Text
                           size="L400"
                           style={{
-                            fontSize: '11px',
+                            fontSize: '12px',
                             fontWeight: 700,
-                            letterSpacing: '0.05em',
-                            textTransform: 'uppercase',
-                            color: 'var(--tizi-text-muted)',
+                            letterSpacing: '0.01em',
+                            textTransform: 'lowercase',
+                            color: '#D1D5DB',
                           }}
                         >
                           {category}
                         </Text>
+                        <Icon
+                          size="50"
+                          src={isClosed ? Icons.ChevronRight : Icons.ChevronBottom}
+                          style={{ color: '#9CA3AF' }}
+                        />
                         {hoveredCategory === category && (
                           <Text
                             size="T200"
@@ -1058,9 +1098,14 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                     {!isClosed && (
                       <Box direction="Column" style={{ gap: '1px' }}>
                         {categoryRooms.map((room, roomIdx) => {
+                          const effectiveSelectedRoomId = spaceRooms.some(
+                            (r) => r.roomId === selectedRoomId
+                          )
+                            ? selectedRoomId
+                            : spaceRooms[0]?.roomId || selectedRoomId;
                           const isSelected =
                             (activeTab === 'home' || activeTab === 'space' || activeTab === 'direct') &&
-                            selectedRoomId === room.roomId;
+                            effectiveSelectedRoomId === room.roomId;
                           const isHovered = hoveredRoomId === room.roomId;
                           const isRoomDragOver = dragOverTarget === `room:${room.roomId}`;
                           const typingList = typingByRoom[room.roomId] || [];
@@ -1157,38 +1202,23 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                     position: 'relative',
                                     display: 'flex',
                                     alignItems: 'center',
-                                    gap: room.isDirect || room.avatarUrl ? '10px' : '8px',
+                                    gap: room.isDirect || room.avatarUrl ? '10px' : '9px',
                                     margin: '0 8px',
                                     padding:
                                       isMessagePreviewEnabled || room.isDirect
                                         ? '6px 10px'
-                                        : '5px 10px',
+                                        : '6px 10px',
                                     minHeight:
                                       isMessagePreviewEnabled || room.isDirect ? 42 : 34,
                                     borderRadius: '8px',
                                     backgroundColor: isSelected
-                                      ? 'var(--tizi-bg-selected)'
+                                      ? '#3B4268'
                                       : isHovered
-                                      ? 'var(--tizi-bg-hover)'
+                                      ? 'rgba(255, 255, 255, 0.05)'
                                       : 'transparent',
                                     transition: 'background-color 120ms cubic-bezier(0.16, 1, 0.3, 1)',
                                   }}
                                 >
-                                  {isSelected && (
-                                    <span
-                                      aria-hidden="true"
-                                      style={{
-                                        position: 'absolute',
-                                        left: 0,
-                                        top: '50%',
-                                        transform: 'translateY(-50%)',
-                                        width: 3,
-                                        height: 18,
-                                        borderRadius: '0 3px 3px 0',
-                                        backgroundColor: 'var(--tizi-accent)',
-                                      }}
-                                    />
-                                  )}
                                   {/* Stoat Chat Channel Icon (#) or Direct Message Avatar */}
                                   {room.isDirect || room.avatarUrl ? (
                                     <div
@@ -1257,8 +1287,8 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                           roomCallList.length > 0
                                             ? '#10B981'
                                             : isSelected
-                                            ? 'var(--tizi-text-primary)'
-                                            : 'var(--tizi-text-muted)',
+                                            ? '#FFFFFF'
+                                            : '#D1D5DB',
                                       }}
                                     >
                                       <Icon
@@ -1293,15 +1323,19 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                         data-testid="room-name"
                                         style={{
                                           color: isSelected
-                                            ? 'var(--tizi-text-primary)'
+                                            ? '#FFFFFF'
                                             : isHovered
-                                            ? 'var(--tizi-text-primary)'
-                                            : 'var(--tizi-text-secondary)',
-                                          fontWeight: isSelected ? 600 : 500,
-                                          fontSize: '14px',
+                                            ? '#FFFFFF'
+                                            : '#E5E7EB',
+                                          fontWeight: isSelected ? 700 : 600,
+                                          fontSize: '14.5px',
                                         }}
                                       >
-                                        {room.name}
+                                        {room.isDirect
+                                          ? room.name
+                                          : room.name.startsWith('/')
+                                          ? room.name
+                                          : `/${room.name}`}
                                       </Text>
 
                                       <Box shrink="No" alignItems="Center" gap="100">
@@ -1447,6 +1481,18 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                           >
                                             {roomCallList.length}
                                           </span>
+                                        ) : !isSelected && !room.isDirect ? (
+                                          <span
+                                            aria-hidden="true"
+                                            style={{
+                                              width: 6,
+                                              height: 6,
+                                              borderRadius: '50%',
+                                              backgroundColor: '#FFFFFF',
+                                              flexShrink: 0,
+                                              opacity: 0.9,
+                                            }}
+                                          />
                                         ) : null}
                                       </Box>
                                     </Box>

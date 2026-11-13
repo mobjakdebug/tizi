@@ -22,8 +22,8 @@
       ],
       "banned": false,
       "createdAt": 1793708936950,
-      "passwordHash": "d65139e7fc1270722abbb86f51090977687c715274a89a4d13419fa1042923ad",
-      "passwordSalt": "1aaf3dab2f54654724267e3e3b5b94c7501496fbe79860b052fc13921913e40c",
+      "passwordHash": "323058fa029613d7641bb854e22f3755904f29c0d5bc22aebc4d9a1b478887f3",
+      "passwordSalt": "2f60d024955025383dc93a8fcdf5b66f71f2df7c4d9e06fcfd116cdf241eca78",
       "ecdhPublicKeyJwk": {
         "crv": "P-256",
         "ext": true,
@@ -31,7 +31,8 @@
         "kty": "EC",
         "x": "V4IvoXBGBt1JsKAC3lXUtq7xRCbXWd8BOBr4fKQswSY",
         "y": "jVv6JFy9p8xaoYt2CZzUnNZzF9V0kjtSlR8agZSgXWE"
-      }
+      },
+      "approvalStatus": "approved"
     },
     {
       "userId": "@maya_dev:tizi.local",
@@ -178,8 +179,13 @@
     {
       "token": "tizi_tok_33fb9dea5be110579f77839088ad063a1a7588572ca24ed37dd779f2b2a90093",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1794521537304,
-      "expiresAt": 1795126337304
+      "createdAt": 1794521537304
+    },
+    {
+      "token": "tizi_tok_3d8892d749c0f77ebb1304fc330a078d894bc8305cbb8234f2797d20f50d3d1d",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1794581411631,
+      "expiresAt": 1795186211631
     }
   ],
   "spaces": [
@@ -288,7 +294,7 @@
       "joinRule": "public",
       "bannerGradient": "",
       "slowmodeSeconds": 0,
-      "minSendPowerLevel": 50,
+      "minSendPowerLevel": 0,
       "sessionId": "megolm_8ad1990e9c27",
       "ratchetGeneration": 1,
       "memberIds": [
@@ -502,8 +508,42 @@
   ],
   "stickers": [],
   "gifs": [],
-  "events": [],
-  "verificationLogs": [],
+  "events": [
+    {
+      "eventId": "$ev_30376ae01d80",
+      "roomId": "!general-design-studio-dcac:tizi.local",
+      "senderId": "@mobjak:tizi.local",
+      "timestamp": 1794581444299,
+      "type": "m.room.encrypted",
+      "msgtype": "m.text",
+      "encryptedPayload": {
+        "algorithm": "m.megolm.v1.aes-sha2",
+        "sessionId": "megolm_668f4038a358",
+        "ratchetIndex": 1,
+        "senderDeviceId": "TIZI_MOBJAK_4D76",
+        "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
+        "iv": "fE+kcmPODr/WGFTg",
+        "ciphertext": "mHa6exGKErzPHjy3TQfucXQDlpn/VbRr4Sdmc1VxslkJTOZCBpjiznMLVD18eo3kUSdIznFA/zzc03S9xCdACmh5cJAnmI3nros=",
+        "aad": "!general-design-studio-dcac:tizi.local|@mobjak:tizi.local|megolm_668f4038a358|1",
+        "mac": "2c8cfe4a1a5c2983701637af5bcdd72d"
+      },
+      "plaintextFallback": "Hello from Stoat workspace! Testing instant E2EE delivery.",
+      "bookmarkedBy": [],
+      "reactions": {}
+    }
+  ],
+  "verificationLogs": [
+    {
+      "id": "log_9f1865d09a",
+      "timestamp": 1794581375416,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@mobjak:tizi.local",
+      "peerDeviceId": "TIZI_MOBJAK_4D76",
+      "method": "security-gate",
+      "status": "warning",
+      "details": "Failed sign-in attempt for @mobjak"
+    }
+  ],
   "joinRequests": [],
   "securityPolicy": {
     "requireRegistrationKey": false,

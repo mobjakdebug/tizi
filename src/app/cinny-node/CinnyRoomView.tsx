@@ -738,7 +738,7 @@ export function CinnyRoomView() {
         <Username
           as="button"
           type="button"
-          style={{ color: sender.avatarColor }}
+          style={{ color: '#FFFFFF', fontWeight: 700, fontSize: '15px' }}
           onClick={() => {
             const fullUser = users.find((u) => u.userId === ev.senderId);
             if (fullUser) setViewingProfileUser(fullUser);
@@ -747,14 +747,26 @@ export function CinnyRoomView() {
           <UsernameBold>{sender.displayName}</UsernameBold>
         </Username>
 
+        {'pronouns' in sender && Boolean(sender.pronouns) && (
+          <span
+            style={{ color: '#9CA3AF', fontSize: '12px', fontWeight: 500 }}
+          >
+            {`${String(sender.pronouns)} ·`}
+          </span>
+        )}
+
         <Text
           as="span"
           size="T200"
           priority="300"
           className="tizi-tabular"
-          style={{ fontVariantNumeric: 'tabular-nums', fontFamily: 'var(--tizi-font-mono)', fontSize: '11px' }}
+          style={{
+            fontVariantNumeric: 'tabular-nums',
+            color: '#9CA3AF',
+            fontSize: '12px',
+          }}
         >
-          {timeHourMinute(ev.timestamp, true)}
+          {`Today at ${timeHourMinute(ev.timestamp, true)}`}
         </Text>
 
         {isPinned && (
@@ -819,6 +831,9 @@ export function CinnyRoomView() {
       </Box>
     ) : null;
 
+    const replyTargetUser = ev.replyTo
+      ? users.find((u) => u.userId === ev.replyTo!.senderId)
+      : undefined;
     const replyBannerNode = ev.replyTo ? (
       <button
         type="button"
@@ -826,25 +841,62 @@ export function CinnyRoomView() {
         style={{
           display: 'inline-flex',
           alignItems: 'center',
-          gap: '6px',
+          gap: '7px',
           cursor: 'pointer',
-          padding: '4px 10px',
-          borderRadius: '8px',
-          border: '1px solid var(--tizi-border-subtle)',
-          backgroundColor: 'var(--tizi-bg-elevated)',
-          color: 'var(--tizi-text-secondary)',
-          marginBottom: '4px',
+          padding: '2px 4px 3px 0',
+          border: 'none',
+          backgroundColor: 'transparent',
+          color: '#D1D5DB',
+          marginBottom: '2px',
           maxWidth: '100%',
           textAlign: 'left',
+          position: 'relative',
         }}
       >
-        <Icon size="50" src={Icons.ReplyArrow} style={{ color: 'var(--tizi-accent)', flexShrink: 0 }} />
-        <Text size="T200" priority="400" truncate>
-          <b style={{ color: 'var(--tizi-text-primary)' }}>
-            {userMap.get(ev.replyTo.senderId)?.displayName || ev.replyTo.senderId}
-          </b>
-          <span style={{ color: 'var(--tizi-text-muted)' }}> · </span>
-          {ev.replyTo.previewText}
+        <span
+          aria-hidden="true"
+          style={{
+            width: '22px',
+            height: '11px',
+            borderLeft: '2px solid #4B5563',
+            borderTop: '2px solid #4B5563',
+            borderTopLeftRadius: '6px',
+            marginRight: '2px',
+            marginBottom: '-5px',
+            flexShrink: 0,
+          }}
+        />
+        <span
+          style={{
+            width: '16px',
+            height: '16px',
+            borderRadius: '50%',
+            overflow: 'hidden',
+            backgroundColor: replyTargetUser?.avatarColor || '#5865F2',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '9px',
+            fontWeight: 700,
+            color: '#FFFFFF',
+            flexShrink: 0,
+          }}
+        >
+          {replyTargetUser?.avatarUrl ? (
+            <img
+              src={replyTargetUser.avatarUrl}
+              alt=""
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
+          ) : (
+            nameInitials(replyTargetUser?.displayName || ev.replyTo.senderId, 1)
+          )}
+        </span>
+        <Text size="T200" priority="400" truncate style={{ fontSize: '13px', color: '#D1D5DB' }}>
+          <b style={{ color: '#F3F4F6', fontWeight: 700 }}>
+            @{replyTargetUser?.username || replyTargetUser?.displayName || ev.replyTo.senderId}
+          </b>{' '}
+          <span style={{ color: '#9CA3AF' }}>{ev.replyTo.previewText}</span>
         </Text>
       </button>
     ) : null;
@@ -993,7 +1045,7 @@ export function CinnyRoomView() {
     const reactionEntries = Object.entries(ev.reactions || {});
     const reactionsNode =
       reactionEntries.length > 0 ? (
-        <Box wrap="Wrap" alignItems="Center" gap="100" style={{ marginTop: config.space.S100 }}>
+        <Box wrap="Wrap" alignItems="Center" gap="100" style={{ marginTop: '6px' }}>
           {reactionEntries.map(([emoji, userIds]) => {
             const active = currentUser ? userIds.includes(currentUser.userId) : false;
             return (
@@ -1005,19 +1057,19 @@ export function CinnyRoomView() {
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  height: '26px',
-                  padding: '0 8px',
+                  gap: '7px',
+                  height: '30px',
+                  padding: '0 10px',
                   borderRadius: '8px',
                   border: active
-                    ? '1px solid var(--tizi-accent)'
-                    : '1px solid var(--tizi-border-subtle)',
+                    ? '1px solid #5865F2'
+                    : '1px solid rgba(255,255,255,0.05)',
                   backgroundColor: active
-                    ? 'var(--tizi-accent-soft)'
-                    : 'var(--tizi-bg-elevated)',
-                  color: active ? 'var(--tizi-text-primary)' : 'var(--tizi-text-secondary)',
-                  fontSize: '12px',
-                  fontWeight: 600,
+                    ? 'rgba(88, 101, 242, 0.22)'
+                    : '#131419',
+                  color: '#FFFFFF',
+                  fontSize: '13.5px',
+                  fontWeight: 700,
                   cursor: 'pointer',
                   transition: 'background-color 120ms ease, border-color 120ms ease',
                 }}
@@ -1027,9 +1079,9 @@ export function CinnyRoomView() {
                   className="tizi-tabular"
                   style={{
                     fontVariantNumeric: 'tabular-nums',
-                    fontFamily: 'var(--tizi-font-mono)',
-                    fontSize: '11px',
-                    color: active ? 'var(--tizi-accent)' : 'var(--tizi-text-secondary)',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    color: '#FFFFFF',
                   }}
                 >
                   {userIds.length}
@@ -1188,13 +1240,21 @@ export function CinnyRoomView() {
           <Box
             alignItems="Center"
             gap="200"
-            style={{ padding: `${config.space.S200} ${config.space.S400}` }}
+            style={{ padding: '12px 16px 6px 16px' }}
           >
-            <Line variant="Surface" size="300" style={{ flex: 1 }} />
-            <Text size="L400" priority="300">
+            <Text
+              size="L400"
+              style={{
+                color: '#9CA3AF',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                letterSpacing: '0.01em',
+                flexShrink: 0,
+              }}
+            >
               {timeDayMonthYear(ev.timestamp)}
             </Text>
-            <Line variant="Surface" size="300" style={{ flex: 1 }} />
+            <Line variant="Surface" size="300" style={{ flex: 1, opacity: 0.55 }} />
           </Box>
         )}
         <MessageBase
@@ -1523,6 +1583,17 @@ export function CinnyRoomView() {
                 }}
                 onClick={() => setShowMembersDrawer((v) => !v)}
               >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    color: '#9CA3AF',
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    marginRight: '2px',
+                  }}
+                >
+                  ‹
+                </span>
                 {currentRoom.isDirect || currentRoom.avatarUrl ? (
                   <div
                     style={{
@@ -1560,7 +1631,7 @@ export function CinnyRoomView() {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      color: 'var(--tizi-text-muted)',
+                      color: '#FFFFFF',
                       flexShrink: 0,
                     }}
                   >
@@ -1576,13 +1647,17 @@ export function CinnyRoomView() {
                     size="H5"
                     truncate
                     style={{
-                      color: 'var(--tizi-text-primary)',
-                      fontWeight: 700,
-                      fontSize: '15px',
+                      color: '#FFFFFF',
+                      fontWeight: 800,
+                      fontSize: '15.5px',
                       flexShrink: 0,
                     }}
                   >
-                    {currentRoom.name}
+                    {currentRoom.isDirect
+                      ? currentRoom.name
+                      : currentRoom.name.startsWith('/')
+                      ? currentRoom.name
+                      : `/${currentRoom.name}`}
                   </Text>
                   {currentRoom.topic && (
                     <>
@@ -1590,8 +1665,8 @@ export function CinnyRoomView() {
                         aria-hidden="true"
                         style={{
                           width: '1px',
-                          height: '14px',
-                          backgroundColor: 'var(--tizi-border-strong)',
+                          height: '16px',
+                          backgroundColor: 'rgba(255,255,255,0.14)',
                           flexShrink: 0,
                         }}
                       />
@@ -1599,8 +1674,9 @@ export function CinnyRoomView() {
                         size="T200"
                         truncate
                         style={{
-                          color: 'var(--tizi-text-muted)',
-                          fontSize: '13px',
+                          color: '#D1D5DB',
+                          fontSize: '13.5px',
+                          fontWeight: 600,
                         }}
                       >
                         {currentRoom.topic}
@@ -1814,14 +1890,15 @@ export function CinnyRoomView() {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: '10px',
-                  padding: '5px 10px',
-                  borderRadius: '8px',
-                  backgroundColor: 'var(--tizi-bg-elevated)',
-                  border: '1px solid var(--tizi-border-subtle)',
-                  color: 'var(--tizi-text-muted)',
-                  fontSize: '12px',
+                  padding: '7px 16px',
+                  borderRadius: '999px',
+                  backgroundColor: '#262934',
+                  border: '1px solid rgba(255,255,255,0.04)',
+                  color: '#9CA3AF',
+                  fontSize: '13.5px',
+                  fontWeight: 600,
                   cursor: 'pointer',
-                  minWidth: '124px',
+                  minWidth: '198px',
                 }}
               >
                 <span
@@ -1831,9 +1908,8 @@ export function CinnyRoomView() {
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  Search
+                  Search messages...
                 </span>
-                <Icon size="50" src={Icons.Search} />
               </div>
 
               {/* Room Options Menu */}
@@ -2510,17 +2586,17 @@ export function CinnyRoomView() {
             </Box>
           )}
 
-          {/* Stoat Chat Floating Message Bar */}
+          {/* Stoat Chat Dark Rounded-Pill Message Bar (matches image_49d92928.png) */}
           <div
             style={{
-              borderRadius: '14px',
-              backgroundColor: 'var(--tizi-bg-composer)',
+              borderRadius: replyingToEvent || editingEvent || showToolbar ? '16px' : '999px',
+              backgroundColor: '#131419',
               border: `1px solid ${
                 isComposerFocused
-                  ? 'var(--tizi-border-strong)'
-                  : 'var(--tizi-border-subtle)'
+                  ? 'rgba(255,255,255,0.14)'
+                  : 'rgba(255,255,255,0.04)'
               }`,
-              boxShadow: '0 4px 18px rgba(0, 0, 0, 0.16)',
+              boxShadow: '0 4px 18px rgba(0, 0, 0, 0.28)',
               transition: 'border-color 140ms ease, background-color 180ms ease',
               overflow: 'hidden',
             }}
@@ -3092,8 +3168,8 @@ export function CinnyRoomView() {
                               : blockedByRole
                               ? 'Your current role does not allow sending messages'
                               : currentRoom.isDirect
-                              ? `Message @${currentRoom.name} (type @ to tag)`
-                              : `Message #${currentRoom.name} (type @ to tag members)`
+                              ? `Message @${currentRoom.name}`
+                              : `Message /${currentRoom.name.replace(/^\//, '')}`
                           }
                           aria-label={`Message #${currentRoom.name}`}
                           style={{

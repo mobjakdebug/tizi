@@ -1326,8 +1326,10 @@ export function CinnyGlobalModals() {
   const [profileModalNote, setProfileModalNote] = useState('');
   const [copiedProfileField, setCopiedProfileField] = useState<string | null>(null);
   const [settingsTab, setSettingsTab] = useState<
-    'profile' | 'appearance' | 'voice' | 'keybinds' | 'security'
-  >('profile');
+    'my-account' | 'profile' | 'appearance' | 'voice' | 'keybinds' | 'security'
+  >('my-account');
+  const [revealAccountEmail, setRevealAccountEmail] = useState(false);
+  const [showRecoveryCodes, setShowRecoveryCodes] = useState(false);
   const [isTestingMic, setIsTestingMic] = useState(false);
   const [micTestLevel, setMicTestLevel] = useState(0);
   const [micHardwareStatus, setMicHardwareStatus] = useState<
@@ -4760,7 +4762,7 @@ export function CinnyGlobalModals() {
         </OverlayCenter>
       </Overlay>
 
-      {/* 10. Two-Pane Settings Studio Modal */}
+      {/* 10. Stoat-Style Full Settings Studio Modal */}
       <Overlay
         open={isSettingsOpen}
         backdrop={<OverlayBackdrop onClick={() => setIsSettingsOpen(false)} />}
@@ -4769,54 +4771,127 @@ export function CinnyGlobalModals() {
           <Dialog
             variant="Surface"
             style={{
-              width: '95vw',
-              maxWidth: toRem(920),
-              height: '86vh',
-              maxHeight: toRem(700),
+              width: '96vw',
+              maxWidth: toRem(1040),
+              height: '90vh',
+              maxHeight: toRem(760),
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
               borderRadius: '18px',
-              backgroundColor: 'var(--tizi-bg-popover)',
-              border: '1px solid var(--tizi-border-strong)',
-              boxShadow: 'var(--tizi-shadow-float)',
+              backgroundColor: '#181A20',
+              border: '1px solid rgba(255,255,255,0.08)',
+              boxShadow: '0 28px 70px rgba(0,0,0,0.68)',
             }}
           >
             <Box grow="Yes" style={{ minHeight: 0, height: '100%' }}>
-              {/* Left Navigation Rail */}
+              {/* Stoat Left Navigation Sidebar (#24262E) */}
               <Box
                 shrink="No"
                 direction="Column"
                 justifyContent="SpaceBetween"
                 style={{
-                  width: toRem(230),
-                  padding: '20px 14px',
-                  backgroundColor: 'var(--tizi-bg-sidebar)',
-                  borderRight: '1px solid var(--tizi-border-subtle)',
+                  width: toRem(248),
+                  padding: '22px 16px',
+                  backgroundColor: '#24262E',
+                  borderRight: '1px solid rgba(255,255,255,0.05)',
+                  overflowY: 'auto',
                 }}
               >
                 <Box direction="Column" gap="100">
-                  <div style={{ padding: '4px 10px 8px' }}>
-                    <Text
-                      size="L400"
+                  {/* Top Stoat My Account Card Button (#3B4268) */}
+                  {currentUser && (
+                    <button
+                      type="button"
+                      onClick={() => setSettingsTab('my-account')}
                       style={{
-                        color: 'var(--tizi-text-muted)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '12px',
+                        width: '100%',
+                        padding: '10px 12px',
+                        marginBottom: '12px',
+                        borderRadius: '10px',
+                        border: 'none',
+                        backgroundColor:
+                          settingsTab === 'my-account' ? '#3B4268' : 'rgba(255,255,255,0.04)',
+                        color: '#FFFFFF',
+                        cursor: 'pointer',
+                        textAlign: 'left',
+                        transition: 'background-color 120ms ease',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 36,
+                          height: 36,
+                          borderRadius: '50%',
+                          overflow: 'hidden',
+                          backgroundColor: '#9F9CF7',
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 800,
+                          fontSize: '13px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {profileAvatarUrl || currentUser.avatarUrl ? (
+                          <img
+                            src={profileAvatarUrl || currentUser.avatarUrl}
+                            alt={currentUser.displayName}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        ) : (
+                          <span>{nameInitials(currentUser.displayName, 2)}</span>
+                        )}
+                      </div>
+                      <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                        <span
+                          style={{
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            color: '#D1D5DB',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {currentUser.username}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: '14.5px',
+                            fontWeight: 700,
+                            color: '#FFFFFF',
+                            lineHeight: 1.2,
+                          }}
+                        >
+                          My Account
+                        </span>
+                      </div>
+                    </button>
+                  )}
+
+                  <div style={{ padding: '6px 10px 4px' }}>
+                    <span
+                      style={{
+                        color: '#8E929E',
                         fontSize: '11px',
-                        letterSpacing: '0.08em',
+                        letterSpacing: '0.06em',
                         fontWeight: 800,
+                        textTransform: 'uppercase',
                       }}
                     >
                       USER SETTINGS
-                    </Text>
+                    </span>
                   </div>
 
                   {(
                     [
-                      { id: 'profile', label: 'My Profile', icon: Icons.User },
-                      { id: 'appearance', label: 'Appearance', icon: Icons.Sun },
-                      { id: 'voice', label: 'Voice & Audio', icon: Icons.Mic },
-                      { id: 'keybinds', label: 'Keybinds', icon: Icons.Code },
-                      { id: 'security', label: 'Security & Keys', icon: Icons.ShieldLock },
+                      { id: 'profile', label: 'Profile', icon: Icons.User },
+                      { id: 'security', label: 'Sessions', icon: Icons.ShieldLock },
                     ] as const
                   ).map((item) => {
                     const active = settingsTab === item.id;
@@ -4829,17 +4904,102 @@ export function CinnyGlobalModals() {
                         style={{
                           display: 'flex',
                           alignItems: 'center',
-                          gap: '10px',
+                          gap: '12px',
                           width: '100%',
                           padding: '9px 12px',
-                          borderRadius: '10px',
-                          border: active
-                            ? '1px solid var(--tizi-accent-border)'
-                            : '1px solid transparent',
-                          backgroundColor: active ? 'var(--tizi-accent)' : 'transparent',
-                          color: active ? '#FFFFFF' : 'var(--tizi-text-secondary)',
+                          borderRadius: '8px',
+                          border: 'none',
+                          backgroundColor: active ? '#3B4268' : 'transparent',
+                          color: active ? '#FFFFFF' : '#D1D5DB',
                           fontWeight: active ? 700 : 600,
-                          fontSize: '13px',
+                          fontSize: '14px',
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <Icon size="100" src={item.icon} />
+                        <span>{item.label}</span>
+                      </button>
+                    );
+                  })}
+
+                  <div style={{ padding: '14px 10px 4px' }}>
+                    <span
+                      style={{
+                        color: '#8E929E',
+                        fontSize: '11px',
+                        letterSpacing: '0.06em',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      TIZI
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTab('keybinds')}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      width: '100%',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      backgroundColor: 'transparent',
+                      color: '#D1D5DB',
+                      fontWeight: 600,
+                      fontSize: '14px',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <Icon size="100" src={Icons.Terminal} />
+                    <span>My Bots</span>
+                  </button>
+
+                  <div style={{ padding: '14px 10px 4px' }}>
+                    <span
+                      style={{
+                        color: '#8E929E',
+                        fontSize: '11px',
+                        letterSpacing: '0.06em',
+                        fontWeight: 800,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      CLIENT SETTINGS
+                    </span>
+                  </div>
+
+                  {(
+                    [
+                      { id: 'voice', label: 'Voice & Video', icon: Icons.Mic },
+                      { id: 'appearance', label: 'Appearance', icon: Icons.Sun },
+                      { id: 'keybinds', label: 'Notifications & Keys', icon: Icons.Bell },
+                    ] as const
+                  ).map((item) => {
+                    const active = settingsTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setSettingsTab(item.id)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '12px',
+                          width: '100%',
+                          padding: '9px 12px',
+                          borderRadius: '8px',
+                          border: 'none',
+                          backgroundColor: active ? '#3B4268' : 'transparent',
+                          color: active ? '#FFFFFF' : '#D1D5DB',
+                          fontWeight: active ? 700 : 600,
+                          fontSize: '14px',
                           cursor: 'pointer',
                           textAlign: 'left',
                         }}
@@ -4851,38 +5011,8 @@ export function CinnyGlobalModals() {
                   })}
                 </Box>
 
-                <Box direction="Column" gap="200">
-                  <Line variant="Surface" size="300" />
-                  {currentUser && (
-                    <Box
-                      alignItems="Center"
-                      justifyContent="SpaceBetween"
-                      gap="100"
-                      style={{ padding: '0 6px' }}
-                    >
-                      <Box direction="Column" style={{ minWidth: 0 }}>
-                        <Text size="T200" truncate style={{ fontWeight: 700 }}>
-                          {currentUser.displayName}
-                        </Text>
-                        <Text size="T200" truncate style={{ color: 'var(--tizi-text-muted)' }}>
-                          @{currentUser.username}
-                        </Text>
-                      </Box>
-                      <span
-                        style={{
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          backgroundColor: 'var(--tizi-bg-elevated)',
-                          border: '1px solid var(--tizi-border-subtle)',
-                          color: 'var(--tizi-text-muted)',
-                          fontSize: '10.5px',
-                          fontWeight: 700,
-                        }}
-                      >
-                        ESC
-                      </span>
-                    </Box>
-                  )}
+                <Box direction="Column" gap="200" style={{ marginTop: '16px' }}>
+                  <div style={{ height: 1, backgroundColor: 'rgba(255,255,255,0.06)' }} />
                   <button
                     type="button"
                     onClick={async () => {
@@ -4892,17 +5022,17 @@ export function CinnyGlobalModals() {
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '8px',
+                      gap: '10px',
                       width: '100%',
-                      padding: '9px 14px',
-                      borderRadius: '10px',
-                      border: '1px solid rgba(239, 68, 68, 0.35)',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
                       backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                      color: '#EF4444',
+                      color: '#F87171',
                       fontWeight: 700,
-                      fontSize: '13px',
+                      fontSize: '13.5px',
                       cursor: 'pointer',
+                      textAlign: 'left',
                     }}
                   >
                     <Icon size="100" src={Icons.Cross} />
@@ -4911,53 +5041,588 @@ export function CinnyGlobalModals() {
                 </Box>
               </Box>
 
-              {/* Right Content Stage */}
+              {/* Right Content Stage (#181A20) */}
               <Box
                 grow="Yes"
                 direction="Column"
                 style={{
+                  position: 'relative',
                   minWidth: 0,
                   minHeight: 0,
                   height: '100%',
-                  backgroundColor: 'var(--tizi-bg-popover)',
+                  backgroundColor: '#181A20',
                 }}
               >
+                {/* Stoat Floating Circular Close Button + ESC Caption */}
                 <div
                   style={{
+                    position: 'absolute',
+                    top: '26px',
+                    right: '28px',
+                    zIndex: 10,
                     display: 'flex',
+                    flexDirection: 'column',
                     alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '16px 24px',
-                    borderBottom: '1px solid var(--tizi-border-subtle)',
-                    backgroundColor: 'var(--tizi-bg-header)',
+                    gap: '6px',
                   }}
                 >
-                  <Box alignItems="Center" gap="200">
-                    <Text size="H4" style={{ fontWeight: 700 }}>
-                      {settingsTab === 'profile' && 'My Profile & Identity'}
-                      {settingsTab === 'appearance' && 'Appearance & Chat Density'}
-                      {settingsTab === 'voice' && 'Voice, Video & Sound'}
-                      {settingsTab === 'keybinds' && 'Keyboard Shortcuts & Slash Commands'}
-                      {settingsTab === 'security' && 'Device Security & Session Keys'}
-                    </Text>
-                  </Box>
-                  <IconButton
-                    size="300"
-                    variant="SurfaceVariant"
-                    radii="Pill"
+                  <button
+                    type="button"
                     aria-label="Close Settings"
                     onClick={() => setIsSettingsOpen(false)}
+                    style={{
+                      width: 38,
+                      height: 38,
+                      borderRadius: '50%',
+                      border: 'none',
+                      backgroundColor: '#353849',
+                      color: '#E5E7EB',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
                   >
-                    <Icon src={Icons.Cross} />
-                  </IconButton>
+                    <Icon size="100" src={Icons.Cross} />
+                  </button>
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      color: '#D1D5DB',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    ESC
+                  </span>
                 </div>
 
                 <Scroll variant="Surface" size="300" visibility="Hover" hideTrack>
                   <Box
                     direction="Column"
                     gap="400"
-                    style={{ padding: '24px' }}
+                    style={{ padding: '32px 84px 40px 40px', maxWidth: 780 }}
                   >
+                    {/* TAB 0: STOAT MY ACCOUNT OVERVIEW (image_9f65446a.png) */}
+                    {settingsTab === 'my-account' && currentUser && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                        {/* Top Hero Card (#3B4268) */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '18px',
+                            padding: '22px 26px',
+                            borderRadius: '18px',
+                            backgroundColor: '#3B4268',
+                            backgroundImage:
+                              profileBannerUrl || currentUser.bannerUrl
+                                ? `linear-gradient(rgba(59, 66, 104, 0.82), rgba(59, 66, 104, 0.92)), url(${
+                                    profileBannerUrl || currentUser.bannerUrl
+                                  })`
+                                : undefined,
+                            backgroundSize: 'cover',
+                            backgroundPosition: 'center',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '18px' }}>
+                            <div
+                              onClick={() => setSettingsTab('profile')}
+                              title="Edit avatar & profile"
+                              style={{
+                                width: 72,
+                                height: 72,
+                                borderRadius: '50%',
+                                overflow: 'hidden',
+                                backgroundColor: '#9F9CF7',
+                                color: '#FFFFFF',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontWeight: 800,
+                                fontSize: '24px',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                            >
+                              {profileAvatarUrl || currentUser.avatarUrl ? (
+                                <img
+                                  src={profileAvatarUrl || currentUser.avatarUrl}
+                                  alt={currentUser.displayName}
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                />
+                              ) : (
+                                <span>{nameInitials(currentUser.displayName, 2)}</span>
+                              )}
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <div
+                                style={{
+                                  fontSize: '20px',
+                                  fontWeight: 800,
+                                  color: '#FFFFFF',
+                                  lineHeight: 1.2,
+                                }}
+                              >
+                                {currentUser.displayName}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: '14px',
+                                  fontWeight: 600,
+                                  color: '#D1D5DB',
+                                }}
+                              >
+                                {currentUser.username}#
+                                {String(
+                                  Math.abs(
+                                    currentUser.userId
+                                      .split('')
+                                      .reduce((acc, c) => acc + c.charCodeAt(0), 2300)
+                                  ) % 9000 + 1000
+                                )}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                                <div
+                                  title="Verified tizi Member"
+                                  style={{
+                                    width: 32,
+                                    height: 30,
+                                    borderRadius: '10px',
+                                    backgroundColor: 'rgba(255, 255, 255, 0.65)',
+                                    color: '#1E2029',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: '14px',
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  🎂
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Lavender Pencil Button (#A5B4FC) */}
+                          <button
+                            type="button"
+                            aria-label="Edit Profile"
+                            title="Edit Profile"
+                            onClick={() => setSettingsTab('profile')}
+                            style={{
+                              width: 44,
+                              height: 44,
+                              borderRadius: '12px',
+                              border: 'none',
+                              backgroundColor: '#A5B4FC',
+                              color: '#1E2029',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              cursor: 'pointer',
+                              flexShrink: 0,
+                            }}
+                          >
+                            <Icon size="200" src={Icons.Pencil} />
+                          </button>
+                        </div>
+
+                        {/* Group 1: Username, Email, Password (#353849) */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '2px',
+                            borderRadius: '16px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          {/* Username Row */}
+                          <button
+                            type="button"
+                            onClick={() => setSettingsTab('profile')}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#FFFFFF',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontWeight: 800,
+                                  fontSize: '16px',
+                                }}
+                              >
+                                @
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Username
+                                </div>
+                                <div style={{ fontSize: '13px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  {currentUser.username}
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '18px' }}>›</span>
+                          </button>
+
+                          {/* Email Row */}
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              color: '#FFFFFF',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#FFFFFF',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: '15px',
+                                }}
+                              >
+                                ✉️
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Email
+                                </div>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '8px',
+                                    fontSize: '13px',
+                                    color: '#D1D5DB',
+                                    marginTop: '2px',
+                                  }}
+                                >
+                                  <span>
+                                    {revealAccountEmail
+                                      ? `${currentUser.username}@tizi.local`
+                                      : '•••••••••••@•••••••••••'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRevealAccountEmail((v) => !v)}
+                                    style={{
+                                      border: 'none',
+                                      background: 'transparent',
+                                      color: '#FFFFFF',
+                                      fontWeight: 700,
+                                      fontSize: '12.5px',
+                                      cursor: 'pointer',
+                                      padding: 0,
+                                    }}
+                                  >
+                                    {revealAccountEmail ? 'Hide' : 'Reveal'}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '18px' }}>›</span>
+                          </div>
+
+                          {/* Password Row */}
+                          <button
+                            type="button"
+                            onClick={() => setSettingsTab('security')}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#FFFFFF',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: '12px',
+                                  fontWeight: 800,
+                                }}
+                              >
+                                ***
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Password
+                                </div>
+                                <div style={{ fontSize: '13px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  •••••••••
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '18px' }}>›</span>
+                          </button>
+                        </div>
+
+                        {/* Group 2: Recovery Codes & Authenticator App (#353849) */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '2px',
+                            borderRadius: '16px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setShowRecoveryCodes((v) => !v)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#FFFFFF',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Icon size="100" src={Icons.ShieldUser} />
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Recovery Codes
+                                </div>
+                                <div style={{ fontSize: '12.5px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  Configure a way to get back into your account in case your 2FA is lost
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '14px' }}>
+                              {showRecoveryCodes ? '⌃' : '⌄'}
+                            </span>
+                          </button>
+
+                          {showRecoveryCodes && (
+                            <div
+                              style={{
+                                padding: '14px 20px',
+                                backgroundColor: '#2B2E3D',
+                                color: '#D1D5DB',
+                                fontSize: '12px',
+                                fontFamily: 'monospace',
+                              }}
+                            >
+                              E2EE Recovery Key Fingerprint: {currentUser.fingerprint}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setSettingsTab('security')}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#FFFFFF',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Icon size="100" src={Icons.Lock} />
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Authenticator App
+                                </div>
+                                <div style={{ fontSize: '12.5px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  Configure one-time password authentication
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '14px' }}>⌄</span>
+                          </button>
+                        </div>
+
+                        {/* Group 3: Disable Account & Delete Account (#353849) */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '2px',
+                            borderRadius: '16px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setIsSettingsOpen(false);
+                              await logoutAccount();
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#F87171',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontWeight: 800,
+                                }}
+                              >
+                                ⊘
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Disable Account
+                                </div>
+                                <div style={{ fontSize: '12.5px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  You won&apos;t be able to access your account unless you contact
+                                  support - however, your data will not be deleted.
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '18px' }}>›</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setIsSettingsOpen(false);
+                              await logoutAccount();
+                            }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              width: '100%',
+                              padding: '16px 20px',
+                              backgroundColor: '#353849',
+                              border: 'none',
+                              color: '#FFFFFF',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+                              <div
+                                style={{
+                                  width: 36,
+                                  height: 36,
+                                  borderRadius: '50%',
+                                  backgroundColor: '#111217',
+                                  color: '#F87171',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                }}
+                              >
+                                <Icon size="100" src={Icons.Delete} />
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '14px', fontWeight: 700, color: '#E5E7EB' }}>
+                                  Delete Account
+                                </div>
+                                <div style={{ fontSize: '12.5px', color: '#D1D5DB', marginTop: '2px' }}>
+                                  Your account and all of your data (including your messages and
+                                  friends list) will be queued for deletion. A confirmation email
+                                  will be sent - you can cancel this within 7 days
+                                </div>
+                              </div>
+                            </div>
+                            <span style={{ color: '#D1D5DB', fontSize: '18px' }}>›</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {/* TAB 1: MY PROFILE STUDIO */}
                     {settingsTab === 'profile' && (
                       <Box wrap="Wrap" gap="400" alignItems="Start">

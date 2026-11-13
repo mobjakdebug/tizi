@@ -171,23 +171,23 @@ export function CinnyMembersDrawer() {
     const groups: Array<{ label: string; badge: string; accent: string; items: UserProfile[] }> = [];
     if (admins.length > 0) {
       groups.push({
-        label: `SERVER OWNER — ${admins.length}`,
+        label: `sudoers (admin) – ${admins.length}`,
         badge: 'Owner',
-        accent: '#F59E0B',
+        accent: '#60A5FA',
         items: admins,
       });
     }
     if (moderators.length > 0) {
       groups.push({
-        label: `MODERATORS — ${moderators.length}`,
+        label: `sudoers (mod) – ${moderators.length}`,
         badge: 'Mod',
-        accent: '#818CF8',
+        accent: '#FACC15',
         items: moderators,
       });
     }
     if (onlineRegular.length > 0) {
       groups.push({
-        label: `ONLINE MEMBERS — ${onlineRegular.length}`,
+        label: `Online – ${onlineRegular.length}`,
         badge: 'Member',
         accent: '#10B981',
         items: onlineRegular,
@@ -195,7 +195,7 @@ export function CinnyMembersDrawer() {
     }
     if (offlineRegular.length > 0) {
       groups.push({
-        label: `OFFLINE — ${offlineRegular.length}`,
+        label: `Offline – ${offlineRegular.length}`,
         badge: 'Offline',
         accent: '#64748B',
         items: offlineRegular,
@@ -430,29 +430,18 @@ export function CinnyMembersDrawer() {
                   <Box
                     alignItems="Center"
                     justifyContent="SpaceBetween"
-                    style={{ padding: '2px 6px 2px' }}
+                    style={{ padding: '4px 6px 2px' }}
                   >
-                    <Box alignItems="Center" gap="100">
-                      <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: '50%',
-                          backgroundColor: group.accent,
-                          display: 'inline-block',
-                        }}
-                      />
-                      <span
-                        style={{
-                          fontSize: '10.5px',
-                          fontWeight: 800,
-                          letterSpacing: '0.06em',
-                          color: 'var(--tizi-text-muted)',
-                        }}
-                      >
-                        {group.label}
-                      </span>
-                    </Box>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        letterSpacing: '0.01em',
+                        color: '#D1D5DB',
+                      }}
+                    >
+                      {group.label}
+                    </span>
                   </Box>
 
                   {group.items.map((member) => {
@@ -499,17 +488,14 @@ export function CinnyMembersDrawer() {
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           gap: '8px',
-                          padding: '7px 8px',
-                          borderRadius: '10px',
+                          padding: '6px 8px',
+                          borderRadius: '8px',
                           cursor: 'pointer',
                           backgroundColor: isHovered
-                            ? 'var(--tizi-bg-hover)'
+                            ? 'rgba(255,255,255,0.05)'
                             : isSelected
-                              ? 'var(--tizi-accent-soft)'
+                              ? 'rgba(88, 101, 242, 0.16)'
                               : 'transparent',
-                          border: isHovered
-                            ? '1px solid var(--tizi-border-subtle)'
-                            : '1px solid transparent',
                           transition: 'all 120ms ease',
                         }}
                       >
@@ -562,47 +548,17 @@ export function CinnyMembersDrawer() {
                                 truncate
                                 style={{
                                   fontWeight: 700,
-                                  fontSize: '13px',
+                                  fontSize: '14px',
                                   color:
                                     member.powerLevel >= 100
-                                      ? '#F59E0B'
+                                      ? '#60A5FA'
                                       : member.powerLevel >= 50
-                                        ? '#818CF8'
-                                        : 'var(--tizi-text-primary)',
+                                        ? '#FACC15'
+                                        : '#FFFFFF',
                                 }}
                               >
                                 {member.displayName}
                               </Text>
-                              {member.powerLevel >= 100 && (
-                                <span
-                                  style={{
-                                    padding: '1px 5px',
-                                    borderRadius: '4px',
-                                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
-                                    color: '#F59E0B',
-                                    fontSize: '9.5px',
-                                    fontWeight: 800,
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  OWNER
-                                </span>
-                              )}
-                              {member.powerLevel >= 50 && member.powerLevel < 100 && (
-                                <span
-                                  style={{
-                                    padding: '1px 5px',
-                                    borderRadius: '4px',
-                                    backgroundColor: 'rgba(99, 102, 241, 0.14)',
-                                    color: '#818CF8',
-                                    fontSize: '9.5px',
-                                    fontWeight: 800,
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  MOD
-                                </span>
-                              )}
                             </Box>
 
                             {isTyping ? (
@@ -1185,6 +1141,7 @@ export function CinnyMembersDrawer() {
                       onClick={() => setRoomSubTab(st.id)}
                       style={{
                         padding: '5px 4px',
+                        paddingLeft: st.id === 'overview' ? '17px' : '4px',
                         borderRadius: '6px',
                         border: 'none',
                         backgroundColor: active ? 'var(--tizi-bg-canvas)' : 'transparent',
