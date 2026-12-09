@@ -3,7 +3,7 @@
   <h1>tizi</h1>
   <p><strong>Self-Hosted, End-to-End Encrypted Real-Time Communication Platform</strong></p>
   <p>
-    Unified Telegram Web A interface · WebCrypto <code>AES-256-GCM</code> &amp; <code>ECDH P-256</code> · WebRTC Voice &amp; Screen Share · Hot-Swappable 4-Engine SQL Persistence
+    We Made INSANITY · For Our People
   </p>
 </div>
 
