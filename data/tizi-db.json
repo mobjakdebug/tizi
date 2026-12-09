@@ -244,8 +244,36 @@
     {
       "token": "tizi_tok_f78f8ff27fc80c03bc0eca938c35b7ffcecc2e99317437a10278cbec23c3bee2",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796664038784,
-      "expiresAt": 1797268838784
+      "createdAt": 1796664038784
+    },
+    {
+      "token": "tizi_tok_4c5ff480ea24379906dc05951e2bc6570b2d846383759f592f8fedc7a2834f37",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796815236231
+    },
+    {
+      "token": "tizi_tok_5d7b0845cbae5a19ba3bc75f86e7bb7cea8191633da98d74aa97d290c9854933",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796815428656,
+      "expiresAt": 1797420228656
+    },
+    {
+      "token": "tizi_tok_1b49d12466a0f36038ef334e54d4060867e2cf4c3e9df2eacabf3f8d83c6d841",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796815494853,
+      "expiresAt": 1797420294853
+    },
+    {
+      "token": "tizi_tok_1d55b1ca9f2ab43af934fffaaa04f371ed5f48decbc7fb6916cee8df83237772",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796815561378,
+      "expiresAt": 1797420361378
+    },
+    {
+      "token": "tizi_tok_99a7d54fadf6b7874befbe93a87cd910a49f309bf53fd19f83d4f863b623032f",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796815613825,
+      "expiresAt": 1797420413825
     }
   ],
   "spaces": [
@@ -570,24 +598,46 @@
   "gifs": [],
   "events": [
     {
-      "eventId": "$ev_09af8c6270d5",
-      "roomId": "!general:tizi.local",
+      "eventId": "$ev_f652c90d99d2",
+      "roomId": "!announcements:tizi.local",
       "senderId": "@mobjak:tizi.local",
-      "timestamp": 1796664039683,
+      "timestamp": 1796815430234,
       "type": "m.room.encrypted",
       "msgtype": "m.text",
       "encryptedPayload": {
         "algorithm": "m.megolm.v1.aes-sha2",
-        "sessionId": "megolm_dac1b2876789",
+        "sessionId": "megolm_8ad1990e9c27",
         "ratchetIndex": 1,
         "senderDeviceId": "TIZI_MOBJAK_4D76",
         "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
-        "iv": "nX46+mBjfU5x8aOA",
-        "ciphertext": "QoUll6L5tlIXb82jGdQv/+f9GPRbS2HRWGsxFPhjWwe8o5PsrVtzxAJ0fds4HaWVRw==",
-        "aad": "!general:tizi.local|@mobjak:tizi.local|megolm_dac1b2876789|1",
-        "mac": "a2f5aabc3151c76482198f1ea7f32999"
+        "iv": "FHu3z5mCIsnDv+at",
+        "ciphertext": "Jx6GgWZrC3rKWHoPPh/FJgysgJi9Txz6peZivrrPZyTRBwd2gjjuyvuc6p6bV1zd6pBICu0/HU866kCQP8ANODdICa2D8vmV5f9mCIiIb1GmpYwnqLNsGQu17qSBp187a1YBJA==",
+        "aad": "!announcements:tizi.local|@mobjak:tizi.local|megolm_8ad1990e9c27|1",
+        "mac": "91cb56a8c17bd32a9641fb3860267d54"
       },
-      "plaintextFallback": "Round 2 Telegram polish verified!",
+      "plaintextFallback": "Morning team! ECDH P-256 keys are verified and the multi-engine SQL store is synced.",
+      "bookmarkedBy": [],
+      "reactions": {}
+    },
+    {
+      "eventId": "$ev_079401be184d",
+      "roomId": "!announcements:tizi.local",
+      "senderId": "@mobjak:tizi.local",
+      "timestamp": 1796815430735,
+      "type": "m.room.encrypted",
+      "msgtype": "m.text",
+      "encryptedPayload": {
+        "algorithm": "m.megolm.v1.aes-sha2",
+        "sessionId": "megolm_8ad1990e9c27",
+        "ratchetIndex": 1,
+        "senderDeviceId": "TIZI_MOBJAK_4D76",
+        "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
+        "iv": "uwPBaK4orRDm3sR+",
+        "ciphertext": "6TDSh2ofS41+gqdJuoslPUXKZoPHmjSABOc5CnfH+eCjlT6Ut0hcWiQQAhgwB5uHwpSNTXqkK1DCZJ6yclpgAw6ehVr2kYw7vDSnt4+WKTeSDnLFdhCCN8nHmuuLz4Sg",
+        "aad": "!announcements:tizi.local|@mobjak:tizi.local|megolm_8ad1990e9c27|1",
+        "mac": "ba455aeb22ccdd119024acfe676414f0"
+      },
+      "plaintextFallback": "All messages, attachments, and polls here use AES-256-GCM end-to-end encryption.",
       "bookmarkedBy": [],
       "reactions": {}
     }

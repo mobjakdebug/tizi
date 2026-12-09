@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
-import { TiziAdminView } from '../cinny-node/TiziAdminView';
 import { UserProfile } from '../../shared/types';
+import { TelegramAdminView } from './TelegramAdminView';
 import { LeftScreen, TelegramLeftColumn } from './TelegramLeftColumn';
 import { TelegramChatColumn } from './TelegramChatColumn';
 import { TelegramRightColumn } from './TelegramRightColumn';
+import { formatStorageSize } from './telegramAdminHelpers';
 import {
   TelegramCustomPrefs,
   loadTelegramPrefs,
@@ -18,6 +19,7 @@ export function TelegramWorkspace() {
   const {
     currentUser,
     effectivePermissions,
+    dbStatus,
     themeId,
     accentColor,
     leftPanelWidth,
@@ -116,7 +118,7 @@ export function TelegramWorkspace() {
       `${Math.max(290, Math.min(440, leftPanelWidth || 380))}px`
     );
 
-    // Keep legacy --tizi-* vars synchronized so modals & Admin panel match 100%
+    // Keep legacy --tizi-* vars synchronized so modals match 100%
     root.style.setProperty('--tizi-bg-app', resolvedTheme.bgChat);
     root.style.setProperty('--tizi-bg-rail', resolvedTheme.bgSecondary);
     root.style.setProperty('--tizi-bg-sidebar', resolvedTheme.bgPrimary);
@@ -227,7 +229,7 @@ export function TelegramWorkspace() {
 
       {/* 2. MIDDLE COLUMN: Chat Canvas OR Admin Governance Panel */}
       {isAdminOpen && canAccessAdmin ? (
-        <main className="tg-middle-column" style={{ backgroundColor: 'var(--tg-bg-primary)' }}>
+        <main className="tg-middle-column" style={{ backgroundColor: 'var(--tg-bg-secondary)' }}>
           <header
             style={{
               height: 56,
@@ -236,26 +238,62 @@ export function TelegramWorkspace() {
               backgroundColor: 'var(--tg-bg-primary)',
               display: 'flex',
               alignItems: 'center',
-              gap: '10px',
+              justifyContent: 'space-between',
+              gap: '12px',
               flexShrink: 0,
             }}
           >
-            <button
-              type="button"
-              className="tg-icon-btn"
-              aria-label="Back to chats"
-              onClick={() => {
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+              <button
+                type="button"
+                className="tg-icon-btn"
+                aria-label="Back to chats"
+                onClick={() => {
+                  setIsAdminOpen(false);
+                  if (isMobile) setMobileView('list');
+                }}
+              >
+                <ArrowLeft size={20} />
+              </button>
+              <div
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: '50%',
+                  backgroundColor: 'var(--tg-accent-soft)',
+                  color: 'var(--tg-accent)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Shield size={17} />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '15.5px', fontWeight: 700, lineHeight: 1.2 }}>
+                  Server Administration
+                </div>
+                <div
+                  style={{
+                    fontSize: '12px',
+                    color: 'var(--tg-text-muted)',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {(dbStatus?.activeDriver || 'sqlite').toUpperCase()} ·{' '}
+                  {formatStorageSize(dbStatus?.storageBytes || 0)}
+                </div>
+              </div>
+            </div>
+          </header>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <TelegramAdminView
+              onCloseAdmin={() => {
                 setIsAdminOpen(false);
                 if (isMobile) setMobileView('list');
               }}
-            >
-              <ArrowLeft size={20} />
-            </button>
-            <Shield size={19} style={{ color: 'var(--tg-accent)' }} />
-            <span style={{ fontSize: '16px', fontWeight: 700 }}>Server Administration</span>
-          </header>
-          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-            <TiziAdminView />
+            />
           </div>
         </main>
       ) : (

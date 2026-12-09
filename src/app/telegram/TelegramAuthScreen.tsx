@@ -354,6 +354,10 @@ export function TelegramAuthScreen() {
               fontSize: '15px',
               fontWeight: 700,
               letterSpacing: '0.01em',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
               cursor: 'pointer',
               marginTop: '4px',
             }}
@@ -380,6 +384,10 @@ export function TelegramAuthScreen() {
               color: 'var(--tg-accent, #8774E1)',
               fontSize: '14px',
               fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              textAlign: 'center',
               cursor: 'pointer',
             }}
           >

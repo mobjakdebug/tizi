@@ -259,12 +259,14 @@ export function TelegramChatColumn({
     }
   }, [rawEvents.length, currentRoom?.roomId]);
 
-  // Auto-resize textarea
+  // Auto-resize textarea (40px base = 8px top + 24px line + 8px bottom)
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = '24px';
-    ta.style.height = `${Math.min(148, Math.max(24, ta.scrollHeight))}px`;
+    ta.style.height = '40px';
+    const nextHeight = Math.min(148, Math.max(40, ta.scrollHeight));
+    ta.style.height = `${nextHeight}px`;
+    ta.style.overflowY = ta.scrollHeight > 148 ? 'auto' : 'hidden';
   }, [composerText]);
 
   // Mention autocomplete detection (`@query` at end of input)
@@ -2313,6 +2315,11 @@ export function TelegramChatColumn({
                     style={{
                       flex: 1,
                       minWidth: 0,
+                      height: 40,
+                      minHeight: 40,
+                      boxSizing: 'border-box',
+                      display: 'block',
+                      overflowY: 'hidden',
                       resize: 'none',
                       border: 'none',
                       outline: 'none',

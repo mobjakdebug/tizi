@@ -372,6 +372,138 @@ button.tg-info-row:hover {
   cursor: pointer;
 }
 
+/* Telegram Switch Toggle */
+.tg-switch {
+  position: relative;
+  width: 42px;
+  height: 24px;
+  border-radius: 999px;
+  border: none;
+  padding: 2px;
+  background-color: var(--tg-border-strong, rgba(255, 255, 255, 0.2));
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 160ms ease;
+  display: inline-flex;
+  align-items: center;
+}
+.tg-switch[aria-checked="true"] {
+  background-color: var(--tg-accent, #8774E1);
+}
+.tg-switch-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transform: translateX(0);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tg-switch[aria-checked="true"] .tg-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* Telegram Admin Console Components */
+.tg-admin-section {
+  background-color: var(--tg-bg-primary, #212121);
+  border: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
+  border-radius: 14px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tg-admin-input,
+.tg-admin-select {
+  height: 40px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.14));
+  background-color: var(--tg-bg-input, #181818);
+  color: var(--tg-text-primary, #FFFFFF);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+.tg-admin-input:focus,
+.tg-admin-select:focus {
+  border-color: var(--tg-accent, #8774E1);
+}
+
+.tg-admin-btn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.14));
+  background-color: var(--tg-bg-hover, #2B2B2B);
+  color: var(--tg-text-primary, #FFFFFF);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: filter 130ms ease, background-color 130ms ease, border-color 130ms ease;
+}
+.tg-admin-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.tg-admin-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tg-admin-btn-primary {
+  background-color: var(--tg-accent, #8774E1);
+  border-color: var(--tg-accent, #8774E1);
+  color: #FFFFFF;
+}
+.tg-admin-btn-success {
+  background-color: #31B545;
+  border-color: #31B545;
+  color: #FFFFFF;
+}
+.tg-admin-btn-danger {
+  background-color: rgba(239, 83, 80, 0.12);
+  border-color: rgba(239, 83, 80, 0.35);
+  color: #EF5350;
+}
+.tg-admin-btn-warning {
+  background-color: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.38);
+  color: #F59E0B;
+}
+
+.tg-admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.tg-admin-table th {
+  text-align: left;
+  padding: 9px 12px;
+  font-weight: 600;
+  color: var(--tg-text-muted, #AAAAAA);
+  border-bottom: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.12));
+  white-space: nowrap;
+}
+.tg-admin-table td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--tg-border, rgba(255, 255, 255, 0.06));
+  color: var(--tg-text-primary, #FFFFFF);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tg-admin-table tbody tr:hover td {
+  background-color: var(--tg-bg-hover, #2B2B2B);
+}
+
 /* Responsive Telegram Mobile Behavior (<= 900px) */
 @media (max-width: 900px) {
   .tg-left-column {
@@ -397,5 +529,8 @@ button.tg-info-row:hover {
   }
   .tg-msg-bubble {
     max-width: 88%;
+  }
+  .tg-admin-section {
+    padding: 15px;
   }
 }
