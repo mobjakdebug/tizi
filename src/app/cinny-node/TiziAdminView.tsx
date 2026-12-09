@@ -302,7 +302,7 @@ export function TiziAdminView() {
 
   // Custom Role Creator
   const [roleName, setRoleName] = useState('');
-  const [roleColor, setRoleColor] = useState('#0DBD8B');
+  const [roleColor, setRoleColor] = useState('#5865F2');
   const [rolePower, setRolePower] = useState('25');
   const [savedRoleId, setSavedRoleId] = useState<string | null>(null);
 
@@ -560,14 +560,15 @@ export function TiziAdminView() {
     >
       <div
         style={{
-          height: '52px',
-          padding: '0 24px',
+          minHeight: '52px',
+          padding: '8px 16px',
           backgroundColor: 'var(--tizi-bg-header)',
           borderBottom: '1px solid var(--tizi-border-subtle)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '16px',
+          gap: '12px',
+          flexWrap: 'wrap',
           flexShrink: 0,
         }}
       >
@@ -588,19 +589,22 @@ export function TiziAdminView() {
             Server Administration
           </span>
           <span
+            style={{
+              width: '1px',
+              height: '16px',
+              backgroundColor: 'var(--tizi-border-subtle)',
+            }}
+          />
+          <span
             className="tizi-tabular"
             style={{
-              fontSize: '11px',
-              fontWeight: 700,
-              color: '#23A55A',
-              backgroundColor: 'rgba(35, 165, 90, 0.14)',
-              border: '1px solid rgba(35, 165, 90, 0.35)',
-              padding: '2px 8px',
-              borderRadius: '6px',
+              fontSize: '12px',
+              fontWeight: 600,
+              color: 'var(--tizi-text-secondary)',
               fontFamily: 'monospace',
             }}
           >
-            ● {dbStatus?.activeDriver.toUpperCase() || 'SQLITE'}
+            Engine: {(dbStatus?.activeDriver || 'sqlite').toUpperCase()}
           </span>
         </div>
 
@@ -613,6 +617,9 @@ export function TiziAdminView() {
             padding: '3px',
             borderRadius: '9px',
             border: '1px solid var(--tizi-border-subtle)',
+            overflowX: 'auto',
+            maxWidth: '100%',
+            scrollbarWidth: 'none',
           }}
         >
           {(
@@ -694,29 +701,25 @@ export function TiziAdminView() {
                             Switch the active storage engine at any time or connect an external PostgreSQL / MySQL database.
                           </Text>
                         </Box>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                          <span
-                            className="tizi-tabular"
-                            style={{
-                              fontSize: '12px',
-                              color: 'var(--tizi-text-muted)',
-                            }}
-                          >
-                            {((dbStatus?.storageBytes || 0) / 1024).toFixed(1)} KB synced
+                        <div
+                          className="tizi-tabular"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                            fontSize: '12px',
+                            color: 'var(--tizi-text-secondary)',
+                          }}
+                        >
+                          <span>
+                            Primary:{' '}
+                            <strong style={{ color: 'var(--tizi-text-primary)' }}>
+                              {(dbStatus?.activeDriver || 'sqlite').toUpperCase()}
+                            </strong>
                           </span>
-                          <span
-                            className="tizi-tabular"
-                            style={{
-                              padding: '4px 10px',
-                              borderRadius: '8px',
-                              backgroundColor: 'rgba(35, 165, 90, 0.14)',
-                              border: '1px solid rgba(35, 165, 90, 0.4)',
-                              color: '#23A55A',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            Primary: {(dbStatus?.activeDriver || 'sqlite').toUpperCase()}
+                          <span style={{ color: 'var(--tizi-text-muted)' }}>·</span>
+                          <span style={{ color: 'var(--tizi-text-muted)' }}>
+                            {((dbStatus?.storageBytes || 0) / 1024).toFixed(1)} KB synced
                           </span>
                         </div>
                       </Box>
@@ -812,33 +815,26 @@ export function TiziAdminView() {
                                   </span>
                                   <span
                                     style={{
-                                      fontSize: '10px',
+                                      fontSize: '11.5px',
                                       fontWeight: 700,
-                                      padding: '2px 7px',
-                                      borderRadius: '6px',
-                                      backgroundColor: isCurrentActive
+                                      color: isCurrentActive
                                         ? 'var(--tizi-accent)'
                                         : eng.connected
-                                          ? 'rgba(35, 165, 90, 0.14)'
-                                          : 'var(--tizi-bg-sidebar)',
-                                      color: isCurrentActive
-                                        ? '#FFFFFF'
-                                        : eng.connected
-                                          ? '#23A55A'
+                                          ? '#10B981'
                                           : 'var(--tizi-text-muted)',
                                     }}
                                   >
                                     {isCurrentActive
-                                      ? 'PRIMARY'
+                                      ? 'Primary'
                                       : eng.connected
-                                        ? 'READY'
-                                        : 'STANDBY'}
+                                        ? 'Ready'
+                                        : 'Standby'}
                                   </span>
                                 </div>
 
                                 <div
                                   style={{
-                                    fontSize: '11.5px',
+                                    fontSize: '12px',
                                     color: 'var(--tizi-text-secondary)',
                                   }}
                                 >
@@ -848,12 +844,8 @@ export function TiziAdminView() {
                                 <div
                                   title={eng.endpoint}
                                   style={{
-                                    padding: '5px 8px',
-                                    borderRadius: '6px',
-                                    backgroundColor: 'var(--tizi-bg-sidebar)',
-                                    border: '1px solid var(--tizi-border-subtle)',
                                     fontFamily: 'monospace',
-                                    fontSize: '10.5px',
+                                    fontSize: '11px',
                                     color: 'var(--tizi-text-muted)',
                                     whiteSpace: 'nowrap',
                                     overflow: 'hidden',
@@ -910,8 +902,8 @@ export function TiziAdminView() {
                             border: '1px solid var(--tizi-border-subtle)',
                           }}
                         >
-                          <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--tizi-text-muted)' }}>
-                            TABLE RECORDS
+                          <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tizi-text-secondary)' }}>
+                            Table Records
                           </span>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
                             {Object.entries(dbStatus.tableCounts).map(([table, count]) => (
@@ -1100,7 +1092,7 @@ export function TiziAdminView() {
                           }}
                         >
                           <Text size="L400" priority="300">
-                            SOURCE ENGINE
+                            Source Engine
                           </Text>
                           <Box gap="100" wrap="Wrap">
                             {(['sqlite', 'json', 'postgres', 'mysql'] as DatabaseDriverType[]).map(
@@ -1132,7 +1124,7 @@ export function TiziAdminView() {
                           }}
                         >
                           <Text size="L400" priority="300">
-                            TARGET ENGINE
+                            Target Engine
                           </Text>
                           <Box gap="100" wrap="Wrap">
                             {(['sqlite', 'json', 'postgres', 'mysql'] as DatabaseDriverType[]).map(
@@ -1186,7 +1178,7 @@ export function TiziAdminView() {
                           <Text size="B300">
                             {isMigrating
                               ? 'Migrating Tables...'
-                              : `Migrate ${migrationSource.toUpperCase()} → ${migrationTarget.toUpperCase()}`}
+                              : `Migrate ${migrationSource.toUpperCase()} to ${migrationTarget.toUpperCase()}`}
                           </Text>
                         </Button>
                       </Box>
@@ -1206,7 +1198,7 @@ export function TiziAdminView() {
                           <Box alignItems="Center" justifyContent="SpaceBetween" wrap="Wrap" gap="100">
                             <Text size="T300" style={{ fontWeight: 700, color: '#10B981' }}>
                               Verified Migration Receipt:{' '}
-                              {migrationReceipt.sourceDriver.toUpperCase()} -&gt;{' '}
+                              {migrationReceipt.sourceDriver.toUpperCase()} to{' '}
                               {migrationReceipt.targetDriver.toUpperCase()} (
                               {Object.values(migrationReceipt.rowsMigrated).reduce((a, b) => a + Number(b), 0)} rows in{' '}
                               {migrationReceipt.durationMs}ms)
@@ -1222,24 +1214,22 @@ export function TiziAdminView() {
                               SHA-256: {migrationReceipt.checksumSha256.slice(0, 24)}...
                             </span>
                           </Box>
-                          <Box gap="100" wrap="Wrap">
+                          <div
+                            className="tizi-tabular"
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '6px 14px',
+                              fontSize: '11.5px',
+                              color: 'var(--tizi-text-secondary)',
+                            }}
+                          >
                             {Object.entries(migrationReceipt.rowsMigrated).map(([tbl, cnt]) => (
-                              <span
-                                key={tbl}
-                                className="tizi-tabular"
-                                style={{
-                                  padding: '3px 8px',
-                                  borderRadius: '6px',
-                                  backgroundColor: 'var(--tizi-bg-canvas)',
-                                  border: '1px solid var(--tizi-border-subtle)',
-                                  fontSize: '11px',
-                                  color: 'var(--tizi-text-primary)',
-                                }}
-                              >
-                                {tbl}: <b>{Number(cnt)}</b>
+                              <span key={tbl}>
+                                {tbl}: <strong style={{ color: 'var(--tizi-text-primary)' }}>{Number(cnt)}</strong>
                               </span>
                             ))}
-                          </Box>
+                          </div>
                         </Box>
                       )}
                     </SequenceCard>

@@ -318,8 +318,8 @@ function renderInlineTokens(
           data-testid={`mention-pill-${matchedUser ? matchedUser.username : part.slice(1)}`}
           title={
             matchedUser
-              ? `${matchedUser.displayName} (@${matchedUser.username}) — Click to open profile`
-              : `${part} — Click to view profile`
+              ? `${matchedUser.displayName} (@${matchedUser.username}) · Click to open profile`
+              : `${part} · Click to view profile`
           }
           onClick={(e) => {
             e.stopPropagation();
@@ -1346,8 +1346,7 @@ export function RoomCallStageBar({
                   bottom: 12,
                   padding: '5px 10px',
                   borderRadius: '8px',
-                  backgroundColor: 'rgba(13, 14, 18, 0.68)',
-                  backdropFilter: 'blur(8px)',
+                  backgroundColor: 'rgba(13, 14, 18, 0.86)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',

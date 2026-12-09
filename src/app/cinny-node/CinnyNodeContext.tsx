@@ -45,7 +45,7 @@ import { configClass, varsClass } from 'folds';
 import { ButterTheme, DarkTheme, LightTheme, SilverTheme, Theme } from '../hooks/useTheme';
 
 export type MessageLayoutMode = 'modern' | 'compact' | 'bubble';
-export type NavTab = 'home' | 'direct' | 'space' | 'explore' | 'inbox' | 'search' | 'admin';
+export type NavTab = 'home' | 'direct' | 'space' | 'inbox' | 'search' | 'admin';
 
 export interface SavedAccountSession {
   token: string;
@@ -458,9 +458,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     try {
       const saved = localStorage.getItem('tizi_message_layout');
       if (saved === 'compact' || saved === 'bubble' || saved === 'modern') return saved;
-      return 'modern';
+      return 'bubble';
     } catch {
-      return 'modern';
+      return 'bubble';
     }
   });
   const [themeId, setThemeId] = useState<string>(() => {
@@ -475,20 +475,26 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   const [accentColor, setAccentColor] = useState<string>(() => {
     try {
       const saved = localStorage.getItem('tizi_accent_color');
-      if (!saved || saved.toUpperCase() === '#E11D48' || saved.toUpperCase() === '#FB7185') {
-        return '#0DBD8B';
+      if (
+        !saved ||
+        saved.toUpperCase() === '#E11D48' ||
+        saved.toUpperCase() === '#FB7185' ||
+        saved.toUpperCase() === '#0DBD8B' ||
+        saved.toUpperCase() === '#5865F2'
+      ) {
+        return '#8774E1';
       }
       return saved;
     } catch {
-      return '#0DBD8B';
+      return '#8774E1';
     }
   });
   const [leftPanelWidth, setLeftPanelWidthState] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem('tizi_left_panel_width'));
-      return v >= 200 && v <= 420 ? v : 268;
+      return v >= 290 && v <= 440 ? v : 380;
     } catch {
-      return 268;
+      return 380;
     }
   });
   const [rightDrawerWidth, setRightDrawerWidthState] = useState<number>(() => {

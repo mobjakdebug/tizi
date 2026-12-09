@@ -1,22 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Box, config } from 'folds';
-import { ClientLayout } from '../pages/client/ClientLayout';
-import { PageRoot } from '../components/page';
 import { CinnyNodeProvider, useCinnyNode } from './CinnyNodeContext';
-import { CinnySidebarRail } from './CinnySidebarRail';
-import { CinnyRoomNavPanel } from './CinnyRoomNavPanel';
-import { CinnyRoomView } from './CinnyRoomView';
-import {
-  CinnyExploreView,
-  CinnyGlobalModals,
-  CinnyInboxView,
-  CinnySearchView,
-} from './CinnyViewsAndModals';
-import { TiziAuthPage } from './TiziAuthPage';
-import { TiziAdminView } from './TiziAdminView';
-import { TiziHomeView } from './TiziHomeView';
+import { CinnyGlobalModals } from './CinnyViewsAndModals';
 import { TiziCustomContextMenu } from './TiziCustomContextMenu';
-import { TiziMobileBottomBar } from './TiziMobileBottomBar';
+import { TelegramWorkspace } from '../telegram/TelegramWorkspace';
+import { TelegramAuthScreen } from '../telegram/TelegramAuthScreen';
 
 const TIZI_GLYPHS: Array<{
   char: string;
@@ -391,7 +379,7 @@ function TiziPendingApprovalView() {
             ) : (
               <>
                 Your account <strong style={{ color: '#FFFFFF' }}>@{currentUser.username}</strong>{' '}
-                is registered and encrypted. An administrator has been notified — this screen will
+                is registered and encrypted. An administrator has been notified. This screen will
                 automatically open the workspace the moment your request is approved.
               </>
             )}
@@ -624,16 +612,11 @@ function CinnyNodeWorkspace() {
     loading,
     authenticated,
     currentUser,
-    effectivePermissions,
-    activeTab,
-    selectedRoomId,
     openContextMenu,
     closeContextMenu,
     highContrast,
   } = useCinnyNode();
-  const canAccessAdmin = Boolean(
-    currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
-  );
+
   const isAwaitingApproval = Boolean(
     currentUser &&
       currentUser.powerLevel < 100 &&
@@ -642,31 +625,11 @@ function CinnyNodeWorkspace() {
 
   const [minIntroElapsed, setMinIntroElapsed] = useState(false);
   const [hideIntroOverlay, setHideIntroOverlay] = useState(false);
-  const [isMobile, setIsMobile] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
-  );
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-
-  useEffect(() => {
-    const onResize = () => {
-      const mobile = window.innerWidth <= 768;
-      setIsMobile(mobile);
-      if (!mobile) {
-        setMobileNavOpen(false);
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  useEffect(() => {
-    setMobileNavOpen(false);
-  }, [selectedRoomId]);
 
   useEffect(() => {
     const t = setTimeout(() => {
       setMinIntroElapsed(true);
-    }, 1350);
+    }, 450);
     return () => clearTimeout(t);
   }, []);
 
@@ -676,7 +639,7 @@ function CinnyNodeWorkspace() {
     if (!introFinished) return;
     const t = setTimeout(() => {
       setHideIntroOverlay(true);
-    }, 340);
+    }, 300);
     return () => clearTimeout(t);
   }, [introFinished]);
 
@@ -708,17 +671,6 @@ function CinnyNodeWorkspace() {
     );
   }
 
-  const mainViewNode = (
-    <>
-      {activeTab === 'explore' && <CinnyExploreView />}
-      {activeTab === 'inbox' && <CinnyInboxView />}
-      {activeTab === 'search' && <CinnySearchView />}
-      {activeTab === 'admin' && (canAccessAdmin ? <TiziAdminView /> : <TiziHomeView />)}
-      {activeTab === 'home' && <TiziHomeView />}
-      {(activeTab === 'direct' || activeTab === 'space') && <CinnyRoomView />}
-    </>
-  );
-
   return (
     <div
       style={{
@@ -739,7 +691,7 @@ function CinnyNodeWorkspace() {
             e.preventDefault();
           }}
         >
-          <TiziAuthPage />
+          <TelegramAuthScreen />
         </div>
       ) : !loading && authenticated && currentUser && isAwaitingApproval ? (
         <TiziPendingApprovalView />
@@ -758,59 +710,16 @@ function CinnyNodeWorkspace() {
           }}
           style={{
             width: '100%',
-            height: isMobile ? 'calc(100% - 56px)' : '100%',
+            height: '100%',
             overflow: 'hidden',
             position: 'relative',
           }}
         >
-          {isMobile ? (
-            <>
-              <Box grow="Yes" style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
-                {mainViewNode}
-              </Box>
-              {mobileNavOpen && (
-                <div
-                  style={{
-                    position: 'fixed',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    bottom: 56,
-                    zIndex: 75,
-                    display: 'flex',
-                    backgroundColor: 'rgba(0, 0, 0, 0.65)',
-                    backdropFilter: 'blur(4px)',
-                  }}
-                  onClick={() => setMobileNavOpen(false)}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      height: '100%',
-                      maxWidth: '88vw',
-                      boxShadow: '12px 0 32px rgba(0, 0, 0, 0.6)',
-                    }}
-                    onClick={(e: any) => e.stopPropagation()}
-                  >
-                    <CinnySidebarRail />
-                    <CinnyRoomNavPanel onRoomSelected={() => setMobileNavOpen(false)} />
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <ClientLayout nav={<CinnySidebarRail />}>
-              <PageRoot nav={<CinnyRoomNavPanel />}>{mainViewNode}</PageRoot>
-            </ClientLayout>
-          )}
+          <TelegramWorkspace />
           <ModalErrorBoundary>
             <CinnyGlobalModals />
           </ModalErrorBoundary>
           <TiziCustomContextMenu />
-          <TiziMobileBottomBar
-            mobileNavOpen={mobileNavOpen}
-            onToggleMobileNav={() => setMobileNavOpen((v) => !v)}
-          />
         </Box>
       ) : null}
     </div>

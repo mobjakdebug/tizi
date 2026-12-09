@@ -341,16 +341,6 @@ export function CinnySidebarRail() {
               >
                 <Icon size="200" src={Icons.Plus} style={{ color: '#10B981' }} />
               </TiziRailButton>
-
-              {/* Discover Public Servers & Channels */}
-              <TiziRailButton
-                label="Discover Servers & Channels"
-                ariaLabel="Explore Public Rooms"
-                active={activeTab === 'explore'}
-                onClick={() => setActiveTab('explore')}
-              >
-                <Icon size="200" src={Icons.Explore} filled={activeTab === 'explore'} />
-              </TiziRailButton>
             </div>
           </Scroll>
         }

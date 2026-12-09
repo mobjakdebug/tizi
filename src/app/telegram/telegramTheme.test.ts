@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  filterChatsByFolder,
+  formatTelegramDateLabel,
+  getTelegramAvatarGradient,
+  getTelegramSenderColor,
+  groupTimelineMessages,
+  resolveTelegramTheme,
+} from './telegramTheme';
+import { RoomItem, SpaceItem, TimelineEvent } from '../../shared/types';
+
+const makePayload = () => ({
+  algorithm: 'm.megolm.v1.aes-sha2' as const,
+  sessionId: 'sess1',
+  ratchetIndex: 1,
+  senderDeviceId: 'dev1',
+  senderKeyFingerprint: 'fp1',
+  iv: '',
+  ciphertext: '',
+  aad: '',
+  mac: '',
+});
+
+test('resolveTelegramTheme resolves Night, Tinted, Day, OLED and custom accent presets cleanly', () => {
+  const night = resolveTelegramTheme('dark', '#8774E1');
+  assert.equal(night.id, 'dark');
+  assert.equal(night.isDark, true);
+  assert.equal(night.bgPrimary, '#212121');
+  assert.equal(night.bgBubbleOut, '#766AC8');
+
+  const day = resolveTelegramTheme('light', '#3390EC');
+  assert.equal(day.id, 'light');
+  assert.equal(day.isDark, false);
+  assert.equal(day.bgPrimary, '#FFFFFF');
+  assert.equal(day.bgBubbleOut, '#EFFDDE');
+
+  const tinted = resolveTelegramTheme('silver');
+  assert.equal(tinted.bgPrimary, '#17212B');
+  assert.equal(tinted.bgChat, '#0E1621');
+
+  const oled = resolveTelegramTheme('oled');
+  assert.equal(oled.bgChat, '#000000');
+});
+
+test('groupTimelineMessages groups consecutive messages from the same sender within 5 minutes and splits days', () => {
+  const baseTime = new Date(2026, 11, 7, 10, 0, 0).getTime();
+  const events: TimelineEvent[] = [
+    {
+      eventId: 'e1',
+      roomId: 'r1',
+      senderId: '@alice:tizi',
+      type: 'm.room.encrypted',
+      msgtype: 'm.text',
+      timestamp: baseTime,
+      encryptedPayload: makePayload(),
+      reactions: {},
+    },
+    {
+      eventId: 'e2',
+      roomId: 'r1',
+      senderId: '@alice:tizi',
+      type: 'm.room.encrypted',
+      msgtype: 'm.text',
+      timestamp: baseTime + 60_000,
+      encryptedPayload: makePayload(),
+      reactions: {},
+    },
+    {
+      eventId: 'e3',
+      roomId: 'r1',
+      senderId: '@bob:tizi',
+      type: 'm.room.encrypted',
+      msgtype: 'm.text',
+      timestamp: baseTime + 120_000,
+      encryptedPayload: makePayload(),
+      reactions: {},
+    },
+    {
+      eventId: 'e4',
+      roomId: 'r1',
+      senderId: '@bob:tizi',
+      type: 'm.room.encrypted',
+      msgtype: 'm.text',
+      timestamp: baseTime + 25 * 60 * 60 * 1000,
+      encryptedPayload: makePayload(),
+      reactions: {},
+    },
+  ];
+
+  const grouped = groupTimelineMessages(events);
+  assert.equal(grouped[0].isFirstInGroup, true);
+  assert.equal(grouped[0].isLastInGroup, false);
+  assert.equal(grouped[0].showDateDivider, true);
+
+  assert.equal(grouped[1].isFirstInGroup, false);
+  assert.equal(grouped[1].isLastInGroup, true);
+  assert.equal(grouped[1].showDateDivider, false);
+
+  assert.equal(grouped[2].isFirstInGroup, true);
+  assert.equal(grouped[2].isLastInGroup, true);
+
+  assert.equal(grouped[3].showDateDivider, true);
+  assert.equal(grouped[3].isFirstInGroup, true);
+});
+
+test('filterChatsByFolder filters All, DMs, Server folders, and search queries accurately', () => {
+  const spaces: SpaceItem[] = [
+    {
+      spaceId: 's1',
+      name: 'General Server',
+      alias: '#general-server',
+      topic: 'Main',
+      avatarText: 'GS',
+      ownerId: 'u1',
+      roomIds: ['r1', 'r2'],
+      memberIds: ['u1'],
+      createdAt: 1,
+    },
+  ];
+  const rooms: RoomItem[] = [
+    {
+      roomId: 'r1',
+      spaceId: 's1',
+      name: 'general',
+      alias: '#general',
+      topic: 'Welcome',
+      category: 'Groups',
+      isDirect: false,
+      isEncrypted: true,
+      joinRule: 'public',
+      sessionId: 'sess1',
+      ratchetGeneration: 1,
+      memberIds: ['u1'],
+      pinnedEventIds: [],
+      isFavorite: false,
+      unreadCount: 0,
+      highlightCount: 0,
+      createdAt: 1,
+    },
+    {
+      roomId: 'r2',
+      spaceId: 's1',
+      name: 'announcements',
+      alias: '#announcements',
+      topic: 'News',
+      category: 'Groups',
+      isDirect: false,
+      isEncrypted: true,
+      joinRule: 'public',
+      sessionId: 'sess2',
+      ratchetGeneration: 1,
+      memberIds: ['u1'],
+      pinnedEventIds: [],
+      isFavorite: false,
+      unreadCount: 0,
+      highlightCount: 0,
+      createdAt: 1,
+    },
+    {
+      roomId: 'dm1',
+      name: 'Maya Lin',
+      alias: '@maya',
+      topic: 'Direct chat',
+      category: 'Direct',
+      isDirect: true,
+      directUserId: 'u2',
+      isEncrypted: true,
+      joinRule: 'invite',
+      sessionId: 'sess3',
+      ratchetGeneration: 1,
+      memberIds: ['u1', 'u2'],
+      pinnedEventIds: [],
+      isFavorite: false,
+      unreadCount: 0,
+      highlightCount: 0,
+      createdAt: 1,
+    },
+  ];
+
+  assert.equal(filterChatsByFolder(rooms, spaces, 'all', '').length, 3);
+  assert.equal(filterChatsByFolder(rooms, spaces, 'dms', '').length, 1);
+  assert.equal(filterChatsByFolder(rooms, spaces, 's1', '').length, 2);
+  assert.equal(filterChatsByFolder(rooms, spaces, 's1', 'announ').length, 1);
+  assert.equal(filterChatsByFolder(rooms, spaces, 'all', 'maya')[0].roomId, 'dm1');
+});
+
+test('formatTelegramDateLabel and deterministic color helpers return stable values', () => {
+  const now = new Date(2026, 11, 7, 15, 0, 0).getTime();
+  assert.equal(formatTelegramDateLabel(now, now), 'Today');
+  assert.equal(formatTelegramDateLabel(now - 24 * 60 * 60 * 1000, now), 'Yesterday');
+  assert.equal(getTelegramAvatarGradient('mobjak'), getTelegramAvatarGradient('mobjak'));
+  assert.equal(getTelegramSenderColor('maya', true), getTelegramSenderColor('maya', true));
+});

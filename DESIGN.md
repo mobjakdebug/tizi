@@ -9,7 +9,7 @@ Dark-first, high-craft encrypted communication workspace ("tizi"), combining Ele
 ## Palette & Atmospheric Polarity (60-30-10 Discipline)
 - **60% Dominant Neutral Canvas (`#0D0F14` / `#13161E`)**: Deep cool-tinted obsidian slate (`<5%` saturation) engineered for zero eye strain during long chat and voice sessions.
 - **30% Structural Surfaces (`#181C26` / `#1F2431`)**: Layered panels separated by `1px solid rgba(255, 255, 255, 0.07)` hairline borders. Single-elevation depth; zero cards-within-cards and zero decorative left stripes.
-- **10% High-Intent Accent (`#0DBD8B` Compound Emerald, customizable in Appearance Settings)**: Reserved strictly for primary actions, active filter states, verified encryption shields, and keyboard focus rings (`:focus-visible`).
+- **10% High-Intent Accent (`#5865F2` Stoat Periwinkle-Indigo with `#3B4268` selected surfaces, customizable in Appearance Settings)**: Reserved strictly for primary actions, active channel selection, and keyboard focus rings (`:focus-visible` / `:focus-within`).
 - **Semantic Status Tokens (Always paired with text or icon)**:
   - Online / Verified / Connected: `#10B981`
   - Away / Idle: `#F59E0B`

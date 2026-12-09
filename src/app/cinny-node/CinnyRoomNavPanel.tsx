@@ -492,81 +492,31 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
           transition: 'background-color 160ms ease, color 160ms ease',
         }}
       >
-        {/* Stoat Chat Rounded Server Banner Card (matches image_49d92928.png) */}
+        {/* Clean Architectural Server / DM Header Card */}
         <Box
           as="header"
           shrink="No"
-          alignItems="End"
+          alignItems={isDirectMode || !currentSpace?.bannerUrl ? 'Center' : 'End'}
           justifyContent="SpaceBetween"
           data-testid="room-list-header"
           style={{
             position: 'relative',
-            minHeight: isDirectMode ? toRem(48) : toRem(106),
-            height: isDirectMode ? toRem(48) : toRem(106),
-            margin: isDirectMode ? '0' : '8px 8px 4px 8px',
-            padding: isDirectMode ? '0 10px 0 14px' : '10px 12px',
-            borderRadius: isDirectMode ? '0' : '10px',
+            minHeight: isDirectMode ? toRem(56) : currentSpace?.bannerUrl ? toRem(112) : toRem(66),
+            height: isDirectMode ? toRem(56) : currentSpace?.bannerUrl ? toRem(112) : toRem(66),
+            margin: isDirectMode ? '0' : '10px 10px 6px 10px',
+            padding: isDirectMode ? '0 12px 0 14px' : '10px 12px',
+            borderRadius: isDirectMode ? '0' : '14px',
             overflow: 'hidden',
             borderBottom: isDirectMode ? '1px solid var(--tizi-border-subtle)' : 'none',
-            border: isDirectMode ? 'none' : '1px solid rgba(255,255,255,0.07)',
+            border: isDirectMode ? 'none' : '1px solid rgba(255,255,255,0.08)',
             background:
               !isDirectMode && currentSpace?.bannerUrl
-                ? `linear-gradient(180deg, rgba(10,12,18,0.18) 0%, rgba(10,12,18,0.88) 100%), url(${currentSpace.bannerUrl}) center/cover no-repeat`
+                ? `linear-gradient(180deg, rgba(12,14,20,0.22) 0%, rgba(12,14,20,0.88) 100%), url(${currentSpace.bannerUrl}) center/cover no-repeat`
                 : isDirectMode
                 ? 'var(--tizi-bg-sidebar)'
-                : 'linear-gradient(180deg, #0B0D13 0%, #121521 68%, #090B10 100%)',
+                : '#1D202B',
           }}
         >
-          {!isDirectMode && !currentSpace?.bannerUrl && (
-            <div
-              aria-hidden="true"
-              style={{
-                position: 'absolute',
-                inset: 0,
-                padding: '8px 10px',
-                fontFamily: 'monospace',
-                fontSize: '7.5px',
-                lineHeight: 1.22,
-                color: 'rgba(148, 163, 184, 0.48)',
-                pointerEvents: 'none',
-                userSelect: 'none',
-                display: 'flex',
-                gap: '10px',
-                overflow: 'hidden',
-              }}
-            >
-              <pre style={{ margin: 0, color: '#38BDF8', opacity: 0.72 }}>
-{`      /\\
-     /  \\
-    / /\\ \\
-   / /  \\ \\
-  / /    \\ \\
- / / /||\\ \\ \\
-/_/  \\||/  \\_\\`}
-              </pre>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
-                <span style={{ color: '#38BDF8', fontWeight: 700 }}>tizi@node-e2ee</span>
-                <span>--------------</span>
-                <span>OS: Tizi Linux x86_64</span>
-                <span>Kernel: Megolm AES-256</span>
-                <span>Shell: tizi-sh 2.4</span>
-                <div style={{ display: 'flex', gap: '3px', marginTop: '3px' }}>
-                  {['#EF4444', '#F59E0B', '#10B981', '#06B6D4', '#3B82F6', '#A855F7'].map((c) => (
-                    <span
-                      key={c}
-                      style={{
-                        width: '9px',
-                        height: '5px',
-                        backgroundColor: c,
-                        display: 'inline-block',
-                        borderRadius: '1px',
-                      }}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
           <div
             role="button"
             tabIndex={0}
@@ -585,31 +535,83 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
               zIndex: 2,
               display: 'flex',
               alignItems: 'center',
-              gap: '7px',
+              gap: '10px',
               minWidth: 0,
+              flex: 1,
               cursor: isDirectMode ? 'default' : 'pointer',
-              padding: '2px 4px',
-              marginLeft: '-4px',
-              borderRadius: '6px',
+              padding: '2px 2px',
+              borderRadius: '8px',
             }}
           >
-            <Text
-              size="H4"
-              truncate
-              style={{
-                color: '#FFFFFF',
-                fontWeight: 800,
-                fontSize: '15px',
-                letterSpacing: '-0.01em',
-                textShadow: isDirectMode ? 'none' : '0 2px 8px rgba(0,0,0,0.85)',
-              }}
-            >
-              {isDirectMode
-                ? 'Direct Messages'
-                : currentSpace
-                ? currentSpace.name.toLowerCase()
-                : 'tizi server'}
-            </Text>
+            {!isDirectMode && currentSpace && (
+              currentSpace.avatarUrl ? (
+                <img
+                  src={currentSpace.avatarUrl}
+                  alt={currentSpace.name}
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: '11px',
+                    objectFit: 'cover',
+                    flexShrink: 0,
+                    border: '1px solid rgba(255,255,255,0.12)',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: '11px',
+                    backgroundColor: 'var(--tizi-accent)',
+                    color: '#FFFFFF',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    fontSize: '13px',
+                    letterSpacing: '-0.02em',
+                    flexShrink: 0,
+                  }}
+                >
+                  {nameInitials(currentSpace.avatarText || currentSpace.name, 2)}
+                </div>
+              )
+            )}
+            <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: '1px' }}>
+              <Text
+                size="H4"
+                truncate
+                style={{
+                  color: '#FFFFFF',
+                  fontWeight: 800,
+                  fontSize: '15px',
+                  letterSpacing: '-0.02em',
+                  textShadow: currentSpace?.bannerUrl ? '0 2px 8px rgba(0,0,0,0.85)' : 'none',
+                }}
+              >
+                {isDirectMode
+                  ? 'Direct Messages'
+                  : currentSpace
+                  ? currentSpace.name
+                  : 'tizi Server'}
+              </Text>
+              {!isDirectMode && (
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    color: currentSpace?.bannerUrl ? 'rgba(255,255,255,0.78)' : '#8E96A8',
+                    fontWeight: 500,
+                    fontVariantNumeric: 'tabular-nums',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                  }}
+                >
+                  {spaceRooms.length} {spaceRooms.length === 1 ? 'group' : 'groups'}
+                </span>
+              )}
+            </div>
           </div>
 
           <Box
@@ -802,7 +804,113 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
           </Box>
         </Box>
 
-        {/* Element X VirtualizedRoomListView / Sectioned Room List */}
+        {/* Clean DMs / Server Groups Quick Switcher + Filter */}
+        <div
+          style={{
+            padding: '6px 10px 8px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            flexShrink: 0,
+          }}
+        >
+          <div
+            role="tablist"
+            aria-label="Sidebar mode"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: '3px',
+              padding: '3px',
+              borderRadius: '10px',
+              backgroundColor: '#12141B',
+              border: '1px solid rgba(255,255,255,0.06)',
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isDirectMode}
+              onClick={() => {
+                setActiveFilterId(undefined);
+                setActiveTab('space');
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: 28,
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: !isDirectMode ? '#262B3B' : 'transparent',
+                color: !isDirectMode ? '#FFFFFF' : '#949BA8',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'background-color 140ms ease, color 140ms ease',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Groups
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isDirectMode}
+              onClick={() => handleToggleFilter('people')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                height: 28,
+                borderRadius: '7px',
+                border: 'none',
+                backgroundColor: isDirectMode ? '#262B3B' : 'transparent',
+                color: isDirectMode ? '#FFFFFF' : '#949BA8',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                transition: 'background-color 140ms ease, color 140ms ease',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              DMs
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '7px',
+              height: 32,
+              padding: '0 10px',
+              borderRadius: '9px',
+              backgroundColor: '#12141B',
+              border: '1px solid rgba(255,255,255,0.06)',
+            }}
+          >
+            <Icon size="50" src={Icons.Search} style={{ color: '#788094', flexShrink: 0 }} />
+            <input
+              type="text"
+              value={roomSearchQuery}
+              onChange={(e) => setRoomSearchQuery(e.target.value)}
+              placeholder={isDirectMode ? 'Filter DMs...' : 'Filter groups...'}
+              aria-label={isDirectMode ? 'Filter direct messages' : 'Filter server groups'}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                border: 'none',
+                outline: 'none',
+                background: 'transparent',
+                color: '#F3F4F6',
+                fontSize: '12.5px',
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Sectioned Room / Group List */}
         <PageNavContent>
           <Box
             direction="Column"
@@ -996,11 +1104,10 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                         <Text
                           size="L400"
                           style={{
-                            fontSize: '12px',
+                            fontSize: '11.5px',
                             fontWeight: 700,
-                            letterSpacing: '0.01em',
-                            textTransform: 'lowercase',
-                            color: '#D1D5DB',
+                            letterSpacing: '0.02em',
+                            color: '#9BA3B4',
                           }}
                         >
                           {category}
@@ -1209,14 +1316,17 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                         ? '6px 10px'
                                         : '6px 10px',
                                     minHeight:
-                                      isMessagePreviewEnabled || room.isDirect ? 42 : 34,
-                                    borderRadius: '8px',
+                                      isMessagePreviewEnabled || room.isDirect ? 44 : 36,
+                                    borderRadius: '10px',
+                                    border: isSelected
+                                      ? '1px solid rgba(114, 137, 218, 0.28)'
+                                      : '1px solid transparent',
                                     backgroundColor: isSelected
-                                      ? '#3B4268'
+                                      ? 'rgba(114, 137, 218, 0.16)'
                                       : isHovered
                                       ? 'rgba(255, 255, 255, 0.05)'
                                       : 'transparent',
-                                    transition: 'background-color 120ms cubic-bezier(0.16, 1, 0.3, 1)',
+                                    transition: 'background-color 120ms cubic-bezier(0.16, 1, 0.3, 1), border-color 120ms ease',
                                   }}
                                 >
                                   {/* Stoat Chat Channel Icon (#) or Direct Message Avatar */}
@@ -1326,16 +1436,14 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                             ? '#FFFFFF'
                                             : isHovered
                                             ? '#FFFFFF'
-                                            : '#E5E7EB',
+                                            : '#D5DAE5',
                                           fontWeight: isSelected ? 700 : 600,
-                                          fontSize: '14.5px',
+                                          fontSize: '14px',
                                         }}
                                       >
                                         {room.isDirect
                                           ? room.name
-                                          : room.name.startsWith('/')
-                                          ? room.name
-                                          : `/${room.name}`}
+                                          : room.name.replace(/^\//, '')}
                                       </Text>
 
                                       <Box shrink="No" alignItems="Center" gap="100">
@@ -1481,7 +1589,7 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                           >
                                             {roomCallList.length}
                                           </span>
-                                        ) : !isSelected && !room.isDirect ? (
+                                        ) : !isSelected && !room.isDirect && Boolean(preview) ? (
                                           <span
                                             aria-hidden="true"
                                             style={{
@@ -1490,7 +1598,7 @@ export function CinnyRoomNavPanel({ onRoomSelected }: { onRoomSelected?: () => v
                                               borderRadius: '50%',
                                               backgroundColor: '#FFFFFF',
                                               flexShrink: 0,
-                                              opacity: 0.9,
+                                              opacity: 0.85,
                                             }}
                                           />
                                         ) : null}

@@ -15,7 +15,7 @@ import { ContainerColor } from '../styles/ContainerColor.css';
 import { nameInitials } from '../utils/common';
 import { useCinnyNode } from './CinnyNodeContext';
 
-const AVATAR_SWATCHES = ['#0DBD8B', '#3B82F6', '#8B5CF6', '#F59E0B', '#EC4899', '#10B981'];
+const AVATAR_SWATCHES = ['#5865F2', '#3B82F6', '#8B5CF6', '#10B981', '#F59E0B', '#EC4899'];
 
 export function TiziAuthPage() {
   const {
@@ -150,12 +150,21 @@ export function TiziAuthPage() {
           width: 100%;
           height: 100vh;
         }
+        .tizi-auth-mobile-brand {
+          display: none;
+        }
         @media (max-width: 920px) {
           .tizi-auth-grid {
             grid-template-columns: 1fr;
           }
           .tizi-auth-brand-pane {
             display: none !important;
+          }
+          .tizi-auth-mobile-brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 4px;
           }
         }
       `}</style>
@@ -171,8 +180,6 @@ export function TiziAuthPage() {
             padding: '48px 56px',
             backgroundColor: 'var(--tizi-bg-rail)',
             borderRight: '1px solid var(--tizi-border-subtle)',
-            backgroundImage:
-              'radial-gradient(circle at 14% 18%, color-mix(in srgb, var(--tizi-accent) 12%, transparent) 0%, transparent 52%)',
           }}
         >
           {/* Brand Header */}
@@ -211,111 +218,225 @@ export function TiziAuthPage() {
             </div>
 
             <div
+              className="tizi-tabular"
               style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '8px',
                 fontSize: '12px',
                 fontWeight: 600,
-                color: 'var(--tizi-text-secondary)',
+                color: 'var(--tizi-text-muted)',
               }}
             >
-              <span
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: '50%',
-                  backgroundColor: '#10B981',
-                }}
-              />
-              <span>Self-Hosted Node Online</span>
+              Self-Hosted Server
             </div>
           </div>
 
-          {/* Editorial Value Proposition & Specification Ledger */}
-          <div style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: '32px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Telegram / Signal Inspired First-Watch Preview & Headline */}
+          <div style={{ maxWidth: 520, display: 'flex', flexDirection: 'column', gap: '28px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <h1
                 style={{
                   margin: 0,
-                  fontSize: 'clamp(2rem, 3vw, 2.65rem)',
+                  fontSize: 'clamp(1.95rem, 2.9vw, 2.55rem)',
                   fontWeight: 800,
                   lineHeight: 1.08,
                   letterSpacing: '-0.035em',
                   color: 'var(--tizi-text-primary)',
                 }}
               >
-                Private, self-hosted communication built for real-time teams.
+                Fast, private messaging for your own server.
               </h1>
               <p
                 style={{
                   margin: 0,
-                  fontSize: '15px',
-                  lineHeight: 1.6,
+                  fontSize: '14.5px',
+                  lineHeight: 1.55,
                   color: 'var(--tizi-text-secondary)',
-                  maxWidth: '50ch',
+                  maxWidth: '48ch',
                 }}
               >
-                Every channel, voice lounge, and direct conversation is protected with client-side
-                WebCrypto keys and backed by hot-swappable relational storage.
+                End-to-end encrypted channels, direct chats, voice notes, polls, and WebRTC calls
+                hosted entirely on your infrastructure.
               </p>
             </div>
 
-            {/* Clean Hairline Specification Ledger */}
+            {/* Clean Telegram / Signal Encrypted Conversation Preview */}
             <div
+              aria-hidden="true"
               style={{
-                display: 'flex',
-                flexDirection: 'column',
-                borderTop: '1px solid var(--tizi-border-subtle)',
+                borderRadius: '16px',
+                backgroundColor: 'var(--tizi-bg-canvas)',
+                border: '1px solid var(--tizi-border-subtle)',
+                overflow: 'hidden',
+                boxShadow: '0 18px 40px rgba(0, 0, 0, 0.32)',
               }}
             >
-              {[
-                {
-                  title: 'End-to-End Encrypted Channels & DMs',
-                  detail:
-                    'AES-256-GCM message payloads with per-device ECDH P-256 key wrapping and 7-emoji SAS verification.',
-                },
-                {
-                  title: 'Low-Latency WebRTC Voice & Screen Share',
-                  detail:
-                    'Instant voice lounges, live speaking indicators, and waveform audio messages inside any room.',
-                },
-                {
-                  title: 'Multi-Engine Database Governance',
-                  detail:
-                    'Live switching and zero-downtime migration across SQLite WAL, PostgreSQL, MySQL, and JSON snapshots.',
-                },
-              ].map((spec) => (
-                <div
-                  key={spec.title}
-                  style={{
-                    padding: '16px 0',
-                    borderBottom: '1px solid var(--tizi-border-subtle)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                  }}
-                >
+              {/* Preview Channel Bar */}
+              <div
+                style={{
+                  padding: '11px 16px',
+                  borderBottom: '1px solid var(--tizi-border-subtle)',
+                  backgroundColor: 'var(--tizi-bg-sidebar)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                   <div
                     style={{
-                      fontSize: '13.5px',
+                      width: 28,
+                      height: 28,
+                      borderRadius: '9px',
+                      backgroundColor: '#3B4268',
+                      color: '#A5B4FC',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontWeight: 800,
+                      fontSize: '13px',
+                    }}
+                  >
+                    #
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--tizi-text-primary)' }}>
+                      general
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--tizi-text-muted)' }}>
+                      AES-256-GCM encrypted
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className="tizi-tabular"
+                  style={{ fontSize: '11px', color: '#10B981', fontWeight: 600 }}
+                >
+                  Verified
+                </span>
+              </div>
+
+              {/* Preview Bubbles */}
+              <div
+                style={{
+                  padding: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                {/* Incoming Bubble */}
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px', maxWidth: '84%' }}>
+                  <div
+                    style={{
+                      width: 26,
+                      height: 26,
+                      borderRadius: '50%',
+                      backgroundColor: '#3B82F6',
+                      color: '#FFFFFF',
+                      fontSize: '10.5px',
                       fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexShrink: 0,
+                    }}
+                  >
+                    ML
+                  </div>
+                  <div
+                    style={{
+                      padding: '9px 13px',
+                      borderRadius: '16px 16px 16px 4px',
+                      backgroundColor: '#222634',
+                      border: '1px solid rgba(255,255,255,0.05)',
+                      fontSize: '13px',
+                      lineHeight: 1.45,
                       color: 'var(--tizi-text-primary)',
                     }}
                   >
-                    {spec.title}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '12.5px',
-                      lineHeight: 1.5,
-                      color: 'var(--tizi-text-muted)',
-                    }}
-                  >
-                    {spec.detail}
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#93C5FD', marginBottom: '2px' }}>
+                      Maya
+                    </div>
+                    Keys synced across desktop and phone. Ready to switch over to PostgreSQL?
                   </div>
                 </div>
-              ))}
+
+                {/* Incoming Voice Note Bubble */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', paddingLeft: '34px', maxWidth: '78%' }}>
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '16px 16px 16px 4px',
+                      backgroundColor: '#222634',
+                      border: '1px solid rgba(255,255,255,0.05)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      width: '220px',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--tizi-accent)',
+                        color: '#FFFFFF',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '10px',
+                        flexShrink: 0,
+                      }}
+                    >
+                      ▶
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flex: 1, height: '18px' }}>
+                      {[35, 68, 45, 90, 62, 82, 40, 74, 55, 88, 48, 32].map((h, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            flex: 1,
+                            height: `${h}%`,
+                            borderRadius: '2px',
+                            backgroundColor: i < 5 ? 'var(--tizi-accent)' : 'rgba(255,255,255,0.22)',
+                          }}
+                        />
+                      ))}
+                    </div>
+                    <span className="tizi-tabular" style={{ fontSize: '10.5px', color: 'var(--tizi-text-muted)' }}>
+                      0:14
+                    </span>
+                  </div>
+                </div>
+
+                {/* Outgoing Bubble */}
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <div
+                    style={{
+                      padding: '9px 13px',
+                      borderRadius: '16px 16px 4px 16px',
+                      backgroundColor: '#3E4C8A',
+                      color: '#FFFFFF',
+                      fontSize: '13px',
+                      lineHeight: 1.45,
+                      maxWidth: '80%',
+                    }}
+                  >
+                    <div>Migrated cleanly in 6ms. Jumping into the voice lounge now.</div>
+                    <div
+                      className="tizi-tabular"
+                      style={{
+                        fontSize: '10.5px',
+                        color: 'rgba(255,255,255,0.72)',
+                        textAlign: 'right',
+                        marginTop: '3px',
+                      }}
+                    >
+                      11:04 ✓✓
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -350,7 +471,7 @@ export function TiziAuthPage() {
 
         {/* Right Authentication Form Pane */}
         <Scroll variant="Background" size="300" visibility="Hover" hideTrack>
-          <div
+          <main
             style={{
               minHeight: '100vh',
               display: 'flex',
@@ -367,22 +488,43 @@ export function TiziAuthPage() {
                 maxWidth: 420,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: '24px',
+                gap: '22px',
               }}
             >
+              {/* Mobile Brand Header (visible on phones <= 920px) */}
+              <div className="tizi-auth-mobile-brand">
+                <img
+                  src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
+                  alt="tizi logo"
+                  draggable={false}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: '12px',
+                    objectFit: 'cover',
+                    border: '1px solid rgba(255, 255, 255, 0.14)',
+                  }}
+                />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                  <span
+                    style={{
+                      fontSize: '22px',
+                      fontWeight: 800,
+                      letterSpacing: '-0.04em',
+                      color: 'var(--tizi-text-primary)',
+                      lineHeight: 1.1,
+                    }}
+                  >
+                    tizi
+                  </span>
+                  <span style={{ fontSize: '12px', color: 'var(--tizi-text-muted)' }}>
+                    Encrypted messaging &amp; voice
+                  </span>
+                </div>
+              </div>
+
               {/* Heading */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    letterSpacing: '0.06em',
-                    textTransform: 'uppercase',
-                    color: 'var(--tizi-accent)',
-                  }}
-                >
-                  {publicPolicy.isFirstUser ? 'Server Bootstrap' : 'tizi Authentication'}
-                </div>
                 <h2
                   style={{
                     margin: 0,
@@ -392,7 +534,11 @@ export function TiziAuthPage() {
                     color: 'var(--tizi-text-primary)',
                   }}
                 >
-                  {mode === 'register' ? 'Create your tizi account' : 'Sign in to tizi'}
+                  {publicPolicy.isFirstUser
+                    ? 'Set up your tizi server'
+                    : mode === 'register'
+                    ? 'Create your tizi account'
+                    : 'Sign in to tizi'}
                 </h2>
                 <p
                   style={{
@@ -425,14 +571,12 @@ export function TiziAuthPage() {
                 >
                   <div
                     style={{
-                      fontSize: '11px',
+                      fontSize: '12px',
                       fontWeight: 700,
-                      letterSpacing: '0.05em',
-                      textTransform: 'uppercase',
-                      color: 'var(--tizi-text-muted)',
+                      color: 'var(--tizi-text-secondary)',
                     }}
                   >
-                    Saved Sessions on This Device
+                    Saved sessions on this device
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     {savedAccounts.map((acc) => (
@@ -587,8 +731,14 @@ export function TiziAuthPage() {
               <form onSubmit={handleSubmit}>
                 <Box direction="Column" gap="300">
                   <Box direction="Column" gap="100">
-                    <Text size="L400">Username</Text>
+                    <label
+                      htmlFor="tizi-auth-username"
+                      style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                    >
+                      Username
+                    </label>
                     <Input
+                      id="tizi-auth-username"
                       value={username}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setUsername(e.target.value)
@@ -604,8 +754,14 @@ export function TiziAuthPage() {
 
                   {mode === 'register' && (
                     <Box direction="Column" gap="100">
-                      <Text size="L400">Display Name</Text>
+                      <label
+                        htmlFor="tizi-auth-displayname"
+                        style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                      >
+                        Display Name
+                      </label>
                       <Input
+                        id="tizi-auth-displayname"
                         value={displayName}
                         onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                           setDisplayName(e.target.value)
@@ -621,7 +777,12 @@ export function TiziAuthPage() {
 
                   <Box direction="Column" gap="100">
                     <Box alignItems="Center" justifyContent="SpaceBetween">
-                      <Text size="L400">Password</Text>
+                      <label
+                        htmlFor="tizi-auth-password"
+                        style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                      >
+                        Password
+                      </label>
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
@@ -639,6 +800,7 @@ export function TiziAuthPage() {
                       </button>
                     </Box>
                     <Input
+                      id="tizi-auth-password"
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
@@ -656,8 +818,14 @@ export function TiziAuthPage() {
                   {mode === 'register' && (
                     <>
                       <Box direction="Column" gap="100">
-                        <Text size="L400">Confirm Password (Optional)</Text>
+                        <label
+                          htmlFor="tizi-auth-confirm"
+                          style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                        >
+                          Confirm Password (Optional)
+                        </label>
                         <Input
+                          id="tizi-auth-confirm"
                           type={showPassword ? 'text' : 'password'}
                           value={confirmPassword}
                           onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
@@ -684,24 +852,28 @@ export function TiziAuthPage() {
                           }}
                         >
                           <Box alignItems="Center" justifyContent="SpaceBetween">
-                            <Text size="L400">
+                            <label
+                              htmlFor="tizi-auth-regkey"
+                              style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                            >
                               {needsRegKey
                                 ? 'Registration Key (Required by Admin)'
                                 : 'Registration Key'}
-                            </Text>
+                            </label>
                             {needsRegKey && (
                               <span
                                 style={{
-                                  fontSize: '10.5px',
-                                                                  fontWeight: 700,
+                                  fontSize: '11px',
+                                  fontWeight: 700,
                                   color: 'var(--tizi-accent)',
                                 }}
                               >
-                                REQUIRED
+                                Required
                               </span>
                             )}
                           </Box>
                           <Input
+                            id="tizi-auth-regkey"
                             value={registrationKey}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                               setRegistrationKey(e.target.value)
@@ -736,8 +908,14 @@ export function TiziAuthPage() {
 
                       {needsApproval && (
                         <Box direction="Column" gap="100">
-                          <Text size="L400">Note for Administrator Approval</Text>
+                          <label
+                            htmlFor="tizi-auth-reason"
+                            style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tizi-text-secondary)' }}
+                          >
+                            Note for Administrator Approval
+                          </label>
                           <Input
+                            id="tizi-auth-reason"
                             value={joinReason}
                             onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                               setJoinReason(e.target.value)
@@ -840,6 +1018,9 @@ export function TiziAuthPage() {
                       color: '#FFFFFF',
                       fontWeight: 700,
                       fontSize: '14px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                       cursor: submitting ? 'wait' : 'pointer',
                       marginTop: '4px',
                     }}
@@ -853,7 +1034,7 @@ export function TiziAuthPage() {
                 </Box>
               </form>
             </div>
-          </div>
+          </main>
         </Scroll>
       </div>
     </Box>

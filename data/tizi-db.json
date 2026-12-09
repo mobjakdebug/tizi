@@ -184,8 +184,68 @@
     {
       "token": "tizi_tok_3d8892d749c0f77ebb1304fc330a078d894bc8305cbb8234f2797d20f50d3d1d",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1794581411631,
-      "expiresAt": 1795186211631
+      "createdAt": 1794581411631
+    },
+    {
+      "token": "tizi_tok_4c0057888888019f1f9421e240a0c5f90525cb7e4c9132093a8a3d024ac0aabf",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795797056522
+    },
+    {
+      "token": "tizi_tok_e26d5cdc77933743b3621a70e37644327ad9f9867d81d1ef2a504f7efdb4a925",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795797058277
+    },
+    {
+      "token": "tizi_tok_50ddc70d1bae314529c6d5cbc15b1eedb519148d8f5b71b6795f92709a3510ee",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795797698916
+    },
+    {
+      "token": "tizi_tok_9e88104c03637056edba050fa75ee3a6e50ffa1cb4d8ed53331d5b9497fc8b7e",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795806899666
+    },
+    {
+      "token": "tizi_tok_eac6f84ec56b9547ec5a11b63b10c02f50e0dfd17a249f11f8fde0c38bd01687",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795806951287
+    },
+    {
+      "token": "tizi_tok_d9b5af53b0b0b3599eda9c17711da1a117ab59997ee6b77d264ae55b88211a0c",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795868718287
+    },
+    {
+      "token": "tizi_tok_7639c42fb2e10385995877d4ddb303216c578d7736f0f8fe9be0de184d7db76a",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795868772053
+    },
+    {
+      "token": "tizi_tok_fd202a65fad7f21c68d18cb9f1282947a7be5a22869ef98dc5a41afd88dfef9f",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795868842824
+    },
+    {
+      "token": "tizi_tok_e54a745484e638f95c5c06df6da7c62e1bdf28ee056ff3534a5a326746b4061b",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795869001921
+    },
+    {
+      "token": "tizi_tok_3a1bffa14dfe8088bb8fa0c4c10938098a9a6c5de42cd5ac1bf90b86237840b7",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1795871013284
+    },
+    {
+      "token": "tizi_tok_745043984f1cd8031e72bf9645ba4017eac8dc0cca22061fa5b90e760f3822ab",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796662687351
+    },
+    {
+      "token": "tizi_tok_f78f8ff27fc80c03bc0eca938c35b7ffcecc2e99317437a10278cbec23c3bee2",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796664038784,
+      "expiresAt": 1797268838784
     }
   ],
   "spaces": [
@@ -510,40 +570,29 @@
   "gifs": [],
   "events": [
     {
-      "eventId": "$ev_30376ae01d80",
-      "roomId": "!general-design-studio-dcac:tizi.local",
+      "eventId": "$ev_09af8c6270d5",
+      "roomId": "!general:tizi.local",
       "senderId": "@mobjak:tizi.local",
-      "timestamp": 1794581444299,
+      "timestamp": 1796664039683,
       "type": "m.room.encrypted",
       "msgtype": "m.text",
       "encryptedPayload": {
         "algorithm": "m.megolm.v1.aes-sha2",
-        "sessionId": "megolm_668f4038a358",
+        "sessionId": "megolm_dac1b2876789",
         "ratchetIndex": 1,
         "senderDeviceId": "TIZI_MOBJAK_4D76",
         "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
-        "iv": "fE+kcmPODr/WGFTg",
-        "ciphertext": "mHa6exGKErzPHjy3TQfucXQDlpn/VbRr4Sdmc1VxslkJTOZCBpjiznMLVD18eo3kUSdIznFA/zzc03S9xCdACmh5cJAnmI3nros=",
-        "aad": "!general-design-studio-dcac:tizi.local|@mobjak:tizi.local|megolm_668f4038a358|1",
-        "mac": "2c8cfe4a1a5c2983701637af5bcdd72d"
+        "iv": "nX46+mBjfU5x8aOA",
+        "ciphertext": "QoUll6L5tlIXb82jGdQv/+f9GPRbS2HRWGsxFPhjWwe8o5PsrVtzxAJ0fds4HaWVRw==",
+        "aad": "!general:tizi.local|@mobjak:tizi.local|megolm_dac1b2876789|1",
+        "mac": "a2f5aabc3151c76482198f1ea7f32999"
       },
-      "plaintextFallback": "Hello from Stoat workspace! Testing instant E2EE delivery.",
+      "plaintextFallback": "Round 2 Telegram polish verified!",
       "bookmarkedBy": [],
       "reactions": {}
     }
   ],
-  "verificationLogs": [
-    {
-      "id": "log_9f1865d09a",
-      "timestamp": 1794581375416,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@mobjak:tizi.local",
-      "peerDeviceId": "TIZI_MOBJAK_4D76",
-      "method": "security-gate",
-      "status": "warning",
-      "details": "Failed sign-in attempt for @mobjak"
-    }
-  ],
+  "verificationLogs": [],
   "joinRequests": [],
   "securityPolicy": {
     "requireRegistrationKey": false,

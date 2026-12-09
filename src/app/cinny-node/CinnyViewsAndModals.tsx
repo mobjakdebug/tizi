@@ -133,7 +133,6 @@ export function CinnyExploreView() {
           padding: '14px 24px',
           backgroundColor: 'var(--tizi-bg-header)',
           borderBottom: '1px solid var(--tizi-border-subtle)',
-          backdropFilter: 'blur(14px)',
         }}
       >
         <Box alignItems="Center" gap="200">
@@ -658,7 +657,6 @@ export function CinnyInboxView() {
           padding: '14px 24px',
           backgroundColor: 'var(--tizi-bg-header)',
           borderBottom: '1px solid var(--tizi-border-subtle)',
-          backdropFilter: 'blur(14px)',
         }}
       >
         <Box alignItems="Center" gap="200">
@@ -1079,7 +1077,6 @@ export function CinnySearchView() {
           padding: '14px 24px',
           backgroundColor: 'var(--tizi-bg-header)',
           borderBottom: '1px solid var(--tizi-border-subtle)',
-          backdropFilter: 'blur(14px)',
         }}
       >
         <Box alignItems="Center" gap="200">
@@ -4768,7 +4765,47 @@ export function CinnyGlobalModals() {
         backdrop={<OverlayBackdrop onClick={() => setIsSettingsOpen(false)} />}
       >
         <OverlayCenter>
+          <style>{`
+            @media (max-width: 768px) {
+              .tizi-settings-dialog {
+                width: 100vw !important;
+                max-width: 100vw !important;
+                height: 100vh !important;
+                max-height: 100vh !important;
+                border-radius: 0 !important;
+                border: none !important;
+              }
+              .tizi-settings-layout {
+                flex-direction: column !important;
+              }
+              .tizi-settings-sidebar {
+                width: 100% !important;
+                max-height: 120px !important;
+                padding: 10px 12px !important;
+                border-right: none !important;
+                border-bottom: 1px solid rgba(255,255,255,0.08) !important;
+                overflow-x: auto !important;
+                overflow-y: hidden !important;
+              }
+              .tizi-settings-sidebar-inner {
+                flex-direction: row !important;
+                align-items: center !important;
+                gap: 6px !important;
+                width: max-content !important;
+              }
+              .tizi-settings-sidebar-inner > div {
+                display: none !important;
+              }
+              .tizi-settings-sidebar-inner button {
+                width: auto !important;
+                white-space: nowrap !important;
+                margin-bottom: 0 !important;
+                padding: 7px 11px !important;
+              }
+            }
+          `}</style>
           <Dialog
+            className="tizi-settings-dialog"
             variant="Surface"
             style={{
               width: '96vw',
@@ -4784,9 +4821,10 @@ export function CinnyGlobalModals() {
               boxShadow: '0 28px 70px rgba(0,0,0,0.68)',
             }}
           >
-            <Box grow="Yes" style={{ minHeight: 0, height: '100%' }}>
+            <Box className="tizi-settings-layout" grow="Yes" style={{ minHeight: 0, height: '100%' }}>
               {/* Stoat Left Navigation Sidebar (#24262E) */}
               <Box
+                className="tizi-settings-sidebar"
                 shrink="No"
                 direction="Column"
                 justifyContent="SpaceBetween"
@@ -4798,7 +4836,7 @@ export function CinnyGlobalModals() {
                   overflowY: 'auto',
                 }}
               >
-                <Box direction="Column" gap="100">
+                <Box className="tizi-settings-sidebar-inner" direction="Column" gap="100">
                   {/* Top Stoat My Account Card Button (#3B4268) */}
                   {currentUser && (
                     <button

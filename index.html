@@ -9,7 +9,7 @@
     <meta name="author" content="tizi" />
     <meta
       name="description"
-      content="tizi — Self-Hosted End-to-End Encrypted Communication Platform with WebRTC Voice, Multi-Engine Database Governance (SQLite, PostgreSQL, MySQL, JSON), and Real-Time Channels."
+      content="tizi: Self-Hosted End-to-End Encrypted Communication Platform with WebRTC Voice, Multi-Engine Database Governance (SQLite, PostgreSQL, MySQL, JSON), and Real-Time Channels."
     />
     <meta
       name="keywords"
@@ -20,7 +20,7 @@
     <meta property="og:image" content="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg" />
     <meta
       property="og:description"
-      content="tizi — Self-Hosted End-to-End Encrypted Communication Platform with WebRTC Voice, Multi-Engine Database Governance (SQLite, PostgreSQL, MySQL, JSON), and Real-Time Channels."
+      content="tizi: Self-Hosted End-to-End Encrypted Communication Platform with WebRTC Voice, Multi-Engine Database Governance (SQLite, PostgreSQL, MySQL, JSON), and Real-Time Channels."
     />
     <meta name="theme-color" content="#0D0E14" />
     <link rel="icon" type="image/jpeg" href="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg" />
@@ -48,7 +48,7 @@
         --cpd-color-border-interactive-secondary: var(--tizi-border-subtle, rgba(255, 255, 255, 0.08));
         --cpd-color-text-primary: var(--tizi-text-primary, #F3F4F6);
         --cpd-color-text-secondary: var(--tizi-text-secondary, #9CA3AF);
-        --cpd-color-accent: var(--tizi-accent, #0DBD8B);
+        --cpd-color-accent: var(--tizi-accent, #5865F2);
       }
 
       body {
@@ -91,8 +91,13 @@
       [role="button"]:focus-visible,
       [role="tab"]:focus-visible,
       [role="menuitem"]:focus-visible {
-        outline: 2px solid var(--tizi-accent, #0DBD8B) !important;
+        outline: 2px solid var(--tizi-accent, #5865F2) !important;
         outline-offset: 2px !important;
+      }
+
+      .tizi-composer-shell:focus-within {
+        box-shadow: 0 0 0 2px var(--tizi-accent, #5865F2), 0 4px 18px rgba(0, 0, 0, 0.28) !important;
+        border-color: var(--tizi-accent, #5865F2) !important;
       }
 
       .tizi-composer-textarea {
@@ -121,7 +126,7 @@
       }
       .tizi-resizer-handle:hover,
       .tizi-resizer-handle[data-dragging="true"] {
-        background-color: var(--tizi-accent, #0DBD8B);
+        background-color: var(--tizi-accent, #5865F2);
       }
 
       .tizi-tabular {

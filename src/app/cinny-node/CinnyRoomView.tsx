@@ -35,7 +35,6 @@ import { TypingIndicator } from '../components/typing-indicator';
 import {
   CompactLayout,
   ModernLayout,
-  BubbleLayout,
   MessageBase,
   AvatarBase,
   Username,
@@ -102,7 +101,11 @@ const QUICK_EMOJIS = [
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🚀', '🎉', '👀'];
 
-export function CinnyRoomView() {
+export function CinnyRoomView({
+  onMobileBack,
+}: {
+  onMobileBack?: () => void;
+} = {}) {
   const {
     rooms,
     selectedRoomId,
@@ -156,6 +159,15 @@ export function CinnyRoomView() {
     loadOlderRoomMessages,
   } = useCinnyNode();
 
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   const [historySyncStatus, setHistorySyncStatus] = useState<string | null>(null);
 
@@ -167,6 +179,9 @@ export function CinnyRoomView() {
   const [pinAnchor, setPinAnchor] = useState<RectCords>();
   const [emojiAnchor, setEmojiAnchor] = useState<RectCords>();
   const [pollAnchor, setPollAnchor] = useState<RectCords>();
+  const [attachMenuAnchor, setAttachMenuAnchor] = useState<RectCords>();
+  const plusBtnRef = useRef<HTMLButtonElement | null>(null);
+  const emojiBtnRef = useRef<HTMLButtonElement | null>(null);
   const [mediaTab, setMediaTab] = useState<'stickers' | 'gifs' | 'emojis'>('emojis');
   const [hoveredPickerItem, setHoveredPickerItem] = useState<{
     icon: string;
@@ -215,6 +230,7 @@ export function CinnyRoomView() {
         setPinAnchor(undefined);
         setEmojiAnchor(undefined);
         setPollAnchor(undefined);
+        setAttachMenuAnchor(undefined);
         setMenuAnchor(undefined);
         setViewTopic(false);
         setLightboxImage(null);
@@ -1276,14 +1292,23 @@ export function CinnyRoomView() {
           }}
           style={{
             position: 'relative',
-            marginTop: isCollapsed ? 0 : `${messageSpacing}px`,
-            borderRadius: '8px',
+            marginTop: isCollapsed
+              ? messageLayout === 'bubble'
+                ? '3px'
+                : 0
+              : `${messageSpacing}px`,
+            borderRadius: '10px',
             borderLeft: mentionsCurrentUser ? '3px solid var(--tizi-accent)' : undefined,
-            backgroundColor: isHovered
-              ? 'var(--tizi-bg-hover)'
-              : mentionsCurrentUser
-                ? 'color-mix(in srgb, var(--tizi-accent) 8%, transparent)'
-                : undefined,
+            backgroundColor:
+              messageLayout === 'bubble'
+                ? mentionsCurrentUser
+                  ? 'color-mix(in srgb, var(--tizi-accent) 8%, transparent)'
+                  : 'transparent'
+                : isHovered
+                  ? 'var(--tizi-bg-hover)'
+                  : mentionsCurrentUser
+                    ? 'color-mix(in srgb, var(--tizi-accent) 8%, transparent)'
+                    : undefined,
             transition: 'background-color 100ms ease',
           }}
         >
@@ -1311,14 +1336,122 @@ export function CinnyRoomView() {
             </ModernLayout>
           )}
 
-          {messageLayout === 'bubble' && (
-            <BubbleLayout
-              before={!isCollapsed ? avatarNode : undefined}
-              header={!isCollapsed ? headerNode : undefined}
-            >
-              {bodyNode}
-            </BubbleLayout>
-          )}
+          {messageLayout === 'bubble' && (() => {
+            const isOwnMsg = ev.senderId === currentUser?.userId;
+            return (
+              <div
+                data-testid={isOwnMsg ? 'bubble-outgoing' : 'bubble-incoming'}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-end',
+                  justifyContent: isOwnMsg ? 'flex-end' : 'flex-start',
+                  gap: '10px',
+                  width: '100%',
+                  padding: isMobile ? '0 2px' : '0 6px',
+                }}
+              >
+                {!isOwnMsg && (
+                  <div style={{ width: '36px', flexShrink: 0 }}>
+                    {!isCollapsed ? avatarNode : null}
+                  </div>
+                )}
+
+                <div
+                  style={{
+                    maxWidth: isMobile ? '84%' : 'min(640px, 72%)',
+                    minWidth: '88px',
+                    padding: '9px 13px 7px',
+                    borderRadius: isOwnMsg
+                      ? isCollapsed
+                        ? '16px 6px 6px 16px'
+                        : '18px 18px 4px 18px'
+                      : isCollapsed
+                        ? '6px 16px 16px 6px'
+                        : '18px 18px 18px 4px',
+                    backgroundColor: isOwnMsg
+                      ? 'color-mix(in srgb, var(--tizi-accent) 82%, #1C2032)'
+                      : '#222634',
+                    border: isOwnMsg
+                      ? '1px solid rgba(255,255,255,0.12)'
+                      : '1px solid rgba(255,255,255,0.06)',
+                    color: '#F3F4F6',
+                    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.16)',
+                  }}
+                >
+                  {!isOwnMsg && !isCollapsed && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: '6px',
+                        marginBottom: '3px',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fullUser = users.find((u) => u.userId === ev.senderId);
+                          if (fullUser) setViewingProfileUser(fullUser);
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          margin: 0,
+                          color: '#A5B4FC',
+                          fontWeight: 700,
+                          fontSize: '13px',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {sender.displayName}
+                      </button>
+                      {'pronouns' in sender && Boolean(sender.pronouns) && (
+                        <span style={{ color: '#9CA3AF', fontSize: '11px' }}>
+                          {String(sender.pronouns)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {bodyNode}
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'flex-end',
+                      gap: '5px',
+                      marginTop: '4px',
+                      fontSize: '11px',
+                      color: isOwnMsg ? 'rgba(255,255,255,0.72)' : '#9CA3AF',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    {isPinned && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                        <Icon size="50" src={Icons.Pin} filled />
+                      </span>
+                    )}
+                    {isBookmarked && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                        <Icon size="50" src={Icons.Bookmark} filled />
+                      </span>
+                    )}
+                    {ev.editedAt && !ev.redacted && <span>edited</span>}
+                    <span>{timeHourMinute(ev.timestamp, true)}</span>
+                    {isOwnMsg && (
+                      <Icon
+                        size="50"
+                        src={Icons.CheckTwice}
+                        style={{ color: 'rgba(255,255,255,0.88)' }}
+                      />
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </MessageBase>
       </React.Fragment>
     );
@@ -1568,10 +1701,48 @@ export function CinnyRoomView() {
             <Box
               grow="Yes"
               alignItems="Center"
-              gap="200"
+              gap="100"
               style={{ minWidth: 0 }}
             >
-              {/* Element X RoomHeader Info Wrapper */}
+              {/* Telegram / Signal Mobile Back Button */}
+              {onMobileBack && (
+                <button
+                  type="button"
+                  data-testid="mobile-back-btn"
+                  aria-label="Back to Chats"
+                  onClick={onMobileBack}
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    backgroundColor: 'transparent',
+                    color: '#FFFFFF',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 12H5" />
+                    <path d="M12 19l-7-7 7-7" />
+                  </svg>
+                </button>
+              )}
+
+              {/* RoomHeader Info Wrapper (click opens Room Info / Members Sheet) */}
               <Box
                 alignItems="Center"
                 gap="200"
@@ -1583,22 +1754,11 @@ export function CinnyRoomView() {
                 }}
                 onClick={() => setShowMembersDrawer((v) => !v)}
               >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    color: '#9CA3AF',
-                    fontSize: '14px',
-                    fontWeight: 600,
-                    marginRight: '2px',
-                  }}
-                >
-                  ‹
-                </span>
                 {currentRoom.isDirect || currentRoom.avatarUrl ? (
                   <div
                     style={{
-                      width: '28px',
-                      height: '28px',
+                      width: '32px',
+                      height: '32px',
                       borderRadius: '50%',
                       overflow: 'hidden',
                       flexShrink: 0,
@@ -1608,7 +1768,7 @@ export function CinnyRoomView() {
                       backgroundColor: 'var(--tizi-accent)',
                       color: '#FFFFFF',
                       fontWeight: 700,
-                      fontSize: '11px',
+                      fontSize: '11.5px',
                     }}
                   >
                     {currentRoom.avatarUrl ? (
@@ -1631,12 +1791,16 @@ export function CinnyRoomView() {
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      color: '#FFFFFF',
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: '9px',
+                      backgroundColor: 'rgba(114, 137, 218, 0.14)',
+                      color: '#A5B4FC',
                       flexShrink: 0,
                     }}
                   >
                     <Icon
-                      size="200"
+                      size="100"
                       src={currentRoom.joinRule === 'invite' ? Icons.Lock : Icons.Hash}
                     />
                   </span>
@@ -1650,16 +1814,15 @@ export function CinnyRoomView() {
                       color: '#FFFFFF',
                       fontWeight: 800,
                       fontSize: '15.5px',
+                      letterSpacing: '-0.02em',
                       flexShrink: 0,
                     }}
                   >
                     {currentRoom.isDirect
                       ? currentRoom.name
-                      : currentRoom.name.startsWith('/')
-                      ? currentRoom.name
-                      : `/${currentRoom.name}`}
+                      : currentRoom.name.replace(/^\//, '')}
                   </Text>
-                  {currentRoom.topic && (
+                  {currentRoom.topic && !isMobile && (
                     <>
                       <span
                         aria-hidden="true"
@@ -2120,17 +2283,21 @@ export function CinnyRoomView() {
           style={{
             position: 'relative',
             minHeight: 0,
-            backgroundColor: 'var(--tizi-bg-canvas)',
+            backgroundColor: '#15171F',
+            backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 0)',
+            backgroundSize: '22px 22px',
             color: 'var(--tizi-text-primary)',
           }}
         >
           <Scroll variant="Surface" size="300" visibility="Hover" hideTrack>
             <Box
               direction="Column"
-              justifyContent="End"
+              justifyContent={roomEvents.length === 0 ? 'Center' : 'End'}
               style={{
                 minHeight: '100%',
-                padding: `${config.space.S400} ${config.space.S400} ${config.space.S200}`,
+                padding: isMobile
+                  ? `${config.space.S300} 10px ${config.space.S200}`
+                  : `${config.space.S400} ${config.space.S400} ${config.space.S200}`,
               }}
             >
               {/* Custom Uploaded Room Banner Image Only */}
@@ -2153,27 +2320,36 @@ export function CinnyRoomView() {
                 </Box>
               )}
 
-              {/* Stoat Chat Clean Channel Welcome Header */}
-              <Box
-                direction="Column"
-                gap="200"
-                style={{
-                  padding: `${config.space.S300} 0 ${config.space.S300}`,
-                }}
-              >
-                <Box alignItems="Center" gap="300">
+              {/* First Watch: Centered Telegram / Signal Welcome Card when channel has no messages yet */}
+              {roomEvents.length === 0 ? (
+                <div
+                  data-testid="empty-channel-welcome-card"
+                  style={{
+                    width: '100%',
+                    maxWidth: '460px',
+                    margin: '24px auto',
+                    padding: isMobile ? '22px 18px' : '28px 26px',
+                    borderRadius: '20px',
+                    backgroundColor: '#1E212B',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    textAlign: 'center',
+                    gap: '14px',
+                  }}
+                >
                   <div
                     style={{
-                      width: 56,
-                      height: 56,
-                      borderRadius: '16px',
+                      width: 64,
+                      height: 64,
+                      borderRadius: '20px',
                       backgroundColor: 'var(--tizi-accent-soft)',
-                      border: '1px solid var(--tizi-border-subtle)',
+                      border: '1px solid rgba(114, 137, 218, 0.3)',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       color: 'var(--tizi-accent)',
-                      flexShrink: 0,
                       overflow: 'hidden',
                     }}
                   >
@@ -2184,150 +2360,355 @@ export function CinnyRoomView() {
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                       />
                     ) : currentRoom.isDirect ? (
-                      <span style={{ fontWeight: 800, fontSize: '18px' }}>
+                      <span style={{ fontWeight: 800, fontSize: '20px' }}>
                         {nameInitials(currentRoom.name)}
                       </span>
                     ) : (
-                      <Icon size="400" src={Icons.Hash} />
+                      <Icon size="500" src={Icons.Hash} />
                     )}
                   </div>
 
-                  <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
-                    <Text
-                      size="H3"
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <h2
                       style={{
-                        color: 'var(--tizi-text-primary)',
+                        margin: 0,
+                        color: '#FFFFFF',
                         fontWeight: 800,
-                        fontSize: '22px',
+                        fontSize: '21px',
                         letterSpacing: '-0.02em',
                       }}
                     >
                       {currentRoom.isDirect
                         ? currentRoom.name
-                        : `Welcome to #${currentRoom.name}!`}
-                    </Text>
-                    <Text
-                      size="T300"
-                      style={{ color: 'var(--tizi-text-muted)', fontSize: '13.5px' }}
+                        : `Welcome to #${currentRoom.name}`}
+                    </h2>
+                    <p
+                      style={{
+                        margin: 0,
+                        color: '#A1A7B5',
+                        fontSize: '13.5px',
+                        lineHeight: 1.5,
+                      }}
                     >
                       {currentRoom.topic ||
-                        `This is the start of the ${
+                        `Start the conversation in ${
                           currentRoom.isDirect ? currentRoom.name : `#${currentRoom.name}`
-                        } channel.`}
-                      {historySyncStatus ? ` · ${historySyncStatus}` : ''}
-                    </Text>
-                  </Box>
-                </Box>
+                        }. Use the + button below for polls, files, stickers, GIFs, mentions, or voice notes.`}
+                    </p>
+                  </div>
 
-                {/* Subtle Inline Channel Actions */}
-                <Box alignItems="Center" wrap="Wrap" gap="200">
-                  <button
-                    type="button"
-                    onClick={() => setIsRoomSettingsOpen(true)}
+                  <div
                     style={{
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: '6px',
-                      padding: '5px 10px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--tizi-border-subtle)',
-                      backgroundColor: 'var(--tizi-bg-elevated)',
-                      color: 'var(--tizi-text-secondary)',
+                      gap: '7px',
+                      padding: '6px 12px',
+                      borderRadius: '10px',
+                      backgroundColor: 'rgba(114, 137, 218, 0.12)',
+                      color: '#B8C5F2',
                       fontSize: '12px',
                       fontWeight: 600,
-                      cursor: 'pointer',
                     }}
                   >
-                    <Icon size="50" src={Icons.Setting} />
-                    <span>Edit Channel</span>
-                  </button>
+                    <Icon size="50" src={Icons.ShieldLock} />
+                    <span>End-to-end encrypted with AES-256-GCM</span>
+                  </div>
 
-                  {!showMembersDrawer && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: '8px',
+                      width: '100%',
+                      marginTop: '4px',
+                    }}
+                  >
                     <button
                       type="button"
-                      onClick={() => setShowMembersDrawer(true)}
+                      onClick={() => fileInputRef.current?.click()}
                       style={{
-                        display: 'inline-flex',
+                        display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
-                        padding: '5px 10px',
-                        borderRadius: '7px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
-                        color: 'var(--tizi-text-secondary)',
-                        fontSize: '12px',
+                        justifyContent: 'center',
+                        gap: '7px',
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        backgroundColor: '#262A36',
+                        color: '#F3F4F6',
+                        fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
                       }}
                     >
-                      <Icon size="50" src={Icons.User} />
-                      <span>Members ({users.length})</span>
+                      <Icon size="100" src={Icons.File} />
+                      <span>Attach File</span>
                     </button>
-                  )}
 
-                  <button
-                    type="button"
-                    data-testid="load-older-messages-btn"
-                    disabled={loadingOlderHistory}
-                    onClick={async () => {
-                      if (!currentRoom) return;
-                      setLoadingOlderHistory(true);
-                      try {
-                        const { loadedCount } = await loadOlderRoomMessages(currentRoom.roomId);
-                        setHistorySyncStatus(
-                          loadedCount > 0
-                            ? `Loaded ${loadedCount} older messages`
-                            : 'Start of history'
-                        );
-                      } finally {
-                        setLoadingOlderHistory(false);
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rect = plusBtnRef.current?.getBoundingClientRect();
+                        if (rect) {
+                          setAttachMenuAnchor(undefined);
+                          setEmojiAnchor(undefined);
+                          setPollAnchor(rect);
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px',
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        backgroundColor: '#262A36',
+                        color: '#F3F4F6',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Icon size="100" src={Icons.Sort} />
+                      <span>Create Poll</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        joinOrUpdateRoomCall(currentRoom.roomId, {
+                          muted: false,
+                          deafened: false,
+                          cameraOn: false,
+                          screenSharing: false,
+                        })
                       }
-                    }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px',
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        backgroundColor: '#262A36',
+                        color: '#F3F4F6',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Icon size="100" src={Icons.Phone} />
+                      <span>Voice Call</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setIsRoomSettingsOpen(true)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '7px',
+                        height: '38px',
+                        padding: '0 12px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        backgroundColor: '#262A36',
+                        color: '#F3F4F6',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <Icon size="100" src={Icons.Setting} />
+                      <span>Settings</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Compact Top-of-History Header when messages exist */}
+                  <Box
+                    direction="Column"
+                    gap="200"
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '5px',
-                      padding: '5px 10px',
-                      borderRadius: '7px',
-                      border: '1px solid transparent',
-                      backgroundColor: 'transparent',
-                      color: 'var(--tizi-text-muted)',
-                      fontSize: '12px',
-                      fontWeight: 500,
-                      cursor: loadingOlderHistory ? 'wait' : 'pointer',
+                      padding: `${config.space.S300} 0 ${config.space.S300}`,
                     }}
                   >
-                    <span>
-                      {loadingOlderHistory
-                        ? 'Loading...'
-                        : roomHasMoreHistory[currentRoom.roomId]
-                        ? 'Load older messages'
-                        : 'History synced'}
-                    </span>
-                  </button>
-                </Box>
-              </Box>
+                    <Box alignItems="Center" gap="300">
+                      <div
+                        style={{
+                          width: 52,
+                          height: 52,
+                          borderRadius: '16px',
+                          backgroundColor: 'var(--tizi-accent-soft)',
+                          border: '1px solid var(--tizi-border-subtle)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: 'var(--tizi-accent)',
+                          flexShrink: 0,
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {currentRoom.avatarUrl ? (
+                          <img
+                            src={currentRoom.avatarUrl}
+                            alt={currentRoom.name}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          />
+                        ) : currentRoom.isDirect ? (
+                          <span style={{ fontWeight: 800, fontSize: '18px' }}>
+                            {nameInitials(currentRoom.name)}
+                          </span>
+                        ) : (
+                          <Icon size="400" src={Icons.Hash} />
+                        )}
+                      </div>
 
-              <Line variant="Surface" size="300" />
+                      <Box direction="Column" gap="100" style={{ minWidth: 0 }}>
+                        <Text
+                          size="H3"
+                          style={{
+                            color: 'var(--tizi-text-primary)',
+                            fontWeight: 800,
+                            fontSize: '20px',
+                            letterSpacing: '-0.02em',
+                          }}
+                        >
+                          {currentRoom.isDirect
+                            ? currentRoom.name
+                            : `Welcome to #${currentRoom.name}`}
+                        </Text>
+                        <Text
+                          size="T300"
+                          style={{ color: 'var(--tizi-text-muted)', fontSize: '13px' }}
+                        >
+                          {currentRoom.topic ||
+                            `This is the start of the ${
+                              currentRoom.isDirect ? currentRoom.name : `#${currentRoom.name}`
+                            } channel.`}
+                          {historySyncStatus ? ` · ${historySyncStatus}` : ''}
+                        </Text>
+                      </Box>
+                    </Box>
 
-              {/* Messages List */}
-              <Box
-                direction="Column"
-                gap="100"
-                style={{ paddingTop: config.space.S300, paddingBottom: config.space.S200 }}
-              >
-                {roomEvents.map((ev, index) => renderMessageItem(ev, index))}
-              </Box>
+                    <Box alignItems="Center" wrap="Wrap" gap="200">
+                      <button
+                        type="button"
+                        onClick={() => setIsRoomSettingsOpen(true)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '5px 10px',
+                          borderRadius: '7px',
+                          border: '1px solid var(--tizi-border-subtle)',
+                          backgroundColor: 'var(--tizi-bg-elevated)',
+                          color: 'var(--tizi-text-secondary)',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Icon size="50" src={Icons.Setting} />
+                        <span>Edit Channel</span>
+                      </button>
+
+                      {!showMembersDrawer && (
+                        <button
+                          type="button"
+                          onClick={() => setShowMembersDrawer(true)}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '5px 10px',
+                            borderRadius: '7px',
+                            border: '1px solid var(--tizi-border-subtle)',
+                            backgroundColor: 'var(--tizi-bg-elevated)',
+                            color: 'var(--tizi-text-secondary)',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <Icon size="50" src={Icons.User} />
+                          <span>Members ({users.length})</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        data-testid="load-older-messages-btn"
+                        disabled={loadingOlderHistory}
+                        onClick={async () => {
+                          if (!currentRoom) return;
+                          setLoadingOlderHistory(true);
+                          try {
+                            const { loadedCount } = await loadOlderRoomMessages(currentRoom.roomId);
+                            setHistorySyncStatus(
+                              loadedCount > 0
+                                ? `Loaded ${loadedCount} older messages`
+                                : 'Start of history'
+                            );
+                          } finally {
+                            setLoadingOlderHistory(false);
+                          }
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '5px 10px',
+                          borderRadius: '7px',
+                          border: '1px solid transparent',
+                          backgroundColor: 'transparent',
+                          color: 'var(--tizi-text-muted)',
+                          fontSize: '12px',
+                          fontWeight: 500,
+                          cursor: loadingOlderHistory ? 'wait' : 'pointer',
+                        }}
+                      >
+                        <span>
+                          {loadingOlderHistory
+                            ? 'Loading...'
+                            : roomHasMoreHistory[currentRoom.roomId]
+                            ? 'Load older messages'
+                            : 'History synced'}
+                        </span>
+                      </button>
+                    </Box>
+                  </Box>
+
+                  <Line variant="Surface" size="300" />
+
+                  {/* Messages List */}
+                  <Box
+                    direction="Column"
+                    gap="100"
+                    style={{ paddingTop: config.space.S300, paddingBottom: config.space.S200 }}
+                  >
+                    {roomEvents.map((ev, index) => renderMessageItem(ev, index))}
+                  </Box>
+                </>
+              )}
 
               <div ref={scrollBottomRef} />
             </Box>
           </Scroll>
         </Box>
 
-        {/* Single-Surface Theme-Reactive Chat Composer */}
+        {/* Clean Telegram / Signal Chat Composer */}
         <div
           style={{
-            padding: '0 16px 16px 16px',
+            padding: isMobile ? '4px 10px 10px 10px' : '0 16px 16px 16px',
             flexShrink: 0,
             backgroundColor: 'var(--tizi-bg-canvas)',
           }}
@@ -2586,18 +2967,21 @@ export function CinnyRoomView() {
             </Box>
           )}
 
-          {/* Stoat Chat Dark Rounded-Pill Message Bar (matches image_49d92928.png) */}
+          {/* Elevated Telegram / Signal Rounded Composer Bar */}
           <div
+            className="tizi-composer-shell"
             style={{
-              borderRadius: replyingToEvent || editingEvent || showToolbar ? '16px' : '999px',
-              backgroundColor: '#131419',
+              borderRadius: replyingToEvent || editingEvent || showToolbar ? '18px' : '26px',
+              backgroundColor: '#1E212B',
               border: `1px solid ${
                 isComposerFocused
-                  ? 'rgba(255,255,255,0.14)'
-                  : 'rgba(255,255,255,0.04)'
+                  ? 'rgba(114, 137, 218, 0.55)'
+                  : 'rgba(255,255,255,0.09)'
               }`,
-              boxShadow: '0 4px 18px rgba(0, 0, 0, 0.28)',
-              transition: 'border-color 140ms ease, background-color 180ms ease',
+              boxShadow: isComposerFocused
+                ? '0 6px 24px rgba(0, 0, 0, 0.34)'
+                : '0 4px 18px rgba(0, 0, 0, 0.24)',
+              transition: 'border-color 140ms ease, background-color 180ms ease, box-shadow 140ms ease',
               overflow: 'hidden',
             }}
           >
@@ -2793,42 +3177,8 @@ export function CinnyRoomView() {
                   width: '100%',
                 }}
               >
-                {/* Left Frameless Action Cluster (+ Upload & Poll) */}
+                {/* Left Unified "+" Attachment & Tools Menu + Always-Mounted Poll Creator */}
                 <Box alignItems="Center" gap="100" shrink="No">
-                  <TooltipProvider
-                    position="Top"
-                    tooltip={
-                      <Tooltip>
-                        <Text>Upload File, Image, Audio or Video</Text>
-                      </Tooltip>
-                    }
-                  >
-                    {(triggerRef) => (
-                      <button
-                        type="button"
-                        ref={triggerRef}
-                        aria-label="Attach File"
-                        onClick={() => fileInputRef.current?.click()}
-                        style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: '50%',
-                          border: 'none',
-                          backgroundColor: 'var(--tizi-bg-chip)',
-                          color: 'var(--tizi-text-primary)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: 0,
-                        }}
-                      >
-                        <Icon size="100" src={Icons.Plus} />
-                      </button>
-                    )}
-                  </TooltipProvider>
-
-                  {/* Create Poll PopOut */}
                   <PopOut
                     anchor={pollAnchor}
                     position="Top"
@@ -2839,6 +3189,7 @@ export function CinnyRoomView() {
                         onClick={(e: any) => e.stopPropagation()}
                         style={{
                           width: toRem(340),
+                          maxWidth: '92vw',
                           padding: config.space.S300,
                         }}
                       >
@@ -2933,45 +3284,235 @@ export function CinnyRoomView() {
                       </Menu>
                     }
                   >
-                    <TooltipProvider
+                    <PopOut
+                      anchor={attachMenuAnchor}
                       position="Top"
-                      tooltip={
-                        <Tooltip>
-                          <Text>Create Poll</Text>
-                        </Tooltip>
-                      }
-                    >
-                      {(triggerRef) => (
-                        <button
-                          type="button"
-                          ref={triggerRef}
-                          aria-label="Create Poll"
-                          aria-pressed={!!pollAnchor}
-                          onClick={(e: any) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            setEmojiAnchor(undefined);
-                            setPinAnchor(undefined);
-                            setMenuAnchor(undefined);
-                            setPollAnchor((cur) => (cur ? undefined : rect));
-                          }}
+                      align="Start"
+                      onClick={() => setAttachMenuAnchor(undefined)}
+                      content={
+                        <Menu
+                          data-testid="composer-plus-menu"
+                          onClick={(e: any) => e.stopPropagation()}
                           style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: '6px',
-                            border: 'none',
-                            backgroundColor: 'transparent',
-                            color: '#B5BAC1',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            padding: 0,
+                            width: toRem(264),
+                            maxWidth: '90vw',
+                            padding: '8px',
+                            borderRadius: '14px',
+                            backgroundColor: '#1E212B',
+                            border: '1px solid rgba(255,255,255,0.10)',
+                            boxShadow: '0 14px 36px rgba(0, 0, 0, 0.45)',
                           }}
                         >
-                          <Icon size="100" src={Icons.Sort} />
-                        </button>
-                      )}
-                    </TooltipProvider>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                            {[
+                              {
+                                id: 'upload',
+                                label: 'Photo, Video or File',
+                                subtitle: 'Upload & encrypt media',
+                                accent: '#7289DA',
+                                iconNode: <Icon size="100" src={Icons.File} />,
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  fileInputRef.current?.click();
+                                },
+                              },
+                              {
+                                id: 'poll',
+                                label: 'Create Poll',
+                                subtitle: 'Ask channel to vote',
+                                accent: '#22C55E',
+                                iconNode: <Icon size="100" src={Icons.Sort} />,
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  const rect = plusBtnRef.current?.getBoundingClientRect();
+                                  if (rect) {
+                                    setEmojiAnchor(undefined);
+                                    setPinAnchor(undefined);
+                                    setMenuAnchor(undefined);
+                                    setPollAnchor(rect);
+                                  }
+                                },
+                              },
+                              {
+                                id: 'mention',
+                                label: 'Mention Member (@)',
+                                subtitle: 'Tag someone in channel',
+                                accent: '#A855F7',
+                                iconNode: (
+                                  <span style={{ fontWeight: 800, fontSize: '14px' }}>@</span>
+                                ),
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  setComposerText((prev) => {
+                                    if (prev.endsWith('@')) return prev;
+                                    const needsSpace = prev.length > 0 && !prev.endsWith(' ');
+                                    return `${prev}${needsSpace ? ' ' : ''}@`;
+                                  });
+                                  setTimeout(() => messageInputRef.current?.focus(), 0);
+                                },
+                              },
+                              {
+                                id: 'formatting',
+                                label: showToolbar ? 'Hide Formatting (Aa)' : 'Text Formatting (Aa)',
+                                subtitle: 'Bold, code, spoiler bar',
+                                accent: '#F59E0B',
+                                iconNode: <Icon size="100" src={Icons.Alphabet} />,
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  setShowToolbar((v) => !v);
+                                },
+                              },
+                              {
+                                id: 'stickers',
+                                label: 'Stickers',
+                                subtitle: 'Browse sticker packs',
+                                accent: '#EC4899',
+                                iconNode: <Icon size="100" src={Icons.Photo} />,
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  const rect =
+                                    emojiBtnRef.current?.getBoundingClientRect() ||
+                                    plusBtnRef.current?.getBoundingClientRect();
+                                  if (rect) {
+                                    setPollAnchor(undefined);
+                                    setMediaTab('stickers');
+                                    setEmojiAnchor(rect);
+                                  }
+                                },
+                              },
+                              {
+                                id: 'gifs',
+                                label: 'GIFs',
+                                subtitle: 'Send animated GIFs',
+                                accent: '#38BDF8',
+                                iconNode: (
+                                  <span style={{ fontWeight: 800, fontSize: '10px' }}>GIF</span>
+                                ),
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  const rect =
+                                    emojiBtnRef.current?.getBoundingClientRect() ||
+                                    plusBtnRef.current?.getBoundingClientRect();
+                                  if (rect) {
+                                    setPollAnchor(undefined);
+                                    setMediaTab('gifs');
+                                    setEmojiAnchor(rect);
+                                  }
+                                },
+                              },
+                              {
+                                id: 'voice',
+                                label: 'Voice Note',
+                                subtitle: 'Record audio message',
+                                accent: '#EF4444',
+                                iconNode: <Icon size="100" src={Icons.Mic} />,
+                                action: () => {
+                                  setAttachMenuAnchor(undefined);
+                                  startVoiceRecording();
+                                },
+                              },
+                            ].map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                data-testid={`plus-menu-${item.id}`}
+                                onClick={item.action}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '10px',
+                                  width: '100%',
+                                  padding: '8px 10px',
+                                  borderRadius: '10px',
+                                  border: 'none',
+                                  backgroundColor: 'transparent',
+                                  color: '#F3F4F6',
+                                  textAlign: 'left',
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: '32px',
+                                    height: '32px',
+                                    borderRadius: '9px',
+                                    backgroundColor: `${item.accent}22`,
+                                    color: item.accent,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    flexShrink: 0,
+                                  }}
+                                >
+                                  {item.iconNode}
+                                </span>
+                                <span
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      fontSize: '13.5px',
+                                      fontWeight: 600,
+                                      lineHeight: 1.25,
+                                    }}
+                                  >
+                                    {item.label}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '11.5px',
+                                      color: '#9CA3AF',
+                                      lineHeight: 1.25,
+                                    }}
+                                  >
+                                    {item.subtitle}
+                                  </span>
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </Menu>
+                      }
+                    >
+                      <button
+                        type="button"
+                        ref={plusBtnRef}
+                        data-testid="composer-plus-btn"
+                        aria-label="Attachments and Tools"
+                        aria-expanded={!!attachMenuAnchor}
+                        onClick={(e: any) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setEmojiAnchor(undefined);
+                          setPinAnchor(undefined);
+                          setMenuAnchor(undefined);
+                          setPollAnchor(undefined);
+                          setAttachMenuAnchor((cur) => (cur ? undefined : rect));
+                        }}
+                        style={{
+                          width: 34,
+                          height: 34,
+                          borderRadius: '50%',
+                          border: 'none',
+                          backgroundColor: attachMenuAnchor
+                            ? 'var(--tizi-accent)'
+                            : 'var(--tizi-bg-chip)',
+                          color: attachMenuAnchor ? '#FFFFFF' : 'var(--tizi-text-primary)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          padding: 0,
+                          transition: 'transform 160ms ease, background-color 140ms ease',
+                          transform: attachMenuAnchor ? 'rotate(45deg)' : 'none',
+                        }}
+                      >
+                        <Icon size="100" src={Icons.Plus} />
+                      </button>
+                    </PopOut>
                   </PopOut>
                 </Box>
 
@@ -3169,7 +3710,7 @@ export function CinnyRoomView() {
                               ? 'Your current role does not allow sending messages'
                               : currentRoom.isDirect
                               ? `Message @${currentRoom.name}`
-                              : `Message /${currentRoom.name.replace(/^\//, '')}`
+                              : `Message #${currentRoom.name.replace(/^\//, '')}`
                           }
                           aria-label={`Message #${currentRoom.name}`}
                           style={{
@@ -3200,58 +3741,9 @@ export function CinnyRoomView() {
                   </Box>
                 )}
 
-                {/* Right Frameless Inline Cluster (@Mention, GIF, Sticker, Emoji, Formatting, Voice, Send) */}
+                {/* Clean Telegram / Signal Right Action Cluster (Emoji, Mic, Send; all other tools live in + menu) */}
                 <Box alignItems="Center" gap="100" shrink="No">
-                  <TooltipProvider
-                    position="Top"
-                    tooltip={
-                      <Tooltip>
-                        <Text>Tag / Mention a Member (@)</Text>
-                      </Tooltip>
-                    }
-                  >
-                    {(triggerRef) => (
-                      <button
-                        type="button"
-                        ref={triggerRef}
-                        data-testid="composer-mention-btn"
-                        aria-label="Mention Member"
-                        onClick={() => {
-                          setComposerText((prev) => {
-                            if (prev.endsWith('@')) return prev;
-                            const needsSpace = prev.length > 0 && !prev.endsWith(' ');
-                            return `${prev}${needsSpace ? ' ' : ''}@`;
-                          });
-                          setTimeout(() => messageInputRef.current?.focus(), 0);
-                        }}
-                        style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor:
-                            mentionSuggestions.length > 0
-                              ? 'var(--tizi-accent-soft)'
-                              : 'transparent',
-                          color:
-                            mentionSuggestions.length > 0
-                              ? 'var(--tizi-accent)'
-                              : 'var(--tizi-text-secondary)',
-                          fontWeight: 800,
-                          fontSize: '14px',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: 0,
-                        }}
-                      >
-                        @
-                      </button>
-                    )}
-                  </TooltipProvider>
-
-                  {!isRecordingVoice && (
+                  {!isRecordingVoice && (!isMobile || !composerText.trim()) && (
                     <TooltipProvider
                       position="Top"
                       tooltip={
@@ -3267,9 +3759,9 @@ export function CinnyRoomView() {
                           aria-label="Record Voice Message"
                           onClick={startVoiceRecording}
                           style={{
-                            width: 30,
-                            height: 30,
-                            borderRadius: '6px',
+                            width: 34,
+                            height: 34,
+                            borderRadius: '50%',
                             border: 'none',
                             backgroundColor: 'transparent',
                             color: 'var(--tizi-text-secondary)',
@@ -3285,115 +3777,6 @@ export function CinnyRoomView() {
                       )}
                     </TooltipProvider>
                   )}
-
-                  <TooltipProvider
-                    position="Top"
-                    tooltip={
-                      <Tooltip>
-                        <Text>Markdown Formatting</Text>
-                      </Tooltip>
-                    }
-                  >
-                    {(triggerRef) => (
-                      <button
-                        type="button"
-                        ref={triggerRef}
-                        aria-pressed={showToolbar}
-                        aria-label="Formatting"
-                        onClick={() => setShowToolbar((v) => !v)}
-                        style={{
-                          width: 30,
-                          height: 30,
-                          borderRadius: '6px',
-                          border: 'none',
-                          backgroundColor: showToolbar
-                            ? 'var(--tizi-accent-soft)'
-                            : 'transparent',
-                          color: showToolbar
-                            ? 'var(--tizi-accent)'
-                            : 'var(--tizi-text-secondary)',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: 0,
-                        }}
-                      >
-                        <Icon size="100" src={Icons.Alphabet} />
-                      </button>
-                    )}
-                  </TooltipProvider>
-
-                  {/* Quick GIF Button */}
-                  <button
-                    type="button"
-                    aria-label="Open GIF Picker"
-                    onClick={(e: any) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setPinAnchor(undefined);
-                      setMenuAnchor(undefined);
-                      setPollAnchor(undefined);
-                      setMediaTab('gifs');
-                      setEmojiAnchor((cur) => (cur && mediaTab === 'gifs' ? undefined : rect));
-                    }}
-                    style={{
-                      height: 24,
-                      padding: '0 6px',
-                      borderRadius: '5px',
-                      border: 'none',
-                      backgroundColor:
-                        emojiAnchor && mediaTab === 'gifs'
-                          ? 'var(--tizi-accent)'
-                          : 'var(--tizi-bg-chip)',
-                      color:
-                        emojiAnchor && mediaTab === 'gifs'
-                          ? '#FFFFFF'
-                          : 'var(--tizi-text-primary)',
-                      fontSize: '11px',
-                      fontWeight: 800,
-                      letterSpacing: '0.02em',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    GIF
-                  </button>
-
-                  {/* Quick Sticker Button */}
-                  <button
-                    type="button"
-                    aria-label="Open Sticker Picker"
-                    onClick={(e: any) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      setPinAnchor(undefined);
-                      setMenuAnchor(undefined);
-                      setPollAnchor(undefined);
-                      setMediaTab('stickers');
-                      setEmojiAnchor((cur) =>
-                        cur && mediaTab === 'stickers' ? undefined : rect
-                      );
-                    }}
-                    style={{
-                      width: 30,
-                      height: 30,
-                      borderRadius: '6px',
-                      border: 'none',
-                      backgroundColor: 'transparent',
-                      color:
-                        emojiAnchor && mediaTab === 'stickers'
-                          ? 'var(--tizi-accent)'
-                          : 'var(--tizi-text-secondary)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      padding: 0,
-                    }}
-                  >
-                    <Icon size="100" src={Icons.Photo} />
-                  </button>
 
                   {/* Unified Expression Picker PopOut */}
                   <PopOut
@@ -3941,6 +4324,7 @@ export function CinnyRoomView() {
                   >
                     <button
                       type="button"
+                      ref={emojiBtnRef}
                       aria-label="Open Stickers, GIFs and Emoji Picker"
                       aria-pressed={!!emojiAnchor}
                       onClick={(e: any) => {
@@ -3948,15 +4332,16 @@ export function CinnyRoomView() {
                         setPinAnchor(undefined);
                         setMenuAnchor(undefined);
                         setPollAnchor(undefined);
+                        setAttachMenuAnchor(undefined);
                         setMediaTab('emojis');
                         setEmojiAnchor((cur) =>
                           cur && mediaTab === 'emojis' ? undefined : rect
                         );
                       }}
                       style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '6px',
+                        width: 34,
+                        height: 34,
+                        borderRadius: '50%',
                         border: 'none',
                         backgroundColor: 'transparent',
                         color:
@@ -3974,15 +4359,15 @@ export function CinnyRoomView() {
                     </button>
                   </PopOut>
 
-                  {!isRecordingVoice && (
+                  {!isRecordingVoice && (!isMobile || Boolean(composerText.trim())) && (
                     <button
                       type="submit"
                       aria-label="Send Message"
                       disabled={!composerText.trim()}
                       style={{
-                        width: 30,
-                        height: 30,
-                        borderRadius: '8px',
+                        width: 34,
+                        height: 34,
+                        borderRadius: '50%',
                         border: 'none',
                         backgroundColor: composerText.trim()
                           ? 'var(--tizi-accent)'

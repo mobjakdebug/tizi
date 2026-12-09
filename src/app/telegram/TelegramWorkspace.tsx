@@ -1,0 +1,304 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Shield } from 'lucide-react';
+import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
+import { TiziAdminView } from '../cinny-node/TiziAdminView';
+import { UserProfile } from '../../shared/types';
+import { LeftScreen, TelegramLeftColumn } from './TelegramLeftColumn';
+import { TelegramChatColumn } from './TelegramChatColumn';
+import { TelegramRightColumn } from './TelegramRightColumn';
+import {
+  TelegramCustomPrefs,
+  loadTelegramPrefs,
+  resolveTelegramTheme,
+  saveTelegramPrefs,
+} from './telegramTheme';
+import './telegram.css';
+
+export function TelegramWorkspace() {
+  const {
+    currentUser,
+    effectivePermissions,
+    themeId,
+    accentColor,
+    leftPanelWidth,
+    setLeftPanelWidth,
+    setSelectedRoomId,
+    setSelectedSpaceId,
+    setActiveTab,
+    viewingProfileUser,
+    setViewingProfileUser,
+    startDirectMessage,
+    isSettingsOpen,
+    setIsSettingsOpen,
+  } = useCinnyNode();
+
+  const [tgPrefs, setTgPrefs] = useState<TelegramCustomPrefs>(() => loadTelegramPrefs());
+  const [leftScreen, setLeftScreen] = useState<LeftScreen>('chats');
+  const [activeFolderId, setActiveFolderId] = useState<string>('all');
+  const [showRightColumn, setShowRightColumn] = useState<boolean>(false);
+  const [rightMode, setRightMode] = useState<'room' | 'profile'>('room');
+  const [inspectedUser, setInspectedUser] = useState<UserProfile | null>(null);
+  const [isAdminOpen, setIsAdminOpen] = useState<boolean>(false);
+  const [mobileView, setMobileView] = useState<'list' | 'chat'>('list');
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 900 : false
+  );
+  const [isResizingLeft, setIsResizingLeft] = useState(false);
+
+  const canAccessAdmin = Boolean(
+    currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
+  );
+
+  // Sync window resize for mobile vs desktop 3-column
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 900);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Bridge context's isSettingsOpen -> Telegram Left Column settings screen
+  useEffect(() => {
+    if (isSettingsOpen) {
+      setLeftScreen('settings');
+      setMobileView('list');
+      setIsSettingsOpen(false);
+    }
+  }, [isSettingsOpen, setIsSettingsOpen]);
+
+  // Bridge context's viewingProfileUser -> Telegram Right Column profile screen
+  useEffect(() => {
+    if (viewingProfileUser) {
+      setInspectedUser(viewingProfileUser);
+      setRightMode('profile');
+      setShowRightColumn(true);
+      setViewingProfileUser(null);
+    }
+  }, [viewingProfileUser, setViewingProfileUser]);
+
+  // Resolve and inject unified definable Telegram CSS tokens globally
+  const resolvedTheme = useMemo(
+    () => resolveTelegramTheme(themeId, accentColor),
+    [themeId, accentColor]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--tg-bg-primary', resolvedTheme.bgPrimary);
+    root.style.setProperty('--tg-bg-secondary', resolvedTheme.bgSecondary);
+    root.style.setProperty('--tg-bg-chat', resolvedTheme.bgChat);
+    root.style.setProperty('--tg-bg-hover', resolvedTheme.bgHover);
+    root.style.setProperty('--tg-bg-input', resolvedTheme.bgInput);
+    root.style.setProperty('--tg-bubble-in', resolvedTheme.bgBubbleIn);
+    root.style.setProperty('--tg-bubble-out', resolvedTheme.bgBubbleOut);
+    root.style.setProperty('--tg-text-primary', resolvedTheme.textPrimary);
+    root.style.setProperty('--tg-text-secondary', resolvedTheme.textSecondary);
+    root.style.setProperty('--tg-text-muted', resolvedTheme.textMuted);
+    root.style.setProperty('--tg-text-on-out', resolvedTheme.textOnOut);
+    root.style.setProperty('--tg-text-meta-out', resolvedTheme.textMetaOut);
+    root.style.setProperty('--tg-border', resolvedTheme.border);
+    root.style.setProperty('--tg-border-strong', resolvedTheme.borderStrong);
+    root.style.setProperty('--tg-accent', resolvedTheme.accent);
+    root.style.setProperty('--tg-accent-soft', `${resolvedTheme.accent}24`);
+    root.style.setProperty('--tg-date-pill-bg', resolvedTheme.datePillBg);
+    root.style.setProperty('--tg-date-pill-text', resolvedTheme.datePillText);
+    root.style.setProperty('--tg-pattern-opacity', String(resolvedTheme.patternOpacity));
+    root.style.setProperty('--tg-shadow-float', resolvedTheme.shadowFloat);
+    root.style.setProperty('--tg-shadow-bubble', resolvedTheme.shadowBubble);
+    root.style.setProperty('--tg-bubble-radius', `${tgPrefs.bubbleRadius}px`);
+    root.style.setProperty(
+      '--tg-chat-bg-layer',
+      tgPrefs.wallpaperStyle === 'gradient'
+        ? resolvedTheme.chatGradient
+        : resolvedTheme.bgChat
+    );
+    root.style.setProperty(
+      '--tg-left-width',
+      `${Math.max(290, Math.min(440, leftPanelWidth || 380))}px`
+    );
+
+    // Keep legacy --tizi-* vars synchronized so modals & Admin panel match 100%
+    root.style.setProperty('--tizi-bg-app', resolvedTheme.bgChat);
+    root.style.setProperty('--tizi-bg-rail', resolvedTheme.bgSecondary);
+    root.style.setProperty('--tizi-bg-sidebar', resolvedTheme.bgPrimary);
+    root.style.setProperty('--tizi-bg-canvas', resolvedTheme.bgPrimary);
+    root.style.setProperty('--tizi-bg-elevated', resolvedTheme.bgHover);
+    root.style.setProperty('--tizi-bg-composer', resolvedTheme.bgInput);
+    root.style.setProperty('--tizi-bg-popover', resolvedTheme.bgPrimary);
+    root.style.setProperty('--tizi-text-primary', resolvedTheme.textPrimary);
+    root.style.setProperty('--tizi-text-secondary', resolvedTheme.textSecondary);
+    root.style.setProperty('--tizi-text-muted', resolvedTheme.textMuted);
+    root.style.setProperty('--tizi-border-subtle', resolvedTheme.border);
+    root.style.setProperty('--tizi-border-strong', resolvedTheme.borderStrong);
+    root.style.setProperty('--tizi-accent', resolvedTheme.accent);
+    root.style.setProperty('--tizi-accent-soft', `${resolvedTheme.accent}24`);
+    root.style.setProperty('--tizi-accent-border', `${resolvedTheme.accent}55`);
+  }, [resolvedTheme, tgPrefs, leftPanelWidth]);
+
+  // Smooth drag-resize for Left Column on Desktop
+  const dragStartRef = useRef<{ x: number; w: number } | null>(null);
+  useEffect(() => {
+    if (!isResizingLeft) return;
+    const onMove = (e: MouseEvent) => {
+      if (!dragStartRef.current) return;
+      const delta = e.clientX - dragStartRef.current.x;
+      const next = Math.max(290, Math.min(440, dragStartRef.current.w + delta));
+      setLeftPanelWidth(next);
+    };
+    const onUp = () => {
+      setIsResizingLeft(false);
+      dragStartRef.current = null;
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isResizingLeft, setLeftPanelWidth]);
+
+  const handleUpdateTgPrefs = (next: TelegramCustomPrefs) => {
+    setTgPrefs(next);
+    saveTelegramPrefs(next);
+  };
+
+  const handleSelectRoom = (roomId: string, spaceId?: string, isDirect?: boolean) => {
+    if (spaceId) setSelectedSpaceId(spaceId);
+    setSelectedRoomId(roomId);
+    setActiveTab(isDirect ? 'direct' : 'space');
+    setIsAdminOpen(false);
+    setMobileView('chat');
+    if (rightMode === 'profile') {
+      setRightMode('room');
+    }
+  };
+
+  const handleOpenUserProfile = (user: UserProfile) => {
+    setInspectedUser(user);
+    setRightMode('profile');
+    setShowRightColumn(true);
+  };
+
+  const handleStartDirectFromProfile = (user: UserProfile) => {
+    startDirectMessage(user);
+    setIsAdminOpen(false);
+    setMobileView('chat');
+    if (isMobile) {
+      setShowRightColumn(false);
+    }
+  };
+
+  return (
+    <div
+      className="tg-app-shell"
+      data-testid="tg-app-shell"
+      data-mobile-view={mobileView}
+    >
+      {/* 1. LEFT COLUMN: Chats, Folders, Search, Contacts, Settings, Saved */}
+      <TelegramLeftColumn
+        leftScreen={leftScreen}
+        setLeftScreen={setLeftScreen}
+        activeFolderId={activeFolderId}
+        setActiveFolderId={setActiveFolderId}
+        tgPrefs={tgPrefs}
+        onUpdateTgPrefs={handleUpdateTgPrefs}
+        onSelectRoom={handleSelectRoom}
+        onOpenUserProfile={handleOpenUserProfile}
+        onOpenAdmin={() => {
+          if (canAccessAdmin) {
+            setIsAdminOpen(true);
+            setMobileView('chat');
+          }
+        }}
+        isAdminOpen={isAdminOpen}
+      />
+
+      {/* Desktop Column Resizer */}
+      {!isMobile && (
+        <div
+          className="tizi-resizer-handle"
+          data-dragging={isResizingLeft}
+          style={{ width: 4, marginLeft: -2, marginRight: -2 }}
+          onMouseDown={(e) => {
+            dragStartRef.current = { x: e.clientX, w: leftPanelWidth || 380 };
+            setIsResizingLeft(true);
+          }}
+        />
+      )}
+
+      {/* 2. MIDDLE COLUMN: Chat Canvas OR Admin Governance Panel */}
+      {isAdminOpen && canAccessAdmin ? (
+        <main className="tg-middle-column" style={{ backgroundColor: 'var(--tg-bg-primary)' }}>
+          <header
+            style={{
+              height: 56,
+              padding: '0 14px',
+              borderBottom: '1px solid var(--tg-border)',
+              backgroundColor: 'var(--tg-bg-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              flexShrink: 0,
+            }}
+          >
+            <button
+              type="button"
+              className="tg-icon-btn"
+              aria-label="Back to chats"
+              onClick={() => {
+                setIsAdminOpen(false);
+                if (isMobile) setMobileView('list');
+              }}
+            >
+              <ArrowLeft size={20} />
+            </button>
+            <Shield size={19} style={{ color: 'var(--tg-accent)' }} />
+            <span style={{ fontSize: '16px', fontWeight: 700 }}>Server Administration</span>
+          </header>
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            <TiziAdminView />
+          </div>
+        </main>
+      ) : (
+        <TelegramChatColumn
+          tgPrefs={tgPrefs}
+          isDarkTheme={resolvedTheme.isDark}
+          showRightColumn={showRightColumn}
+          onToggleRightColumn={() => {
+            if (showRightColumn) {
+              setShowRightColumn(false);
+            } else {
+              setRightMode('room');
+              setShowRightColumn(true);
+            }
+          }}
+          onOpenChatInfo={() => {
+            setRightMode('room');
+            setShowRightColumn(true);
+          }}
+          onOpenUserProfile={handleOpenUserProfile}
+          onMobileBack={() => setMobileView('list')}
+          isMobile={isMobile}
+        />
+      )}
+
+      {/* 3. RIGHT COLUMN: Group Info / User Profile */}
+      {showRightColumn && !isAdminOpen && (
+        <TelegramRightColumn
+          mode={rightMode}
+          profileUser={inspectedUser}
+          onBackToRoom={() => setRightMode('room')}
+          onInspectUser={(u) => {
+            setInspectedUser(u);
+            setRightMode('profile');
+          }}
+          onStartDirectChat={handleStartDirectFromProfile}
+          onSelectRoom={(roomId, spaceId, isDirect) => {
+            handleSelectRoom(roomId, spaceId, isDirect);
+            if (isMobile) setShowRightColumn(false);
+          }}
+          onClose={() => setShowRightColumn(false)}
+        />
+      )}
+    </div>
+  );
+}

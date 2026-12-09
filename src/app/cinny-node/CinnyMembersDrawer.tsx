@@ -67,8 +67,6 @@ export function CinnyMembersDrawer() {
     openContextMenu,
     rightDrawerWidth,
     setRightDrawerWidth,
-    deviceKeyBundle,
-    rotateDeviceEcdhKeys,
   } = useCinnyNode();
 
   const [activeTab, setActiveTabState] = useState<RightDrawerTab>('room');
@@ -78,9 +76,16 @@ export function CinnyMembersDrawer() {
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [memberNote, setMemberNote] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
-  const [copiedFp, setCopiedFp] = useState(false);
   const [isResizingRight, setIsResizingRight] = useState(false);
-  const [rotatingEcdh, setRotatingEcdh] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+  );
+
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const currentRoom = useMemo(
     () => rooms.find((r) => r.roomId === selectedRoomId) || rooms[0],
@@ -273,37 +278,53 @@ export function CinnyMembersDrawer() {
       className={classNames(css.MembersDrawer, ContainerColor({ variant: 'Background' }))}
       shrink="No"
       direction="Column"
-      style={{
-        width: toRem(rightDrawerWidth),
-        minWidth: toRem(rightDrawerWidth),
-        maxWidth: toRem(rightDrawerWidth),
-        position: 'relative',
-        backgroundColor: 'var(--tizi-bg-sidebar)',
-        color: 'var(--tizi-text-primary)',
-        borderLeft: '1px solid var(--tizi-border-subtle)',
-        transition: 'background-color 180ms ease, color 180ms ease',
-      }}
+      style={
+        isMobileViewport
+          ? {
+              position: 'fixed',
+              inset: 0,
+              width: '100vw',
+              minWidth: '100vw',
+              maxWidth: '100vw',
+              height: '100%',
+              zIndex: 95,
+              backgroundColor: 'var(--tizi-bg-sidebar)',
+              color: 'var(--tizi-text-primary)',
+            }
+          : {
+              width: toRem(rightDrawerWidth),
+              minWidth: toRem(rightDrawerWidth),
+              maxWidth: toRem(rightDrawerWidth),
+              position: 'relative',
+              backgroundColor: 'var(--tizi-bg-sidebar)',
+              color: 'var(--tizi-text-primary)',
+              borderLeft: '1px solid var(--tizi-border-subtle)',
+              transition: 'background-color 180ms ease, color 180ms ease',
+            }
+      }
     >
-      {/* Left-Edge Resizer Handle */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize right room info menu"
-        data-testid="right-drawer-resizer"
-        data-dragging={isResizingRight ? 'true' : 'false'}
-        className="tizi-resizer-handle"
-        onMouseDown={startRightDrawerResize}
-        onDoubleClick={() => setRightDrawerWidth(300)}
-        title="Drag to resize right menu (double-click to reset)"
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: -2,
-          bottom: 0,
-          width: 6,
-          zIndex: 10,
-        }}
-      />
+      {/* Left-Edge Resizer Handle (desktop only) */}
+      {!isMobileViewport && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize right room info menu"
+          data-testid="right-drawer-resizer"
+          data-dragging={isResizingRight ? 'true' : 'false'}
+          className="tizi-resizer-handle"
+          onMouseDown={startRightDrawerResize}
+          onDoubleClick={() => setRightDrawerWidth(300)}
+          title="Drag to resize right menu (double-click to reset)"
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: -2,
+            bottom: 0,
+            width: 6,
+            zIndex: 10,
+          }}
+        />
+      )}
 
       {/* Stoat-Inspired Right Menu 3-Lens Header */}
       <Header
@@ -734,7 +755,7 @@ export function CinnyMembersDrawer() {
                     background: inspectedMember.bannerUrl
                       ? `url(${inspectedMember.bannerUrl}) center/cover no-repeat`
                       : inspectedMember.bannerGradient ||
-                        'linear-gradient(135deg, #0DBD8B 0%, #0F172A 100%)',
+                        'linear-gradient(135deg, #3B4268 0%, #1E2028 100%)',
                     position: 'relative',
                   }}
                 >
@@ -745,8 +766,7 @@ export function CinnyMembersDrawer() {
                       right: 8,
                       padding: '2px 8px',
                       borderRadius: '6px',
-                      backgroundColor: 'rgba(10, 14, 20, 0.72)',
-                      backdropFilter: 'blur(6px)',
+                      backgroundColor: 'rgba(10, 14, 20, 0.84)',
                       color: '#FFFFFF',
                       fontSize: '10px',
                       fontWeight: 800,
@@ -1159,25 +1179,25 @@ export function CinnyMembersDrawer() {
 
               {roomSubTab === 'overview' && (
                 <>
-                  {/* Channel Header Card */}
+                  {/* Single-Elevation Channel Summary */}
                   <div
                     style={{
-                      padding: '16px',
-                      borderRadius: '14px',
+                      padding: '18px 14px 16px',
+                      borderRadius: '12px',
                       backgroundColor: 'var(--tizi-bg-elevated)',
                       border: '1px solid var(--tizi-border-subtle)',
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
                       textAlign: 'center',
-                      gap: '8px',
+                      gap: '10px',
                     }}
                   >
                     <div
                       style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: '16px',
+                        width: 52,
+                        height: 52,
+                        borderRadius: '14px',
                         overflow: 'hidden',
                         backgroundColor: 'var(--tizi-accent)',
                         color: '#FFFFFF',
@@ -1185,7 +1205,7 @@ export function CinnyMembersDrawer() {
                         alignItems: 'center',
                         justifyContent: 'center',
                         fontWeight: 800,
-                        fontSize: '20px',
+                        fontSize: '18px',
                       }}
                     >
                       {currentRoom.avatarUrl ? (
@@ -1199,53 +1219,50 @@ export function CinnyMembersDrawer() {
                       )}
                     </div>
 
-                    <div>
-                      <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--tizi-text-primary)' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                      <div
+                        style={{
+                          fontSize: '16px',
+                          fontWeight: 800,
+                          color: 'var(--tizi-text-primary)',
+                        }}
+                      >
                         {currentRoom.isDirect ? currentRoom.name : `#${currentRoom.name}`}
                       </div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--tizi-text-muted)', fontFamily: 'monospace' }}>
-                        {currentRoom.alias || `#${currentRoom.name}:tizi.local`}
+                      <div
+                        className="tizi-tabular"
+                        style={{
+                          fontSize: '11.5px',
+                          color: 'var(--tizi-text-muted)',
+                          fontFamily: 'monospace',
+                        }}
+                      >
+                        {currentRoom.alias || `#${currentRoom.name}:tizi.local`} · AES-256-GCM · Gen #
+                        {currentRoom.ratchetGeneration}
                       </div>
                     </div>
 
                     <div
                       style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        padding: '3px 9px',
-                        borderRadius: '999px',
-                        backgroundColor: 'rgba(16, 185, 129, 0.14)',
-                        color: '#10B981',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                      }}
-                    >
-                      <Icon size="50" src={Icons.ShieldLock} />
-                      <span>AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}</span>
-                    </div>
-
-                    <div
-                      style={{
-                        width: '100%',
-                        padding: '8px 10px',
-                        borderRadius: '8px',
-                        backgroundColor: 'var(--tizi-bg-canvas)',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        fontSize: '12px',
+                        fontSize: '12.5px',
+                        lineHeight: 1.5,
                         color: 'var(--tizi-text-secondary)',
+                        maxWidth: '30ch',
                       }}
                     >
                       {currentRoom.topic || 'No channel topic configured.'}
                     </div>
                   </div>
 
-                  {/* Action Buttons */}
+                  {/* Stoat-Style Grouped Action List */}
                   <div
                     style={{
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '6px',
+                      borderRadius: '12px',
+                      backgroundColor: 'var(--tizi-bg-elevated)',
+                      border: '1px solid var(--tizi-border-subtle)',
+                      overflow: 'hidden',
                     }}
                   >
                     <button
@@ -1255,14 +1272,16 @@ export function CinnyMembersDrawer() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
+                        padding: '11px 13px',
+                        border: 'none',
+                        borderBottom: '1px solid var(--tizi-border-subtle)',
+                        backgroundColor: 'transparent',
                         color: 'var(--tizi-text-primary)',
                         fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
+                        width: '100%',
+                        textAlign: 'left',
                       }}
                     >
                       <Box alignItems="Center" gap="200">
@@ -1279,7 +1298,7 @@ export function CinnyMembersDrawer() {
                         <span>Favourite Channel</span>
                       </Box>
                       <span style={{ fontSize: '11px', color: 'var(--tizi-text-muted)' }}>
-                        {currentRoom.isFavorite ? 'Starred ★' : 'Off'}
+                        {currentRoom.isFavorite ? 'Starred' : 'Off'}
                       </span>
                     </button>
 
@@ -1296,19 +1315,21 @@ export function CinnyMembersDrawer() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
+                        padding: '11px 13px',
+                        border: 'none',
+                        borderBottom: '1px solid var(--tizi-border-subtle)',
+                        backgroundColor: 'transparent',
                         color: 'var(--tizi-text-primary)',
                         fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
+                        width: '100%',
+                        textAlign: 'left',
                       }}
                     >
                       <Box alignItems="Center" gap="200">
                         <Icon size="100" src={Icons.Link} />
-                        <span>{copiedLink ? 'Channel Link Copied ✓' : 'Copy Channel Link'}</span>
+                        <span>{copiedLink ? 'Channel Link Copied' : 'Copy Channel Link'}</span>
                       </Box>
                     </button>
 
@@ -1319,14 +1340,16 @@ export function CinnyMembersDrawer() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
+                        padding: '11px 13px',
+                        border: 'none',
+                        borderBottom: '1px solid var(--tizi-border-subtle)',
+                        backgroundColor: 'transparent',
                         color: 'var(--tizi-text-primary)',
                         fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
+                        width: '100%',
+                        textAlign: 'left',
                       }}
                     >
                       <Box alignItems="Center" gap="200">
@@ -1342,14 +1365,16 @@ export function CinnyMembersDrawer() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
+                        padding: '11px 13px',
+                        border: 'none',
+                        borderBottom: '1px solid var(--tizi-border-subtle)',
+                        backgroundColor: 'transparent',
                         color: 'var(--tizi-text-primary)',
                         fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
+                        width: '100%',
+                        textAlign: 'left',
                       }}
                     >
                       <Box alignItems="Center" gap="200">
@@ -1365,14 +1390,15 @@ export function CinnyMembersDrawer() {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        border: '1px solid var(--tizi-border-subtle)',
-                        backgroundColor: 'var(--tizi-bg-elevated)',
+                        padding: '11px 13px',
+                        border: 'none',
+                        backgroundColor: 'transparent',
                         color: 'var(--tizi-text-primary)',
                         fontSize: '12.5px',
                         fontWeight: 600,
                         cursor: 'pointer',
+                        width: '100%',
+                        textAlign: 'left',
                       }}
                     >
                       <Box alignItems="Center" gap="200">
@@ -1540,105 +1566,6 @@ export function CinnyMembersDrawer() {
             </Box>
           )}
         </Scroll>
-
-        {/* Compact Stoat E2EE Device Key Footer */}
-        {deviceKeyBundle && (
-          <div
-            data-testid="drawer-ecdh-key-vault"
-            style={{
-              padding: '10px 12px',
-              borderTop: '1px solid var(--tizi-border-subtle)',
-              backgroundColor: 'var(--tizi-bg-sidebar)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '6px',
-              flexShrink: 0,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: '6px',
-              }}
-            >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  color: 'var(--tizi-text-secondary)',
-                }}
-              >
-                <Icon size="50" src={Icons.ShieldLock} style={{ color: '#10B981' }} />
-                <span>E2EE Device Key</span>
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(deviceKeyBundle.fingerprint).catch(() => {});
-                    setCopiedFp(true);
-                    setTimeout(() => setCopiedFp(false), 1500);
-                  }}
-                  style={{
-                    padding: '3px 7px',
-                    borderRadius: '5px',
-                    border: '1px solid var(--tizi-border-subtle)',
-                    backgroundColor: 'var(--tizi-bg-elevated)',
-                    color: 'var(--tizi-text-secondary)',
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {copiedFp ? 'Copied ✓' : 'Copy'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="rotate-device-ecdh-btn"
-                  disabled={rotatingEcdh}
-                  onClick={async () => {
-                    setRotatingEcdh(true);
-                    try {
-                      await rotateDeviceEcdhKeys();
-                    } finally {
-                      setRotatingEcdh(false);
-                    }
-                  }}
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: '5px',
-                    border: '1px solid var(--tizi-border-subtle)',
-                    backgroundColor: 'var(--tizi-bg-elevated)',
-                    color: 'var(--tizi-text-primary)',
-                    fontSize: '10.5px',
-                    fontWeight: 600,
-                    cursor: rotatingEcdh ? 'wait' : 'pointer',
-                  }}
-                >
-                  {rotatingEcdh ? 'Rotating...' : 'Rotate Key'}
-                </button>
-              </div>
-            </div>
-            <div
-              title={deviceKeyBundle.fingerprint}
-              style={{
-                fontFamily: 'monospace',
-                fontSize: '10px',
-                color: 'var(--tizi-text-muted)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              {deviceKeyBundle.deviceId} · {deviceKeyBundle.fingerprint}
-            </div>
-          </div>
-        )}
       </Box>
     </Box>
   );
