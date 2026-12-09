@@ -795,6 +795,26 @@ async function startServer() {
     const senderUser = db.getPublicUsers().find((u) => u.userId === resolvedSenderId);
 
     if (senderUser) {
+      if (senderUser.banned) {
+        res.status(403).json({ error: 'This account has been banned from the server.' });
+        return;
+      }
+      const isRoomAdmin = senderUser.powerLevel >= 100 || senderUser.roleIds?.includes('role_admin');
+      const parentSpace = room.spaceId
+        ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
+        : undefined;
+      if (
+        !isRoomAdmin &&
+        (room.bannedUserIds?.includes(senderUser.userId) ||
+          parentSpace?.bannedUserIds?.includes(senderUser.userId))
+      ) {
+        res.status(403).json({ error: `You are banned from #${room.name}.` });
+        return;
+      }
+      if (!isRoomAdmin && !room.memberIds.includes(senderUser.userId)) {
+        res.status(403).json({ error: `You are no longer a member of #${room.name}.` });
+        return;
+      }
       const perms = computeEffectivePermissions(
         senderUser.powerLevel,
         senderUser.roleIds || [],
@@ -1071,6 +1091,16 @@ async function startServer() {
       return;
     }
     const isAdmin = Boolean(actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin')));
+    const parentSpace = room.spaceId
+      ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
+      : undefined;
+    if (
+      !isAdmin &&
+      (room.bannedUserIds?.includes(uid) || parentSpace?.bannedUserIds?.includes(uid))
+    ) {
+      res.status(403).json({ error: `You are banned from #${room.name}.` });
+      return;
+    }
     const pol = db.getSecurityPolicy(false);
 
     // If requireJoinApproval is enabled or room is restricted/invite and caller is joining themselves (non-admin)
@@ -1473,6 +1503,16 @@ async function startServer() {
     const isAdmin = Boolean(
       actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin'))
     );
+    const parentSpace = room.spaceId
+      ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
+      : undefined;
+    if (
+      !isAdmin &&
+      (room.bannedUserIds?.includes(uid) || parentSpace?.bannedUserIds?.includes(uid))
+    ) {
+      res.status(403).json({ error: `You are banned from #${room.name}.` });
+      return;
+    }
     const pol = db.getSecurityPolicy(false);
 
     if (
@@ -1967,6 +2007,106 @@ async function startServer() {
     });
     res.json({ ok: true, ...payload });
   });
+
+  // --- Moderation: Kick, Ban, Unban & Re-Add Across Channels, Servers & Global ---
+  const handleModerationRequest = (
+    req: express.Request,
+    res: express.Response,
+    forcedScope?: 'room' | 'space',
+    forcedTargetId?: string
+  ) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const perms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    const canModerate = Boolean(
+      actor.powerLevel >= 100 ||
+        actor.roleIds?.includes('role_admin') ||
+        perms.kickBanMembers ||
+        perms.adminPanel
+    );
+    if (!canModerate) {
+      res.status(403).json({ error: 'Moderator or administrator privileges required' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      targetUserId?: string;
+      userId?: string;
+      scope?: 'room' | 'space' | 'global';
+      targetId?: string;
+      action?: 'kick' | 'ban' | 'unban' | 'add';
+      reason?: string;
+    };
+    const targetUserId = body.targetUserId || body.userId;
+    const scope = forcedScope || body.scope || 'room';
+    const targetId = forcedTargetId || body.targetId;
+    const action = body.action;
+
+    if (!targetUserId || !action || !['kick', 'ban', 'unban', 'add'].includes(action)) {
+      res.status(400).json({ error: 'targetUserId and valid action (kick|ban|unban|add) are required' });
+      return;
+    }
+
+    const result = db.moderateMember({
+      actorUserId: actor.userId,
+      targetUserId,
+      scope,
+      targetId,
+      action,
+      reason: body.reason ? sanitizeTextInput(body.reason, 180) : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Moderation action failed' });
+      return;
+    }
+
+    const payload = {
+      ok: true,
+      user: result.user,
+      room: result.room,
+      space: result.space,
+      verificationLog: result.verificationLog,
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      verificationLogs: db.getVerificationLogs(),
+      dbStatus: db.getStatus(),
+    };
+
+    if (result.user) {
+      broadcast({
+        type: 'user_updated',
+        user: result.user,
+        users: payload.users,
+        verificationLog: result.verificationLog,
+      });
+    }
+    broadcast({
+      type: 'users_updated',
+      users: payload.users,
+      spaces: payload.spaces,
+      rooms: payload.rooms,
+      verificationLogs: payload.verificationLogs,
+      dbStatus: payload.dbStatus,
+    });
+    res.json(payload);
+  };
+
+  app.post('/api/moderation', (req, res) => handleModerationRequest(req, res));
+  app.post('/api/rooms/:roomId/moderate', (req, res) =>
+    handleModerationRequest(req, res, 'room', req.params.roomId)
+  );
+  app.post('/api/spaces/:spaceId/moderate', (req, res) =>
+    handleModerationRequest(req, res, 'space', req.params.spaceId)
+  );
 
   // --- Admin Database Engine Management & Live Migration ---
   app.get('/api/admin/db/status', (req, res) => {

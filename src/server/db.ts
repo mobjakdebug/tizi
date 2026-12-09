@@ -539,6 +539,7 @@ export class TiziDatabase {
           sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
           ratchetGeneration: 1,
           memberIds: [],
+          bannedUserIds: [],
           pinnedEventIds: [],
           unreadCount: 0,
           highlightCount: 0,
@@ -548,27 +549,49 @@ export class TiziDatabase {
     }
 
     // Ensure default #announcements channel does not block Level 0 members unless explicitly restricted above 50
+    // and ensure bannedUserIds arrays exist on all spaces and rooms
+    for (const sp of this.state.spaces) {
+      if (!Array.isArray(sp.bannedUserIds)) sp.bannedUserIds = [];
+    }
     for (const rm of this.state.rooms) {
+      if (!Array.isArray(rm.bannedUserIds)) rm.bannedUserIds = [];
       if (rm.roomId === '!announcements:tizi.local' && rm.minSendPowerLevel === 50) {
         rm.minSendPowerLevel = 0;
       }
     }
 
-    // Ensure all approved, non-banned users belong to the primary server and public channels
+    // Ensure Server Owner and true legacy accounts belong to primary space (respecting bans & isolation)
     const primarySpace = this.state.spaces[0];
+    const ownerId = this.state.users[0]?.userId;
     for (const u of this.state.users) {
       if (u.banned || u.approvalStatus === 'pending' || u.approvalStatus === 'rejected') {
         continue;
       }
-      if (!u.approvalStatus) {
+      const isLegacyUnmigrated = !u.approvalStatus;
+      if (isLegacyUnmigrated) {
         u.approvalStatus = 'approved';
       }
-      if (primarySpace && !primarySpace.memberIds.includes(u.userId)) {
-        primarySpace.memberIds.push(u.userId);
-      }
-      for (const rm of this.state.rooms) {
-        if (!rm.isDirect && rm.joinRule === 'public' && !rm.memberIds.includes(u.userId)) {
-          rm.memberIds.push(u.userId);
+      if (u.userId === ownerId || isLegacyUnmigrated) {
+        if (
+          primarySpace &&
+          !primarySpace.bannedUserIds?.includes(u.userId) &&
+          !primarySpace.memberIds.includes(u.userId)
+        ) {
+          primarySpace.memberIds.push(u.userId);
+        }
+        for (const rm of this.state.rooms) {
+          const parentSpace = rm.spaceId
+            ? this.state.spaces.find((s) => s.spaceId === rm.spaceId)
+            : undefined;
+          if (
+            !rm.isDirect &&
+            rm.joinRule === 'public' &&
+            !rm.bannedUserIds?.includes(u.userId) &&
+            !parentSpace?.bannedUserIds?.includes(u.userId) &&
+            !rm.memberIds.includes(u.userId)
+          ) {
+            rm.memberIds.push(u.userId);
+          }
         }
       }
     }
@@ -2351,22 +2374,30 @@ export class TiziDatabase {
 
   public getSpacesForUser(user: UserProfile | null): SpaceItem[] {
     if (!user) return [];
-    if (user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
+    if (user.banned || user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
       return [];
     }
     const isAdmin = user.powerLevel >= 100 || user.roleIds?.includes('role_admin');
     if (isAdmin) return this.state.spaces;
+    const nonBanned = this.state.spaces.filter(
+      (sp) => !sp.bannedUserIds?.includes(user.userId)
+    );
     const strict = this.state.securityPolicy?.strictRoomIsolation !== false;
-    if (!strict) return this.state.spaces;
-    return this.state.spaces.filter(
+    if (!strict) return nonBanned;
+    return nonBanned.filter(
       (sp) => sp.ownerId === user.userId || sp.memberIds.includes(user.userId)
     );
   }
 
   public getDiscoverableSpacesForUser(user: UserProfile | null): DiscoverableSpaceSummary[] {
-    if (!user) return [];
+    if (!user || user.banned) return [];
     return this.state.spaces
-      .filter((sp) => sp.joinRule !== 'invite' && !sp.memberIds.includes(user.userId))
+      .filter(
+        (sp) =>
+          sp.joinRule !== 'invite' &&
+          !sp.bannedUserIds?.includes(user.userId) &&
+          !sp.memberIds.includes(user.userId)
+      )
       .map((sp) => ({
         spaceId: sp.spaceId,
         name: sp.name,
@@ -2389,7 +2420,7 @@ export class TiziDatabase {
 
   public getRoomsForUser(user: UserProfile | null): RoomItem[] {
     if (!user) return [];
-    if (user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
+    if (user.banned || user.approvalStatus === 'pending' || user.approvalStatus === 'rejected') {
       return [];
     }
     const sorted = this.getRooms();
@@ -2397,22 +2428,30 @@ export class TiziDatabase {
     if (isAdmin) {
       return sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId));
     }
-    const strict = this.state.securityPolicy?.strictRoomIsolation !== false;
-    if (!strict) {
-      return sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId));
-    }
-    return sorted.filter((rm) => rm.memberIds.includes(user.userId));
+    const nonBanned = sorted.filter((rm) => {
+      if (rm.bannedUserIds?.includes(user.userId)) return false;
+      if (rm.spaceId) {
+        const sp = this.state.spaces.find((s) => s.spaceId === rm.spaceId);
+        if (sp?.bannedUserIds?.includes(user.userId)) return false;
+      }
+      return true;
+    });
+    return nonBanned.filter((rm) => rm.memberIds.includes(user.userId));
   }
 
   public getDiscoverableRoomsForUser(user: UserProfile | null): DiscoverableRoomSummary[] {
-    if (!user) return [];
+    if (!user || user.banned) return [];
     return this.getRooms()
-      .filter(
-        (rm) =>
-          !rm.isDirect &&
-          rm.joinRule !== 'invite' &&
-          !rm.memberIds.includes(user.userId)
-      )
+      .filter((rm) => {
+        if (rm.isDirect || rm.joinRule === 'invite') return false;
+        if (rm.memberIds.includes(user.userId)) return false;
+        if (rm.bannedUserIds?.includes(user.userId)) return false;
+        if (rm.spaceId) {
+          const sp = this.state.spaces.find((s) => s.spaceId === rm.spaceId);
+          if (sp?.bannedUserIds?.includes(user.userId)) return false;
+        }
+        return true;
+      })
       .map((rm) => ({
         roomId: rm.roomId,
         spaceId: rm.spaceId,
@@ -2675,6 +2714,7 @@ export class TiziDatabase {
       sessionId: `megolm_${crypto.randomBytes(6).toString('hex')}`,
       ratchetGeneration: 1,
       memberIds,
+      bannedUserIds: [],
       pinnedEventIds: [],
       unreadCount: 0,
       highlightCount: 0,
@@ -2780,9 +2820,151 @@ export class TiziDatabase {
     if (typeof patch.isFavorite === 'boolean') rm.isFavorite = patch.isFavorite;
     if (Array.isArray(patch.pinnedEventIds)) rm.pinnedEventIds = patch.pinnedEventIds;
     if (Array.isArray(patch.memberIds)) rm.memberIds = patch.memberIds;
+    if (Array.isArray(patch.bannedUserIds)) rm.bannedUserIds = patch.bannedUserIds;
 
     this.syncAllSync();
     return rm;
+  }
+
+  public moderateMember(params: {
+    actorUserId: string;
+    targetUserId: string;
+    scope: 'room' | 'space' | 'global';
+    targetId?: string;
+    action: 'kick' | 'ban' | 'unban' | 'add';
+    reason?: string;
+  }): {
+    ok: boolean;
+    error?: string;
+    user?: UserProfile;
+    room?: RoomItem;
+    space?: SpaceItem;
+    verificationLog?: VerificationLog;
+  } {
+    const actor = this.state.users.find((u) => u.userId === params.actorUserId);
+    const target = this.state.users.find((u) => u.userId === params.targetUserId);
+    if (!actor || !target) {
+      return { ok: false, error: 'Target member or moderator not found.' };
+    }
+    if (actor.userId === target.userId) {
+      return { ok: false, error: 'You cannot kick or ban yourself.' };
+    }
+    const isFounder =
+      this.state.users[0]?.userId === target.userId || target.powerLevel >= 100;
+    if (isFounder) {
+      return { ok: false, error: 'The Server Owner cannot be kicked or banned.' };
+    }
+    const actorIsOwner =
+      this.state.users[0]?.userId === actor.userId || actor.powerLevel >= 100;
+    if (!actorIsOwner && target.powerLevel >= actor.powerLevel) {
+      return {
+        ok: false,
+        error: 'You cannot moderate a member with equal or higher power level.',
+      };
+    }
+
+    const reasonSuffix = params.reason?.trim() ? ` (${params.reason.trim()})` : '';
+    let updatedRoom: RoomItem | undefined;
+    let updatedSpace: SpaceItem | undefined;
+    let detailMsg = '';
+
+    if (params.scope === 'room') {
+      const rm = this.state.rooms.find((r) => r.roomId === params.targetId);
+      if (!rm) return { ok: false, error: 'Channel or group not found.' };
+      if (rm.isDirect) {
+        return { ok: false, error: 'Cannot kick or ban inside a 1:1 direct message.' };
+      }
+      if (!Array.isArray(rm.bannedUserIds)) rm.bannedUserIds = [];
+
+      if (params.action === 'kick') {
+        rm.memberIds = rm.memberIds.filter((id) => id !== target.userId);
+        detailMsg = `Kicked @${target.username} from #${rm.name}${reasonSuffix}`;
+      } else if (params.action === 'ban') {
+        rm.memberIds = rm.memberIds.filter((id) => id !== target.userId);
+        if (!rm.bannedUserIds.includes(target.userId)) {
+          rm.bannedUserIds.push(target.userId);
+        }
+        detailMsg = `Banned @${target.username} from #${rm.name}${reasonSuffix}`;
+      } else if (params.action === 'unban') {
+        rm.bannedUserIds = rm.bannedUserIds.filter((id) => id !== target.userId);
+        detailMsg = `Unbanned @${target.username} from #${rm.name}${reasonSuffix}`;
+      } else if (params.action === 'add') {
+        rm.bannedUserIds = rm.bannedUserIds.filter((id) => id !== target.userId);
+        if (!rm.memberIds.includes(target.userId)) {
+          rm.memberIds.push(target.userId);
+        }
+        detailMsg = `Added @${target.username} to #${rm.name}${reasonSuffix}`;
+      }
+      updatedRoom = rm;
+    } else if (params.scope === 'space') {
+      const sp = this.state.spaces.find((s) => s.spaceId === params.targetId);
+      if (!sp) return { ok: false, error: 'Server not found.' };
+      if (!Array.isArray(sp.bannedUserIds)) sp.bannedUserIds = [];
+      const spaceRooms = this.state.rooms.filter(
+        (r) => !r.isDirect && (r.spaceId === sp.spaceId || sp.roomIds.includes(r.roomId))
+      );
+
+      if (params.action === 'kick') {
+        sp.memberIds = sp.memberIds.filter((id) => id !== target.userId);
+        for (const rm of spaceRooms) {
+          rm.memberIds = rm.memberIds.filter((id) => id !== target.userId);
+        }
+        detailMsg = `Kicked @${target.username} from server ${sp.name}${reasonSuffix}`;
+      } else if (params.action === 'ban') {
+        sp.memberIds = sp.memberIds.filter((id) => id !== target.userId);
+        if (!sp.bannedUserIds.includes(target.userId)) {
+          sp.bannedUserIds.push(target.userId);
+        }
+        for (const rm of spaceRooms) {
+          rm.memberIds = rm.memberIds.filter((id) => id !== target.userId);
+        }
+        detailMsg = `Banned @${target.username} from server ${sp.name}${reasonSuffix}`;
+      } else if (params.action === 'unban') {
+        sp.bannedUserIds = sp.bannedUserIds.filter((id) => id !== target.userId);
+        detailMsg = `Unbanned @${target.username} from server ${sp.name}${reasonSuffix}`;
+      } else if (params.action === 'add') {
+        sp.bannedUserIds = sp.bannedUserIds.filter((id) => id !== target.userId);
+        if (!sp.memberIds.includes(target.userId)) {
+          sp.memberIds.push(target.userId);
+        }
+        for (const rm of spaceRooms) {
+          if (rm.joinRule === 'public' && !rm.bannedUserIds?.includes(target.userId) && !rm.memberIds.includes(target.userId)) {
+            rm.memberIds.push(target.userId);
+          }
+        }
+        detailMsg = `Added @${target.username} to server ${sp.name}${reasonSuffix}`;
+      }
+      updatedSpace = sp;
+    } else if (params.scope === 'global') {
+      if (params.action === 'ban' || params.action === 'kick') {
+        target.banned = true;
+        this.revokeAllSessionsForUser(target.userId);
+        detailMsg = `Globally banned @${target.username}${reasonSuffix}`;
+      } else if (params.action === 'unban' || params.action === 'add') {
+        target.banned = false;
+        detailMsg = `Unbanned @${target.username} globally${reasonSuffix}`;
+      }
+    } else {
+      return { ok: false, error: 'Invalid moderation scope.' };
+    }
+
+    const logEntry = this.addAuditLog({
+      actorUserId: actor.userId,
+      peerUserId: target.userId,
+      peerDeviceId: target.deviceId,
+      method: 'moderation',
+      status: params.action === 'ban' || params.action === 'kick' ? 'warning' : 'verified',
+      details: detailMsg,
+    });
+
+    this.syncAllSync();
+    return {
+      ok: true,
+      user: this.sanitizeUser(target),
+      room: updatedRoom,
+      space: updatedSpace,
+      verificationLog: logEntry,
+    };
   }
 
   public deleteRoom(roomId: string): boolean {

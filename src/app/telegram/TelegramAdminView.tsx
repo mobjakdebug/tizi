@@ -3,7 +3,9 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Ban,
   Check,
+  ChevronDown,
   ChevronRight,
   Copy,
   Database,
@@ -26,6 +28,8 @@ import {
   Terminal,
   Trash2,
   Upload,
+  UserCheck,
+  UserMinus,
   UserPlus,
   Users,
   X,
@@ -49,6 +53,10 @@ import {
   formatStorageSize,
   getDatabaseEngineCards,
 } from './telegramAdminHelpers';
+import {
+  canModerateTarget,
+  getModerationStatusForMember,
+} from './telegramModerationHelpers';
 
 type AdminTabId = 'database' | 'security' | 'users' | 'roles' | 'spaces';
 
@@ -97,6 +105,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     updateCurrentUserProfile,
     adminCreateUser,
     deleteUserById,
+    moderateMember,
     upsertRole,
     deleteRoleById,
     updateRoomSettings,
@@ -162,6 +171,12 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
   // Channel Governance state
   const [channelSearch, setChannelSearch] = useState('');
   const [roomRuleSavedId, setRoomRuleSavedId] = useState<string | null>(null);
+
+  // Moderation drawers state
+  const [expandedModUserId, setExpandedModUserId] = useState<string | null>(null);
+  const [expandedModRoomId, setExpandedModRoomId] = useState<string | null>(null);
+  const [expandedModSpaceId, setExpandedModSpaceId] = useState<string | null>(null);
+  const [modFeedback, setModFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (dbStatus?.activeDriver) {
@@ -440,6 +455,29 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     setTimeout(() => {
       setRoomRuleSavedId((cur) => (cur === room.roomId ? null : cur));
     }, 1800);
+  };
+
+  const handleModerate = async (params: {
+    targetUserId: string;
+    scope: 'room' | 'space' | 'global';
+    targetId?: string;
+    action: 'kick' | 'ban' | 'unban' | 'add';
+    label: string;
+  }) => {
+    const res = await moderateMember({
+      targetUserId: params.targetUserId,
+      scope: params.scope,
+      targetId: params.targetId,
+      action: params.action,
+    });
+    if (res.ok) {
+      setModFeedback({ ok: true, text: params.label });
+      setSavedUserId(params.targetUserId);
+      setTimeout(() => setSavedUserId((cur) => (cur === params.targetUserId ? null : cur)), 1600);
+    } else {
+      setModFeedback({ ok: false, text: res.error || 'Moderation action failed' });
+    }
+    setTimeout(() => setModFeedback(null), 3200);
   };
 
   const tabs: Array<{
@@ -1711,6 +1749,27 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                   )}
                 </div>
 
+                {modFeedback && subTab === 'users' && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      backgroundColor: modFeedback.ok
+                        ? 'rgba(49, 181, 69, 0.12)'
+                        : 'rgba(239, 83, 80, 0.12)',
+                      color: modFeedback.ok ? '#31B545' : '#EF5350',
+                      border: `1px solid ${
+                        modFeedback.ok ? 'rgba(49, 181, 69, 0.3)' : 'rgba(239, 83, 80, 0.3)'
+                      }`,
+                    }}
+                  >
+                    {modFeedback.text}
+                  </div>
+                )}
+
                 {/* Member Rows */}
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {filteredUsers.map((u, idx) => {
@@ -1724,6 +1783,10 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                         : badge.tone === 'mod'
                         ? '#31B545'
                         : 'var(--tg-text-muted)';
+                    const allowModerate =
+                      !isSoleOwner && canModerateTarget(currentUser, u, effectivePermissions);
+                    const isExpandedMod = expandedModUserId === u.userId;
+                    const nonDirectRooms = rooms.filter((r) => !r.isDirect);
 
                     return (
                       <div
@@ -1771,7 +1834,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                                 </span>
                                 {u.banned && (
                                   <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#EF5350' }}>
-                                    · SUSPENDED
+                                    · BANNED
                                   </span>
                                 )}
                                 {isRecentlySaved && (
@@ -1826,20 +1889,42 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                                 >
                                   {u.powerLevel >= 50 ? 'Set Member (PL 0)' : 'Promote Mod (PL 50)'}
                                 </button>
+                                {allowModerate && (
+                                  <button
+                                    type="button"
+                                    data-testid={`admin-member-spaces-btn-${u.username}`}
+                                    className={`tg-admin-btn ${isExpandedMod ? 'tg-admin-btn-primary' : ''}`}
+                                    style={{ height: 32, padding: '0 11px', fontSize: '12px' }}
+                                    onClick={() =>
+                                      setExpandedModUserId((cur) =>
+                                        cur === u.userId ? null : u.userId
+                                      )
+                                    }
+                                  >
+                                    {isExpandedMod ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                    <span>Channels &amp; Servers</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
-                                  className="tg-admin-btn tg-admin-btn-warning"
+                                  data-testid={`admin-global-ban-btn-${u.username}`}
+                                  className={`tg-admin-btn ${
+                                    u.banned ? 'tg-admin-btn-primary' : 'tg-admin-btn-warning'
+                                  }`}
                                   style={{ height: 32, padding: '0 11px', fontSize: '12px' }}
-                                  onClick={async () => {
-                                    await updateCurrentUserProfile({
-                                      userId: u.userId,
-                                      banned: !u.banned,
-                                    });
-                                    setSavedUserId(u.userId);
-                                    setTimeout(() => setSavedUserId(null), 1600);
-                                  }}
+                                  onClick={() =>
+                                    handleModerate({
+                                      targetUserId: u.userId,
+                                      scope: 'global',
+                                      action: u.banned ? 'unban' : 'ban',
+                                      label: u.banned
+                                        ? `Unbanned @${u.username} globally`
+                                        : `Banned @${u.username} globally`,
+                                    })
+                                  }
                                 >
-                                  {u.banned ? 'Restore' : 'Suspend'}
+                                  {u.banned ? <UserCheck size={13} /> : <Ban size={13} />}
+                                  <span>{u.banned ? 'Unban Account' : 'Ban Account'}</span>
                                 </button>
                                 <button
                                   type="button"
@@ -1909,6 +1994,267 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                             );
                           })}
                         </div>
+
+                        {/* Per-Server & Per-Channel Kick / Ban Drawer */}
+                        {allowModerate && isExpandedMod && (
+                          <div
+                            data-testid={`admin-member-spaces-panel-${u.username}`}
+                            style={{
+                              marginLeft: 56,
+                              padding: '12px 14px',
+                              borderRadius: '12px',
+                              backgroundColor: 'var(--tg-bg-secondary)',
+                              border: '1px solid var(--tg-border)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '12px',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--tg-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                Server Access ({spaces.length})
+                              </div>
+                              {spaces.map((sp) => {
+                                const st = getModerationStatusForMember({ user: u, space: sp });
+                                return (
+                                  <div
+                                    key={sp.spaceId}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      padding: '6px 0',
+                                      borderTop: '1px solid var(--tg-border)',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <Server size={13} style={{ color: 'var(--tg-text-muted)' }} />
+                                      <span style={{ fontSize: '13px', fontWeight: 600 }}>{sp.name}</span>
+                                      <span
+                                        style={{
+                                          fontSize: '11.5px',
+                                          fontWeight: 600,
+                                          color: st.isSpaceBanned
+                                            ? '#EF5350'
+                                            : st.isSpaceMember
+                                            ? '#31B545'
+                                            : 'var(--tg-text-muted)',
+                                        }}
+                                      >
+                                        {st.isSpaceBanned
+                                          ? 'Banned'
+                                          : st.isSpaceMember
+                                          ? 'Member'
+                                          : 'Not in server'}
+                                      </span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                      {st.isSpaceMember && !st.isSpaceBanned && (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-warning"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'space',
+                                              targetId: sp.spaceId,
+                                              action: 'kick',
+                                              label: `Kicked @${u.username} from ${sp.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserMinus size={12} />
+                                          <span>Kick</span>
+                                        </button>
+                                      )}
+                                      {st.isSpaceBanned ? (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-primary"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'space',
+                                              targetId: sp.spaceId,
+                                              action: 'unban',
+                                              label: `Unbanned @${u.username} from ${sp.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserCheck size={12} />
+                                          <span>Unban</span>
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-danger"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'space',
+                                              targetId: sp.spaceId,
+                                              action: 'ban',
+                                              label: `Banned @${u.username} from ${sp.name}`,
+                                            })
+                                          }
+                                        >
+                                          <Ban size={12} />
+                                          <span>Ban</span>
+                                        </button>
+                                      )}
+                                      {!st.isSpaceMember && !st.isSpaceBanned && (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'space',
+                                              targetId: sp.spaceId,
+                                              action: 'add',
+                                              label: `Added @${u.username} to ${sp.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserPlus size={12} />
+                                          <span>Add</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                              <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--tg-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                                Channel Access ({nonDirectRooms.length})
+                              </div>
+                              {nonDirectRooms.map((rm) => {
+                                const st = getModerationStatusForMember({ user: u, room: rm });
+                                return (
+                                  <div
+                                    key={rm.roomId}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      padding: '6px 0',
+                                      borderTop: '1px solid var(--tg-border)',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <Hash size={13} style={{ color: 'var(--tg-text-muted)' }} />
+                                      <span style={{ fontSize: '13px', fontWeight: 600 }}>{rm.name}</span>
+                                      <span
+                                        style={{
+                                          fontSize: '11.5px',
+                                          fontWeight: 600,
+                                          color: st.isRoomBanned
+                                            ? '#EF5350'
+                                            : st.isRoomMember
+                                            ? '#31B545'
+                                            : 'var(--tg-text-muted)',
+                                        }}
+                                      >
+                                        {st.isRoomBanned
+                                          ? 'Banned'
+                                          : st.isRoomMember
+                                          ? 'Member'
+                                          : 'Not in channel'}
+                                      </span>
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                      {st.isRoomMember && !st.isRoomBanned && (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-warning"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'room',
+                                              targetId: rm.roomId,
+                                              action: 'kick',
+                                              label: `Kicked @${u.username} from #${rm.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserMinus size={12} />
+                                          <span>Kick</span>
+                                        </button>
+                                      )}
+                                      {st.isRoomBanned ? (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-primary"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'room',
+                                              targetId: rm.roomId,
+                                              action: 'unban',
+                                              label: `Unbanned @${u.username} from #${rm.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserCheck size={12} />
+                                          <span>Unban</span>
+                                        </button>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn tg-admin-btn-danger"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'room',
+                                              targetId: rm.roomId,
+                                              action: 'ban',
+                                              label: `Banned @${u.username} from #${rm.name}`,
+                                            })
+                                          }
+                                        >
+                                          <Ban size={12} />
+                                          <span>Ban</span>
+                                        </button>
+                                      )}
+                                      {!st.isRoomMember && !st.isRoomBanned && (
+                                        <button
+                                          type="button"
+                                          className="tg-admin-btn"
+                                          style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                          onClick={() =>
+                                            handleModerate({
+                                              targetUserId: u.userId,
+                                              scope: 'room',
+                                              targetId: rm.roomId,
+                                              action: 'add',
+                                              label: `Added @${u.username} to #${rm.name}`,
+                                            })
+                                          }
+                                        >
+                                          <UserPlus size={12} />
+                                          <span>Add</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -2171,10 +2517,38 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                   />
                 </div>
 
+                {modFeedback && subTab === 'spaces' && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      backgroundColor: modFeedback.ok
+                        ? 'rgba(49, 181, 69, 0.12)'
+                        : 'rgba(239, 83, 80, 0.12)',
+                      color: modFeedback.ok ? '#31B545' : '#EF5350',
+                      border: `1px solid ${
+                        modFeedback.ok ? 'rgba(49, 181, 69, 0.3)' : 'rgba(239, 83, 80, 0.3)'
+                      }`,
+                    }}
+                  >
+                    {modFeedback.text}
+                  </div>
+                )}
+
                 {filteredChannels.map((room) => {
                   const minPl = room.minSendPowerLevel || 0;
                   const slowmode = room.slowmodeSeconds || 0;
                   const isSaved = roomRuleSavedId === room.roomId;
+                  const isExpandedRoomMod = expandedModRoomId === room.roomId;
+                  const roomBannedIds = room.bannedUserIds || [];
+                  const activeRoomMembers = users.filter((u) => room.memberIds.includes(u.userId));
+                  const bannedRoomUsers = users.filter((u) => roomBannedIds.includes(u.userId));
+                  const nonRoomUsers = users.filter(
+                    (u) => !room.memberIds.includes(u.userId) && !roomBannedIds.includes(u.userId)
+                  );
                   return (
                     <div
                       key={room.roomId}
@@ -2201,6 +2575,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                             {room.isEncrypted && <Lock size={13} style={{ color: '#31B545' }} />}
                             <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
                               {room.category} · Order {room.sortOrder ?? 1} · {room.memberIds.length} members
+                              {roomBannedIds.length > 0 ? ` · ${roomBannedIds.length} banned` : ''}
                             </span>
                             {isSaved && (
                               <span style={{ fontSize: '12px', fontWeight: 700, color: '#31B545' }}>
@@ -2214,6 +2589,23 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            data-testid={`admin-channel-mod-btn-${room.roomId}`}
+                            className={`tg-admin-btn ${isExpandedRoomMod ? 'tg-admin-btn-primary' : ''}`}
+                            style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                            onClick={() =>
+                              setExpandedModRoomId((cur) =>
+                                cur === room.roomId ? null : room.roomId
+                              )
+                            }
+                          >
+                            <Users size={13} />
+                            <span>
+                              Members &amp; Bans ({activeRoomMembers.length}
+                              {bannedRoomUsers.length > 0 ? ` / ${bannedRoomUsers.length} banned` : ''})
+                            </span>
+                          </button>
                           <button
                             type="button"
                             className="tg-admin-btn"
@@ -2267,6 +2659,218 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                           </button>
                         </div>
                       </div>
+
+                      {isExpandedRoomMod && (
+                        <div
+                          data-testid={`admin-channel-mod-panel-${room.roomId}`}
+                          style={{
+                            padding: '12px 14px',
+                            borderRadius: '12px',
+                            backgroundColor: 'var(--tg-bg-secondary)',
+                            border: '1px solid var(--tg-border)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '10px',
+                          }}
+                        >
+                          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tg-text-muted)' }}>
+                            Channel Members ({activeRoomMembers.length})
+                          </div>
+                          {activeRoomMembers.map((member) => {
+                            const allowMod = canModerateTarget(
+                              currentUser,
+                              member,
+                              effectivePermissions
+                            );
+                            return (
+                              <div
+                                key={member.userId}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  flexWrap: 'wrap',
+                                  gap: '8px',
+                                  padding: '6px 0',
+                                  borderTop: '1px solid var(--tg-border)',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <TelegramAvatar
+                                    name={member.displayName}
+                                    seed={member.userId}
+                                    avatarUrl={member.avatarUrl}
+                                    avatarColor={member.avatarColor}
+                                    size={28}
+                                  />
+                                  <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                    {member.displayName}
+                                  </span>
+                                  <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                    @{member.username}
+                                  </span>
+                                </div>
+                                {allowMod ? (
+                                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                    <button
+                                      type="button"
+                                      data-testid={`admin-room-kick-${room.roomId}-${member.username}`}
+                                      className="tg-admin-btn tg-admin-btn-warning"
+                                      style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                      onClick={() =>
+                                        handleModerate({
+                                          targetUserId: member.userId,
+                                          scope: 'room',
+                                          targetId: room.roomId,
+                                          action: 'kick',
+                                          label: `Kicked @${member.username} from #${room.name}`,
+                                        })
+                                      }
+                                    >
+                                      <UserMinus size={12} />
+                                      <span>Kick</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      data-testid={`admin-room-ban-${room.roomId}-${member.username}`}
+                                      className="tg-admin-btn tg-admin-btn-danger"
+                                      style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                      onClick={() =>
+                                        handleModerate({
+                                          targetUserId: member.userId,
+                                          scope: 'room',
+                                          targetId: room.roomId,
+                                          action: 'ban',
+                                          label: `Banned @${member.username} from #${room.name}`,
+                                        })
+                                      }
+                                    >
+                                      <Ban size={12} />
+                                      <span>Ban</span>
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <span style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)' }}>
+                                    Protected
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+
+                          {bannedRoomUsers.length > 0 && (
+                            <>
+                              <div style={{ fontSize: '12px', fontWeight: 700, color: '#EF5350', marginTop: 4 }}>
+                                Banned from #{room.name} ({bannedRoomUsers.length})
+                              </div>
+                              {bannedRoomUsers.map((bannedUser) => (
+                                <div
+                                  key={bannedUser.userId}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '8px',
+                                    padding: '6px 0',
+                                    borderTop: '1px solid var(--tg-border)',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <TelegramAvatar
+                                      name={bannedUser.displayName}
+                                      seed={bannedUser.userId}
+                                      avatarUrl={bannedUser.avatarUrl}
+                                      avatarColor={bannedUser.avatarColor}
+                                      size={28}
+                                    />
+                                    <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                      {bannedUser.displayName}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                      @{bannedUser.username}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid={`admin-room-unban-${room.roomId}-${bannedUser.username}`}
+                                    className="tg-admin-btn tg-admin-btn-primary"
+                                    style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                    onClick={() =>
+                                      handleModerate({
+                                        targetUserId: bannedUser.userId,
+                                        scope: 'room',
+                                        targetId: room.roomId,
+                                        action: 'unban',
+                                        label: `Unbanned @${bannedUser.username} from #${room.name}`,
+                                      })
+                                    }
+                                  >
+                                    <UserCheck size={12} />
+                                    <span>Unban</span>
+                                  </button>
+                                </div>
+                              ))}
+                            </>
+                          )}
+
+                          {nonRoomUsers.length > 0 && (
+                            <>
+                              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tg-text-muted)', marginTop: 4 }}>
+                                Not in #{room.name} ({nonRoomUsers.length})
+                              </div>
+                              {nonRoomUsers.map((otherUser) => (
+                                <div
+                                  key={otherUser.userId}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '8px',
+                                    padding: '6px 0',
+                                    borderTop: '1px solid var(--tg-border)',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <TelegramAvatar
+                                      name={otherUser.displayName}
+                                      seed={otherUser.userId}
+                                      avatarUrl={otherUser.avatarUrl}
+                                      avatarColor={otherUser.avatarColor}
+                                      size={28}
+                                    />
+                                    <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                      {otherUser.displayName}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                      @{otherUser.username}
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid={`admin-room-add-${room.roomId}-${otherUser.username}`}
+                                    className="tg-admin-btn"
+                                    style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                    onClick={() =>
+                                      handleModerate({
+                                        targetUserId: otherUser.userId,
+                                        scope: 'room',
+                                        targetId: room.roomId,
+                                        action: 'add',
+                                        label: `Added @${otherUser.username} to #${room.name}`,
+                                      })
+                                    }
+                                  >
+                                    <UserPlus size={12} />
+                                    <span>Add to Channel</span>
+                                  </button>
+                                </div>
+                              ))}
+                            </>
+                          )}
+                        </div>
+                      )}
 
                       <div
                         style={{
@@ -2343,38 +2947,285 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                   Server Folders ({spaces.length})
                 </h2>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
-                  {spaces.map((sp) => (
-                    <div
-                      key={sp.spaceId}
-                      style={{
-                        padding: '12px 0',
-                        borderTop: '1px solid var(--tg-border)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '12px',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
-                        <TelegramAvatar name={sp.name} seed={sp.spaceId} size={40} />
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: '14.5px', fontWeight: 700 }}>{sp.name}</span>
-                            <span style={{ fontSize: '12px', fontFamily: 'monospace', color: 'var(--tg-text-muted)' }}>
-                              {sp.alias}
-                            </span>
+                  {spaces.map((sp) => {
+                    const isExpandedSpaceMod = expandedModSpaceId === sp.spaceId;
+                    const spaceBannedIds = sp.bannedUserIds || [];
+                    const activeSpaceMembers = users.filter((u) => sp.memberIds.includes(u.userId));
+                    const bannedSpaceUsers = users.filter((u) => spaceBannedIds.includes(u.userId));
+                    const nonSpaceUsers = users.filter(
+                      (u) => !sp.memberIds.includes(u.userId) && !spaceBannedIds.includes(u.userId)
+                    );
+                    return (
+                      <div
+                        key={sp.spaceId}
+                        style={{
+                          padding: '12px 0',
+                          borderTop: '1px solid var(--tg-border)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '10px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '12px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                            <TelegramAvatar name={sp.name} seed={sp.spaceId} size={40} />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '14.5px', fontWeight: 700 }}>{sp.name}</span>
+                                <span style={{ fontSize: '12px', fontFamily: 'monospace', color: 'var(--tg-text-muted)' }}>
+                                  {sp.alias}
+                                </span>
+                                {spaceBannedIds.length > 0 && (
+                                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#EF5350' }}>
+                                    · {spaceBannedIds.length} banned
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: '12.5px', color: 'var(--tg-text-muted)', marginTop: '2px' }}>
+                                {sp.topic || 'Server folder'} · {sp.roomIds.length} channels · {sp.memberIds.length} members
+                              </div>
+                            </div>
                           </div>
-                          <div style={{ fontSize: '12.5px', color: 'var(--tg-text-muted)', marginTop: '2px' }}>
-                            {sp.topic || 'Server folder'}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              data-testid={`admin-space-mod-btn-${sp.spaceId}`}
+                              className={`tg-admin-btn ${isExpandedSpaceMod ? 'tg-admin-btn-primary' : ''}`}
+                              style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                              onClick={() =>
+                                setExpandedModSpaceId((cur) =>
+                                  cur === sp.spaceId ? null : sp.spaceId
+                                )
+                              }
+                            >
+                              <Users size={13} />
+                              <span>Members &amp; Bans ({activeSpaceMembers.length})</span>
+                            </button>
                           </div>
                         </div>
+
+                        {isExpandedSpaceMod && (
+                          <div
+                            data-testid={`admin-space-mod-panel-${sp.spaceId}`}
+                            style={{
+                              padding: '12px 14px',
+                              borderRadius: '12px',
+                              backgroundColor: 'var(--tg-bg-secondary)',
+                              border: '1px solid var(--tg-border)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '10px',
+                            }}
+                          >
+                            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tg-text-muted)' }}>
+                              Server Members ({activeSpaceMembers.length})
+                            </div>
+                            {activeSpaceMembers.map((member) => {
+                              const allowMod = canModerateTarget(
+                                currentUser,
+                                member,
+                                effectivePermissions
+                              );
+                              return (
+                                <div
+                                  key={member.userId}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '8px',
+                                    padding: '6px 0',
+                                    borderTop: '1px solid var(--tg-border)',
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                    <TelegramAvatar
+                                      name={member.displayName}
+                                      seed={member.userId}
+                                      avatarUrl={member.avatarUrl}
+                                      avatarColor={member.avatarColor}
+                                      size={28}
+                                    />
+                                    <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                      {member.displayName}
+                                    </span>
+                                    <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                      @{member.username}
+                                    </span>
+                                  </div>
+                                  {allowMod ? (
+                                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        data-testid={`admin-space-kick-${sp.spaceId}-${member.username}`}
+                                        className="tg-admin-btn tg-admin-btn-warning"
+                                        style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                        onClick={() =>
+                                          handleModerate({
+                                            targetUserId: member.userId,
+                                            scope: 'space',
+                                            targetId: sp.spaceId,
+                                            action: 'kick',
+                                            label: `Kicked @${member.username} from ${sp.name}`,
+                                          })
+                                        }
+                                      >
+                                        <UserMinus size={12} />
+                                        <span>Kick</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`admin-space-ban-${sp.spaceId}-${member.username}`}
+                                        className="tg-admin-btn tg-admin-btn-danger"
+                                        style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                        onClick={() =>
+                                          handleModerate({
+                                            targetUserId: member.userId,
+                                            scope: 'space',
+                                            targetId: sp.spaceId,
+                                            action: 'ban',
+                                            label: `Banned @${member.username} from ${sp.name}`,
+                                          })
+                                        }
+                                      >
+                                        <Ban size={12} />
+                                        <span>Ban</span>
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)' }}>
+                                      Protected
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {bannedSpaceUsers.length > 0 && (
+                              <>
+                                <div style={{ fontSize: '12px', fontWeight: 700, color: '#EF5350', marginTop: 4 }}>
+                                  Banned from {sp.name} ({bannedSpaceUsers.length})
+                                </div>
+                                {bannedSpaceUsers.map((bannedUser) => (
+                                  <div
+                                    key={bannedUser.userId}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      padding: '6px 0',
+                                      borderTop: '1px solid var(--tg-border)',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <TelegramAvatar
+                                        name={bannedUser.displayName}
+                                        seed={bannedUser.userId}
+                                        avatarUrl={bannedUser.avatarUrl}
+                                        avatarColor={bannedUser.avatarColor}
+                                        size={28}
+                                      />
+                                      <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                        {bannedUser.displayName}
+                                      </span>
+                                      <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                        @{bannedUser.username}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      data-testid={`admin-space-unban-${sp.spaceId}-${bannedUser.username}`}
+                                      className="tg-admin-btn tg-admin-btn-primary"
+                                      style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                      onClick={() =>
+                                        handleModerate({
+                                          targetUserId: bannedUser.userId,
+                                          scope: 'space',
+                                          targetId: sp.spaceId,
+                                          action: 'unban',
+                                          label: `Unbanned @${bannedUser.username} from ${sp.name}`,
+                                        })
+                                      }
+                                    >
+                                      <UserCheck size={12} />
+                                      <span>Unban</span>
+                                    </button>
+                                  </div>
+                                ))}
+                              </>
+                            )}
+
+                            {nonSpaceUsers.length > 0 && (
+                              <>
+                                <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tg-text-muted)', marginTop: 4 }}>
+                                  Not in {sp.name} ({nonSpaceUsers.length})
+                                </div>
+                                {nonSpaceUsers.map((otherUser) => (
+                                  <div
+                                    key={otherUser.userId}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'space-between',
+                                      flexWrap: 'wrap',
+                                      gap: '8px',
+                                      padding: '6px 0',
+                                      borderTop: '1px solid var(--tg-border)',
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                      <TelegramAvatar
+                                        name={otherUser.displayName}
+                                        seed={otherUser.userId}
+                                        avatarUrl={otherUser.avatarUrl}
+                                        avatarColor={otherUser.avatarColor}
+                                        size={28}
+                                      />
+                                      <span style={{ fontSize: '13px', fontWeight: 600 }}>
+                                        {otherUser.displayName}
+                                      </span>
+                                      <span style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                                        @{otherUser.username}
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      data-testid={`admin-space-add-${sp.spaceId}-${otherUser.username}`}
+                                      className="tg-admin-btn"
+                                      style={{ height: 28, padding: '0 9px', fontSize: '11.5px' }}
+                                      onClick={() =>
+                                        handleModerate({
+                                          targetUserId: otherUser.userId,
+                                          scope: 'space',
+                                          targetId: sp.spaceId,
+                                          action: 'add',
+                                          label: `Added @${otherUser.username} to ${sp.name}`,
+                                        })
+                                      }
+                                    >
+                                      <UserPlus size={12} />
+                                      <span>Add to Server</span>
+                                    </button>
+                                  </div>
+                                ))}
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--tg-accent)', fontSize: '12.5px', fontWeight: 700, flexShrink: 0 }}>
-                        <span>{sp.roomIds.length} channels</span>
-                        <ChevronRight size={15} />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             </>

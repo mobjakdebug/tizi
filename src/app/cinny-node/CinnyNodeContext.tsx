@@ -290,6 +290,13 @@ interface CinnyNodeContextValue {
   }) => Promise<UserProfile>;
   logout: () => Promise<void>;
   deleteUserById: (userId: string) => Promise<void>;
+  moderateMember: (params: {
+    targetUserId: string;
+    scope: 'room' | 'space' | 'global';
+    targetId?: string;
+    action: 'kick' | 'ban' | 'unban' | 'add';
+    reason?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   upsertRole: (role: ServerRole) => Promise<void>;
   deleteRoleById: (roleId: string) => Promise<void>;
   createCustomSticker: (params: {
@@ -1073,6 +1080,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             setViewingProfileUser((prev) => (prev && prev.userId === usr.userId ? usr : prev));
             setCurrentUser((prev) => {
               if (prev && prev.userId === usr.userId) {
+                if (usr.banned) {
+                  try {
+                    localStorage.removeItem('tizi_auth_token');
+                  } catch {}
+                  setAuthenticated(false);
+                  return null;
+                }
                 if (prev.approvalStatus !== usr.approvalStatus) {
                   setTimeout(() => {
                     refreshScopedBootstrap();
@@ -2520,6 +2534,40 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     [authHeaders, safeApiCall]
   );
 
+  const moderateMember = useCallback(
+    async (params: {
+      targetUserId: string;
+      scope: 'room' | 'space' | 'global';
+      targetId?: string;
+      action: 'kick' | 'ban' | 'unban' | 'add';
+      reason?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        error?: string;
+        users?: UserProfile[];
+        spaces?: SpaceItem[];
+        rooms?: RoomItem[];
+        verificationLogs?: VerificationLog[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/moderation', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(params),
+      });
+      if (!ok || !data?.ok) {
+        return { ok: false, error: data?.error || 'Moderation action failed' };
+      }
+      if (data.users) setUsers(data.users);
+      if (data.spaces) setSpaces(data.spaces);
+      if (data.rooms) setRooms(data.rooms);
+      if (data.verificationLogs) setVerificationLogs(data.verificationLogs);
+      if (data.dbStatus) setDbStatus(data.dbStatus);
+      return { ok: true };
+    },
+    [authHeaders, safeApiCall]
+  );
+
   const upsertRole = useCallback(
     async (role: ServerRole) => {
       setRoles((prev) => {
@@ -3120,6 +3168,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       adminCreateUser,
       logout: logoutAccount,
       deleteUserById,
+      moderateMember,
       upsertRole,
       deleteRoleById,
       createCustomSticker,
@@ -3238,6 +3287,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       updateCurrentUserProfile,
       adminCreateUser,
       deleteUserById,
+      moderateMember,
       upsertRole,
       deleteRoleById,
       createCustomSticker,

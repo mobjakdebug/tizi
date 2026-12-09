@@ -254,26 +254,34 @@
     {
       "token": "tizi_tok_5d7b0845cbae5a19ba3bc75f86e7bb7cea8191633da98d74aa97d290c9854933",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796815428656,
-      "expiresAt": 1797420228656
+      "createdAt": 1796815428656
     },
     {
       "token": "tizi_tok_1b49d12466a0f36038ef334e54d4060867e2cf4c3e9df2eacabf3f8d83c6d841",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796815494853,
-      "expiresAt": 1797420294853
+      "createdAt": 1796815494853
     },
     {
       "token": "tizi_tok_1d55b1ca9f2ab43af934fffaaa04f371ed5f48decbc7fb6916cee8df83237772",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796815561378,
-      "expiresAt": 1797420361378
+      "createdAt": 1796815561378
     },
     {
       "token": "tizi_tok_99a7d54fadf6b7874befbe93a87cd910a49f309bf53fd19f83d4f863b623032f",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796815613825,
-      "expiresAt": 1797420413825
+      "createdAt": 1796815613825
+    },
+    {
+      "token": "tizi_tok_e5467f1df6aaf53fc36424152eb1cd9dd46a0cdf6b89f2e4b2466e0e390abefd",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796817285064,
+      "expiresAt": 1797422085064
+    },
+    {
+      "token": "tizi_tok_24a538f1a5eabbe1a6b4a7833c1462b54d0e339d2d4cbe9f603ed82416e4974a",
+      "userId": "@mobjak:tizi.local",
+      "createdAt": 1796817364259,
+      "expiresAt": 1797422164259
     }
   ],
   "spaces": [
@@ -368,7 +376,8 @@
       "avatarUrl": "",
       "isFavorite": false,
       "sortOrder": 1,
-      "categoryOrder": 2
+      "categoryOrder": 2,
+      "bannedUserIds": []
     },
     {
       "roomId": "!announcements:tizi.local",
@@ -396,7 +405,8 @@
       "highlightCount": 0,
       "createdAt": 1793707536541,
       "sortOrder": 2,
-      "categoryOrder": 2
+      "categoryOrder": 2,
+      "bannedUserIds": []
     },
     {
       "roomId": "!general-design-studio-dcac:tizi.local",
@@ -424,7 +434,8 @@
       "highlightCount": 0,
       "createdAt": 1793708978222,
       "sortOrder": 2,
-      "categoryOrder": 0
+      "categoryOrder": 0,
+      "bannedUserIds": []
     },
     {
       "roomId": "!ui-feedback-70ce:tizi.local",
@@ -452,7 +463,8 @@
       "highlightCount": 0,
       "createdAt": 1793708992443,
       "sortOrder": 3,
-      "categoryOrder": 0
+      "categoryOrder": 0,
+      "bannedUserIds": []
     },
     {
       "roomId": "!threat-intel-c0ac:tizi.local",
@@ -480,7 +492,8 @@
       "pinnedEventIds": [],
       "unreadCount": 0,
       "highlightCount": 0,
-      "createdAt": 1793899099554
+      "createdAt": 1793899099554,
+      "bannedUserIds": []
     },
     {
       "roomId": "!elena-vance-5775:tizi.local",
@@ -506,7 +519,8 @@
       "pinnedEventIds": [],
       "unreadCount": 0,
       "highlightCount": 0,
-      "createdAt": 1794495335547
+      "createdAt": 1794495335547,
+      "bannedUserIds": []
     },
     {
       "roomId": "!mobjak-49f8:tizi.local",
@@ -532,7 +546,8 @@
       "pinnedEventIds": [],
       "unreadCount": 0,
       "highlightCount": 0,
-      "createdAt": 1794495339935
+      "createdAt": 1794495339935,
+      "bannedUserIds": []
     }
   ],
   "roles": [
@@ -596,53 +611,59 @@
   ],
   "stickers": [],
   "gifs": [],
-  "events": [
+  "events": [],
+  "verificationLogs": [
     {
-      "eventId": "$ev_f652c90d99d2",
-      "roomId": "!announcements:tizi.local",
-      "senderId": "@mobjak:tizi.local",
-      "timestamp": 1796815430234,
-      "type": "m.room.encrypted",
-      "msgtype": "m.text",
-      "encryptedPayload": {
-        "algorithm": "m.megolm.v1.aes-sha2",
-        "sessionId": "megolm_8ad1990e9c27",
-        "ratchetIndex": 1,
-        "senderDeviceId": "TIZI_MOBJAK_4D76",
-        "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
-        "iv": "FHu3z5mCIsnDv+at",
-        "ciphertext": "Jx6GgWZrC3rKWHoPPh/FJgysgJi9Txz6peZivrrPZyTRBwd2gjjuyvuc6p6bV1zd6pBICu0/HU866kCQP8ANODdICa2D8vmV5f9mCIiIb1GmpYwnqLNsGQu17qSBp187a1YBJA==",
-        "aad": "!announcements:tizi.local|@mobjak:tizi.local|megolm_8ad1990e9c27|1",
-        "mac": "91cb56a8c17bd32a9641fb3860267d54"
-      },
-      "plaintextFallback": "Morning team! ECDH P-256 keys are verified and the multi-engine SQL store is synced.",
-      "bookmarkedBy": [],
-      "reactions": {}
+      "id": "log_70a1444cf7",
+      "timestamp": 1796817382672,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "moderation",
+      "status": "verified",
+      "details": "Added @maya_dev to #general"
     },
     {
-      "eventId": "$ev_079401be184d",
-      "roomId": "!announcements:tizi.local",
-      "senderId": "@mobjak:tizi.local",
-      "timestamp": 1796815430735,
-      "type": "m.room.encrypted",
-      "msgtype": "m.text",
-      "encryptedPayload": {
-        "algorithm": "m.megolm.v1.aes-sha2",
-        "sessionId": "megolm_8ad1990e9c27",
-        "ratchetIndex": 1,
-        "senderDeviceId": "TIZI_MOBJAK_4D76",
-        "senderKeyFingerprint": "32D9 93A1 5BAA C55F A897 8268 8A0D EDDE",
-        "iv": "uwPBaK4orRDm3sR+",
-        "ciphertext": "6TDSh2ofS41+gqdJuoslPUXKZoPHmjSABOc5CnfH+eCjlT6Ut0hcWiQQAhgwB5uHwpSNTXqkK1DCZJ6yclpgAw6ehVr2kYw7vDSnt4+WKTeSDnLFdhCCN8nHmuuLz4Sg",
-        "aad": "!announcements:tizi.local|@mobjak:tizi.local|megolm_8ad1990e9c27|1",
-        "mac": "ba455aeb22ccdd119024acfe676414f0"
-      },
-      "plaintextFallback": "All messages, attachments, and polls here use AES-256-GCM end-to-end encryption.",
-      "bookmarkedBy": [],
-      "reactions": {}
+      "id": "log_a5510a443d",
+      "timestamp": 1796817382123,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "moderation",
+      "status": "warning",
+      "details": "Kicked @maya_dev from #general"
+    },
+    {
+      "id": "log_b9e496e059",
+      "timestamp": 1796817373178,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "moderation",
+      "status": "verified",
+      "details": "Added @maya_dev to #general"
+    },
+    {
+      "id": "log_c86f703dd0",
+      "timestamp": 1796817372619,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "moderation",
+      "status": "verified",
+      "details": "Unbanned @maya_dev from #general"
+    },
+    {
+      "id": "log_c911455a36",
+      "timestamp": 1796817372066,
+      "actorUserId": "@mobjak:tizi.local",
+      "peerUserId": "@maya_dev:tizi.local",
+      "peerDeviceId": "TIZI_8CD6F0",
+      "method": "moderation",
+      "status": "warning",
+      "details": "Banned @maya_dev from #general"
     }
   ],
-  "verificationLogs": [],
   "joinRequests": [],
   "securityPolicy": {
     "requireRegistrationKey": false,

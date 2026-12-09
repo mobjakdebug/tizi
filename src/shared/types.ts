@@ -154,6 +154,7 @@ export interface RoomItem {
   sessionId: string;
   ratchetGeneration: number;
   memberIds: string[];
+  bannedUserIds?: string[];
   pinnedEventIds: string[];
   unreadCount: number;
   highlightCount: number;
@@ -266,7 +267,7 @@ export interface VerificationLog {
   actorUserId: string;
   peerUserId: string;
   peerDeviceId: string;
-  method: 'sas-7-emoji' | 'fingerprint-qr' | 'megolm-ratchet' | 'admin-action' | 'db-engine' | 'security-gate';
+  method: 'sas-7-emoji' | 'fingerprint-qr' | 'megolm-ratchet' | 'admin-action' | 'db-engine' | 'security-gate' | 'moderation';
   status: 'verified' | 'rotated' | 'warning';
   details: string;
 }
