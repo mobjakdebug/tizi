@@ -185,7 +185,7 @@ export function TelegramAuthScreen() {
             >
               {mode === 'login'
                 ? 'Enter your username and password to continue.'
-                : 'End-to-end encrypted messaging on your self-hosted node.'}
+                : 'Set up your account to join the server.'}
             </p>
           </div>
         </div>
@@ -366,7 +366,7 @@ export function TelegramAuthScreen() {
               ? 'Please wait...'
               : mode === 'login'
               ? 'Next'
-              : 'Create Encrypted Account'}
+              : 'Create Account'}
           </button>
 
           <button
@@ -486,7 +486,7 @@ export function TelegramAuthScreen() {
           }}
         >
           <Lock size={12} />
-          <span>AES-256-GCM · ECDH P-256 End-to-End Encrypted</span>
+          <span>Private, self-hosted messaging</span>
         </div>
       </div>
     </div>
