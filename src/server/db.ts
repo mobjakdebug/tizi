@@ -3,10 +3,9 @@ import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { createRequire } from 'module';
-import type { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
 import mysql from 'mysql2/promise';
-import {
+import type {
   DatabaseDriverType,
   DatabaseMigrationReceipt,
   DatabaseStatusInfo,
@@ -24,14 +23,26 @@ import {
   UserProfile,
   VerificationLog,
   WrappedRoomKeyEnvelope,
-} from '../shared/types';
-import { BUILTIN_GIFS, BUILTIN_STICKERS, DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog';
-import { formatKeyFingerprint } from '../crypto/e2ee';
+} from '../shared/types.js';
+import { BUILTIN_GIFS, BUILTIN_STICKERS, DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog.js';
+import { formatKeyFingerprint } from '../crypto/e2ee.js';
+
+interface SqliteStatementLike {
+  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  get(...params: unknown[]): Record<string, unknown> | undefined;
+  all(...params: unknown[]): Record<string, unknown>[];
+}
+
+interface SqliteDatabaseLike {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatementLike;
+  close(): void;
+}
 
 type SqliteCtor = new (
   location: string,
   options?: { open?: boolean; readOnly?: boolean }
-) => DatabaseSync;
+) => SqliteDatabaseLike;
 
 let SqliteDatabaseSync: SqliteCtor | null = null;
 try {
@@ -171,9 +182,9 @@ export class TiziDatabase {
   private jsonPath: string;
   private pgEmbeddedPath: string;
   private mysqlEmbeddedPath: string;
-  private sqliteDb: DatabaseSync | null = null;
-  private pgEmbeddedDb: DatabaseSync | null = null;
-  private mysqlEmbeddedDb: DatabaseSync | null = null;
+  private sqliteDb: SqliteDatabaseLike | null = null;
+  private pgEmbeddedDb: SqliteDatabaseLike | null = null;
+  private mysqlEmbeddedDb: SqliteDatabaseLike | null = null;
   private pgPool: pg.Pool | null = null;
   private mysqlPool: mysql.Pool | null = null;
 
@@ -978,7 +989,7 @@ export class TiziDatabase {
     }
   }
 
-  private initRelationalSqliteSchema(dbInstance: DatabaseSync) {
+  private initRelationalSqliteSchema(dbInstance: SqliteDatabaseLike) {
     dbInstance.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS users (
@@ -1064,7 +1075,7 @@ export class TiziDatabase {
     `);
   }
 
-  private syncToSqliteInstance(dbInstance: DatabaseSync) {
+  private syncToSqliteInstance(dbInstance: SqliteDatabaseLike) {
     try {
       this.initRelationalSqliteSchema(dbInstance);
       dbInstance.exec('BEGIN TRANSACTION;');
@@ -1725,7 +1736,7 @@ export class TiziDatabase {
 
   public executeSqlQuery(
     sql: string,
-    targetDb?: DatabaseSync | null
+    targetDb?: SqliteDatabaseLike | null
   ): { columns: string[]; rows: Record<string, unknown>[]; error?: string } {
     const dbConn =
       targetDb ||

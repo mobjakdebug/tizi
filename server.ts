@@ -3,11 +3,11 @@ import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createServer as createViteServer } from 'vite';
-import { CallParticipantState } from './src/shared/types';
-import { createTiziApp } from './src/server/createApp';
-import { TiziDatabase } from './src/server/db';
+import type { CallParticipantState } from './src/shared/types.js';
+import { createTiziApp } from './src/server/createApp.js';
+import { TiziDatabase } from './src/server/db.js';
 
-export { sanitizeTextInput } from './src/server/createApp';
+export { sanitizeTextInput } from './src/server/createApp.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 

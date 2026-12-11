@@ -1,4 +1,4 @@
-import { GifItem, RolePermissions, ServerRole, StickerItem } from './types';
+import type { GifItem, RolePermissions, ServerRole, StickerItem } from './types.js';
 
 export const DEFAULT_SERVER_ROLES: ServerRole[] = [
   {

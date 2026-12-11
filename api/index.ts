@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
-import { createTiziApp } from '../src/server/createApp';
-import { TiziDatabase } from '../src/server/db';
+import { createTiziApp } from '../src/server/createApp.js';
+import { TiziDatabase } from '../src/server/db.js';
 
 const db = new TiziDatabase();
 const { app } = createTiziApp({

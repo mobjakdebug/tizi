@@ -1,6 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
-import {
+import type {
   AttachmentMetadata,
   BootstrapResponse,
   CallParticipantState,
@@ -12,9 +12,9 @@ import {
   StickerItem,
   TimelineEvent,
   UserProfile,
-} from '../shared/types';
-import { computeEffectivePermissions } from '../shared/mediaCatalog';
-import { isServerlessEnvironment, TiziDatabase } from './db';
+} from '../shared/types.js';
+import { computeEffectivePermissions } from '../shared/mediaCatalog.js';
+import { isServerlessEnvironment, TiziDatabase } from './db.js';
 
 export interface CreateTiziAppOptions {
   db?: TiziDatabase;

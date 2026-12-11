@@ -1,4 +1,4 @@
-import { EncryptedWirePayload, SasEmojiItem } from '../shared/types';
+import type { EncryptedWirePayload, SasEmojiItem } from '../shared/types.js';
 
 const webcrypto = globalThis.crypto;
 
