@@ -274,14 +274,12 @@
     {
       "token": "tizi_tok_e5467f1df6aaf53fc36424152eb1cd9dd46a0cdf6b89f2e4b2466e0e390abefd",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796817285064,
-      "expiresAt": 1797422085064
+      "createdAt": 1796817285064
     },
     {
       "token": "tizi_tok_24a538f1a5eabbe1a6b4a7833c1462b54d0e339d2d4cbe9f603ed82416e4974a",
       "userId": "@mobjak:tizi.local",
-      "createdAt": 1796817364259,
-      "expiresAt": 1797422164259
+      "createdAt": 1796817364259
     }
   ],
   "spaces": [
@@ -324,10 +322,7 @@
       "avatarText": "DE",
       "bannerGradient": "",
       "ownerId": "@mobjak:tizi.local",
-      "roomIds": [
-        "!general-design-studio-dcac:tizi.local",
-        "!ui-feedback-70ce:tizi.local"
-      ],
+      "roomIds": [],
       "memberIds": [
         "@mobjak:tizi.local",
         "@mobjak_owner:tizi.local"
@@ -409,64 +404,6 @@
       "bannedUserIds": []
     },
     {
-      "roomId": "!general-design-studio-dcac:tizi.local",
-      "spaceId": "!design-studio-6582:tizi.local",
-      "name": "general",
-      "alias": "#general-design-studio:local",
-      "topic": "General channel for Design Studio",
-      "category": "Text Channels",
-      "isDirect": false,
-      "isEncrypted": true,
-      "joinRule": "public",
-      "bannerGradient": "",
-      "slowmodeSeconds": 0,
-      "minSendPowerLevel": 0,
-      "sessionId": "megolm_668f4038a358",
-      "ratchetGeneration": 1,
-      "memberIds": [
-        "@mobjak:tizi.local",
-        "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local",
-        "@maya_dev:tizi.local"
-      ],
-      "pinnedEventIds": [],
-      "unreadCount": 0,
-      "highlightCount": 0,
-      "createdAt": 1793708978222,
-      "sortOrder": 2,
-      "categoryOrder": 0,
-      "bannedUserIds": []
-    },
-    {
-      "roomId": "!ui-feedback-70ce:tizi.local",
-      "spaceId": "!design-studio-6582:tizi.local",
-      "name": "ui-feedback",
-      "alias": "#ui-feedback:local",
-      "topic": "",
-      "category": "Text Channels",
-      "isDirect": false,
-      "isEncrypted": true,
-      "joinRule": "public",
-      "bannerGradient": "",
-      "slowmodeSeconds": 0,
-      "minSendPowerLevel": 0,
-      "sessionId": "megolm_a0c5cb59804b",
-      "ratchetGeneration": 1,
-      "memberIds": [
-        "@mobjak:tizi.local",
-        "@mobjak_owner:tizi.local",
-        "@elena_sec:tizi.local",
-        "@maya_dev:tizi.local"
-      ],
-      "pinnedEventIds": [],
-      "unreadCount": 0,
-      "highlightCount": 0,
-      "createdAt": 1793708992443,
-      "sortOrder": 3,
-      "categoryOrder": 0,
-      "bannedUserIds": []
-    },
-    {
       "roomId": "!threat-intel-c0ac:tizi.local",
       "spaceId": "!hq:tizi.local",
       "name": "threat-intel",
@@ -493,33 +430,6 @@
       "unreadCount": 0,
       "highlightCount": 0,
       "createdAt": 1793899099554,
-      "bannedUserIds": []
-    },
-    {
-      "roomId": "!elena-vance-5775:tizi.local",
-      "name": "Elena Vance",
-      "alias": "#elena-vance:local",
-      "topic": "Direct message with Elena Vance",
-      "category": "Direct Messages",
-      "sortOrder": 0,
-      "categoryOrder": 0,
-      "isDirect": true,
-      "directUserId": "@elena_sec:tizi.local",
-      "isEncrypted": true,
-      "joinRule": "invite",
-      "bannerGradient": "",
-      "slowmodeSeconds": 0,
-      "minSendPowerLevel": 0,
-      "sessionId": "megolm_05d8c92fe268",
-      "ratchetGeneration": 1,
-      "memberIds": [
-        "@mobjak:tizi.local",
-        "@elena_sec:tizi.local"
-      ],
-      "pinnedEventIds": [],
-      "unreadCount": 0,
-      "highlightCount": 0,
-      "createdAt": 1794495335547,
       "bannedUserIds": []
     },
     {
@@ -612,70 +522,33 @@
   "stickers": [],
   "gifs": [],
   "events": [],
-  "verificationLogs": [
+  "verificationLogs": [],
+  "joinRequests": [
     {
-      "id": "log_70a1444cf7",
-      "timestamp": 1796817382672,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@maya_dev:tizi.local",
-      "peerDeviceId": "TIZI_8CD6F0",
-      "method": "moderation",
-      "status": "verified",
-      "details": "Added @maya_dev to #general"
-    },
-    {
-      "id": "log_a5510a443d",
-      "timestamp": 1796817382123,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@maya_dev:tizi.local",
-      "peerDeviceId": "TIZI_8CD6F0",
-      "method": "moderation",
-      "status": "warning",
-      "details": "Kicked @maya_dev from #general"
-    },
-    {
-      "id": "log_b9e496e059",
-      "timestamp": 1796817373178,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@maya_dev:tizi.local",
-      "peerDeviceId": "TIZI_8CD6F0",
-      "method": "moderation",
-      "status": "verified",
-      "details": "Added @maya_dev to #general"
-    },
-    {
-      "id": "log_c86f703dd0",
-      "timestamp": 1796817372619,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@maya_dev:tizi.local",
-      "peerDeviceId": "TIZI_8CD6F0",
-      "method": "moderation",
-      "status": "verified",
-      "details": "Unbanned @maya_dev from #general"
-    },
-    {
-      "id": "log_c911455a36",
-      "timestamp": 1796817372066,
-      "actorUserId": "@mobjak:tizi.local",
-      "peerUserId": "@maya_dev:tizi.local",
-      "peerDeviceId": "TIZI_8CD6F0",
-      "method": "moderation",
-      "status": "warning",
-      "details": "Banned @maya_dev from #general"
+      "requestId": "jreq_1a8ed7dc0b",
+      "userId": "@verifyvercel:tizi.local",
+      "username": "verifyvercel",
+      "displayName": "verifyvercel",
+      "avatarColor": "#8774E1",
+      "targetType": "server",
+      "targetId": "!hq:tizi.local",
+      "targetName": "General Server",
+      "message": "New account @verifyvercel requesting server access",
+      "status": "pending",
+      "createdAt": 1797003018390
     }
   ],
-  "joinRequests": [],
   "securityPolicy": {
     "requireRegistrationKey": false,
     "registrationKeyHint": "Enter the server registration key provided by your administrator",
     "registrationKeyConfigured": true,
-    "registrationKeyValue": "TIZI-KEY-2026",
+    "registrationKeyValue": "TIZI-C0T9-9772",
     "requireJoinApproval": true,
     "autoJoinDefaultRooms": false,
     "strictRoomIsolation": true,
     "rateLimitPerMinute": 90,
     "sessionTtlHours": 168,
-    "updatedAt": 1794515296590
+    "updatedAt": 1796825056733
   },
   "lastMigration": {
     "migrationId": "mig_a07be344",

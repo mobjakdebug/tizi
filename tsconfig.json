@@ -33,6 +33,7 @@
     "src/app/utils/time.ts",
     "src/app/utils/keyboard.ts",
     "src/app/utils/mimeTypes.ts",
+    "api",
     "server.ts"
   ]
 }

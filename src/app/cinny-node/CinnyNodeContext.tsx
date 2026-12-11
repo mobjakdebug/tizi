@@ -43,6 +43,7 @@ import {
 } from '../../crypto/e2ee';
 import { configClass, varsClass } from 'folds';
 import { ButterTheme, DarkTheme, LightTheme, SilverTheme, Theme } from '../hooks/useTheme';
+import { parseJsonResponse, shouldDisableRealtimeWebSocket } from './apiClientHelpers';
 
 export type MessageLayoutMode = 'modern' | 'compact' | 'bubble';
 export type NavTab = 'home' | 'direct' | 'space' | 'inbox' | 'search' | 'admin';
@@ -936,7 +937,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
       const res = await fetch('/api/bootstrap', { headers });
       if (res.ok) {
-        const data: BootstrapResponse = await res.json();
+        const data = await parseJsonResponse<BootstrapResponse>(res);
         await applyBootstrap(data);
       }
     } catch {}
@@ -949,7 +950,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         const headers: Record<string, string> = {};
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
         const res = await fetch('/api/bootstrap', { headers });
-        const data: BootstrapResponse = await res.json();
+        const data = await parseJsonResponse<BootstrapResponse>(res);
         if (!mounted) return;
 
         if (!data.authenticated && authToken) {
@@ -973,11 +974,21 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
               }),
             });
             if (resumeRes.ok) {
-              const resumeData = await resumeRes.json();
+              const resumeData = await parseJsonResponse<{
+                token: string;
+                user: UserProfile;
+                bootstrap: BootstrapResponse;
+              }>(resumeRes);
               if (!mounted) return;
               persistSavedAccount(resumeData.token, resumeData.user);
               await applyBootstrap(resumeData.bootstrap);
               return;
+            }
+            if (resumeRes.status === 401) {
+              try {
+                localStorage.removeItem('tizi_auth_token');
+              } catch {}
+              setAuthToken(null);
             }
           }
         }
@@ -999,9 +1010,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let pingInterval: ReturnType<typeof setInterval> | null = null;
     let active = true;
+    let openedOnce = false;
+    let failedWithoutOpenCount = 0;
 
     function connectWs() {
       if (!active) return;
+      if (shouldDisableRealtimeWebSocket(window.location.hostname, failedWithoutOpenCount)) {
+        setWsConnected(false);
+        return;
+      }
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${protocol}//${window.location.host}/ws`;
       const ws = new WebSocket(wsUrl);
@@ -1009,6 +1026,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
       ws.onopen = () => {
         if (!active) return;
+        openedOnce = true;
+        failedWithoutOpenCount = 0;
         setWsConnected(true);
         if (pingInterval) clearInterval(pingInterval);
         pingInterval = setInterval(() => {
@@ -1023,7 +1042,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         setWsConnected(false);
         if (pingInterval) clearInterval(pingInterval);
-        reconnectTimer = setTimeout(connectWs, 900);
+        if (!openedOnce) {
+          failedWithoutOpenCount += 1;
+        }
+        if (shouldDisableRealtimeWebSocket(window.location.hostname, failedWithoutOpenCount)) {
+          return;
+        }
+        reconnectTimer = setTimeout(connectWs, openedOnce ? 900 : 1800);
       };
       ws.onerror = () => {
         if (active) setWsConnected(false);
@@ -1233,7 +1258,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        error?: string;
+        token: string;
+        user: UserProfile;
+        bootstrap: BootstrapResponse;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Registration failed');
       }
@@ -1250,7 +1280,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        error?: string;
+        token: string;
+        user: UserProfile;
+        bootstrap: BootstrapResponse;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Login failed');
       }
@@ -1267,7 +1302,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(params),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        error?: string;
+        token: string;
+        user: UserProfile;
+        bootstrap: BootstrapResponse;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Password reset failed');
       }
@@ -1310,13 +1350,19 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (resumeRes.ok) {
-        const resumeData = await resumeRes.json();
+        const resumeData = await parseJsonResponse<{
+          token: string;
+          user: UserProfile;
+          bootstrap: BootstrapResponse;
+        }>(resumeRes);
         persistSavedAccount(resumeData.token, resumeData.user);
         await applyBootstrap(resumeData.bootstrap);
         return;
       }
 
-      const errData = await resumeRes.json().catch(() => ({}));
+      const errData = await parseJsonResponse<{ error?: string }>(resumeRes).catch(
+        () => ({} as { error?: string })
+      );
       throw new Error(errData.error || 'Could not resume saved session');
     },
     [savedAccounts, persistSavedAccount, applyBootstrap]
@@ -1355,7 +1401,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ keepCurrent }),
       });
       if (!res.ok) return 0;
-      const data = await res.json();
+      const data = await parseJsonResponse<{ revokedCount?: number }>(res);
       return Number(data.revokedCount || 0);
     },
     [authHeaders]

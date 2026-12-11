@@ -1,7 +1,9 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'module';
+import type { DatabaseSync } from 'node:sqlite';
 import pg from 'pg';
 import mysql from 'mysql2/promise';
 import {
@@ -25,6 +27,54 @@ import {
 } from '../shared/types';
 import { BUILTIN_GIFS, BUILTIN_STICKERS, DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog';
 import { formatKeyFingerprint } from '../crypto/e2ee';
+
+type SqliteCtor = new (
+  location: string,
+  options?: { open?: boolean; readOnly?: boolean }
+) => DatabaseSync;
+
+let SqliteDatabaseSync: SqliteCtor | null = null;
+try {
+  const req =
+    typeof import.meta?.url === 'string'
+      ? createRequire(import.meta.url)
+      : typeof require === 'function'
+        ? require
+        : null;
+  if (req) {
+    const sqliteMod = req('node:sqlite') as { DatabaseSync?: SqliteCtor };
+    if (sqliteMod && typeof sqliteMod.DatabaseSync === 'function') {
+      SqliteDatabaseSync = sqliteMod.DatabaseSync;
+    }
+  }
+} catch {
+  SqliteDatabaseSync = null;
+}
+
+export function isServerlessEnvironment(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.NOW_REGION ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+}
+
+function resolvePostgresSslConfig(
+  connectionString: string
+): boolean | { rejectUnauthorized: boolean } | undefined {
+  const lower = connectionString.toLowerCase();
+  if (lower.includes('sslmode=disable')) return undefined;
+  if (lower.includes('sslmode=verify-full')) return true;
+  if (
+    lower.includes('127.0.0.1') ||
+    lower.includes('localhost') ||
+    lower.includes('::1')
+  ) {
+    return undefined;
+  }
+  return { rejectUnauthorized: false };
+}
 
 export interface StoredUserRecord extends UserProfile {
   passwordHash: string;
@@ -133,24 +183,47 @@ export class TiziDatabase {
   private pgConnected = false;
   private mysqlConnected = false;
   private lastSyncAt = Date.now();
+  private remoteSyncedAt = 0;
+  private readonly isServerless: boolean;
+  private readyPromise: Promise<void> = Promise.resolve();
+  private externalSyncInFlight: Promise<void> | null = null;
+  private externalSyncPending = false;
 
   private state: TiziDatabaseSnapshot;
 
   constructor(customDataDir?: string) {
-    this.dataDir = customDataDir || path.resolve(process.cwd(), 'data');
-    if (!fs.existsSync(this.dataDir)) {
-      fs.mkdirSync(this.dataDir, { recursive: true });
-    }
-    this.sqlitePath = process.env.SQLITE_PATH
-      ? path.resolve(process.cwd(), process.env.SQLITE_PATH)
-      : path.join(this.dataDir, 'tizi.sqlite');
-    this.jsonPath = process.env.JSON_DB_PATH
-      ? path.resolve(process.cwd(), process.env.JSON_DB_PATH)
-      : path.join(this.dataDir, 'tizi-db.json');
+    this.isServerless = !customDataDir && isServerlessEnvironment();
+    this.dataDir =
+      customDataDir ||
+      (this.isServerless ? path.join(os.tmpdir(), 'tizi-data') : path.resolve(process.cwd(), 'data'));
+    try {
+      if (!fs.existsSync(this.dataDir)) {
+        fs.mkdirSync(this.dataDir, { recursive: true });
+      }
+    } catch {}
+
+    const resolveWritablePath = (envPath: string | undefined, fallbackName: string): string => {
+      if (!envPath) return path.join(this.dataDir, fallbackName);
+      const resolved = path.resolve(process.cwd(), envPath);
+      if (this.isServerless && !resolved.startsWith(os.tmpdir())) {
+        return path.join(this.dataDir, path.basename(resolved));
+      }
+      return resolved;
+    };
+
+    this.sqlitePath = resolveWritablePath(process.env.SQLITE_PATH, 'tizi.sqlite');
+    this.jsonPath = resolveWritablePath(process.env.JSON_DB_PATH, 'tizi-db.json');
     this.pgEmbeddedPath = path.join(this.dataDir, 'tizi-postgres.sqlite');
     this.mysqlEmbeddedPath = path.join(this.dataDir, 'tizi-mysql.sqlite');
 
-    const envDriver = (process.env.DB_DRIVER || 'sqlite').toLowerCase();
+    const hasExternalPg = Boolean(
+      this.postgresUrl && !this.postgresUrl.includes('local-embedded')
+    );
+    const hasExternalMy = Boolean(
+      this.mysqlUrl && !this.mysqlUrl.includes('local-embedded')
+    );
+
+    const envDriver = (process.env.DB_DRIVER || '').toLowerCase();
     if (
       envDriver === 'sqlite' ||
       envDriver === 'postgres' ||
@@ -158,6 +231,12 @@ export class TiziDatabase {
       envDriver === 'json'
     ) {
       this.activeDriver = envDriver as DatabaseDriverType;
+    } else if (hasExternalPg) {
+      this.activeDriver = 'postgres';
+    } else if (hasExternalMy) {
+      this.activeDriver = 'mysql';
+    } else {
+      this.activeDriver = 'sqlite';
     }
 
     this.state = {
@@ -182,50 +261,154 @@ export class TiziDatabase {
     this.ensureDefaultWorkspaceStructure();
 
     const savedDriver = this.activeDriver;
-    if (this.postgresUrl || fs.existsSync(this.pgEmbeddedPath) || savedDriver === 'postgres') {
+    const initTasks: Array<Promise<void>> = [];
+
+    if (
+      hasExternalPg ||
+      (!this.isServerless && (fs.existsSync(this.pgEmbeddedPath) || savedDriver === 'postgres'))
+    ) {
       if (!this.postgresUrl) {
         this.postgresUrl = 'postgresql://local-embedded:5432/tizi_pg';
       }
-      try {
-        if (!this.pgEmbeddedDb) {
-          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
-        }
-        this.syncToSqliteInstance(this.pgEmbeddedDb);
-        this.pgConnected = true;
-      } catch {}
-      this.connectPostgres(this.postgresUrl)
-        .then(() => {
-          this.activeDriver = savedDriver;
-          this.state.activeDriver = savedDriver;
-        })
-        .catch(() => {});
+      if (!hasExternalPg && SqliteDatabaseSync) {
+        try {
+          if (!this.pgEmbeddedDb) {
+            this.pgEmbeddedDb = new SqliteDatabaseSync(this.pgEmbeddedPath);
+          }
+          this.syncToSqliteInstance(this.pgEmbeddedDb);
+          this.pgConnected = true;
+        } catch {}
+      }
+      initTasks.push(
+        this.connectPostgres(this.postgresUrl, { hydrateFirst: true })
+          .then(() => {
+            this.activeDriver = savedDriver;
+            this.state.activeDriver = savedDriver;
+          })
+          .catch(() => {})
+      );
     }
-    if (this.mysqlUrl || fs.existsSync(this.mysqlEmbeddedPath) || savedDriver === 'mysql') {
+
+    if (
+      hasExternalMy ||
+      (!this.isServerless && (fs.existsSync(this.mysqlEmbeddedPath) || savedDriver === 'mysql'))
+    ) {
       if (!this.mysqlUrl) {
         this.mysqlUrl = 'mysql://local-embedded:3306/tizi_mysql';
       }
-      try {
-        if (!this.mysqlEmbeddedDb) {
-          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
-        }
-        this.syncToSqliteInstance(this.mysqlEmbeddedDb);
-        this.mysqlConnected = true;
-      } catch {}
-      this.connectMysql(this.mysqlUrl)
-        .then(() => {
-          this.activeDriver = savedDriver;
-          this.state.activeDriver = savedDriver;
-        })
-        .catch(() => {});
+      if (!hasExternalMy && SqliteDatabaseSync) {
+        try {
+          if (!this.mysqlEmbeddedDb) {
+            this.mysqlEmbeddedDb = new SqliteDatabaseSync(this.mysqlEmbeddedPath);
+          }
+          this.syncToSqliteInstance(this.mysqlEmbeddedDb);
+          this.mysqlConnected = true;
+        } catch {}
+      }
+      initTasks.push(
+        this.connectMysql(this.mysqlUrl, { hydrateFirst: true })
+          .then(() => {
+            this.activeDriver = savedDriver;
+            this.state.activeDriver = savedDriver;
+          })
+          .catch(() => {})
+      );
     }
+
+    if (initTasks.length > 0) {
+      this.readyPromise = Promise.all(initTasks).then(() => undefined);
+    }
+
     this.activeDriver = savedDriver;
     this.state.activeDriver = savedDriver;
     this.syncAllSync();
   }
 
+  public async ready(): Promise<void> {
+    await this.readyPromise;
+  }
+
+  public hasExternalSqlPool(): boolean {
+    return Boolean((this.pgPool && this.pgConnected) || (this.mysqlPool && this.mysqlConnected));
+  }
+
+  private applyRemoteSnapshot(parsed: Partial<TiziDatabaseSnapshot>, updatedAt?: number) {
+    if (Array.isArray(parsed.users)) this.state.users = parsed.users;
+    if (Array.isArray(parsed.sessions)) this.state.sessions = parsed.sessions;
+    if (Array.isArray(parsed.spaces)) this.state.spaces = parsed.spaces;
+    if (Array.isArray(parsed.rooms)) this.state.rooms = parsed.rooms;
+    if (Array.isArray(parsed.roles) && parsed.roles.length > 0) this.state.roles = parsed.roles;
+    if (Array.isArray(parsed.stickers)) this.state.stickers = parsed.stickers;
+    if (Array.isArray(parsed.gifs)) this.state.gifs = parsed.gifs;
+    if (Array.isArray(parsed.events)) this.state.events = parsed.events;
+    if (Array.isArray(parsed.verificationLogs)) {
+      this.state.verificationLogs = parsed.verificationLogs;
+    }
+    if (Array.isArray(parsed.joinRequests)) this.state.joinRequests = parsed.joinRequests;
+    if (parsed.securityPolicy) {
+      this.state.securityPolicy = {
+        ...DEFAULT_SECURITY_POLICY,
+        ...parsed.securityPolicy,
+      };
+    }
+    if (Array.isArray(parsed.wrappedRoomKeys)) {
+      this.state.wrappedRoomKeys = parsed.wrappedRoomKeys;
+    }
+    if (parsed.lastMigration) {
+      this.state.lastMigration = parsed.lastMigration;
+    }
+    if (updatedAt && Number.isFinite(updatedAt)) {
+      this.remoteSyncedAt = updatedAt;
+      this.lastSyncAt = updatedAt;
+    }
+    this.ensureDefaultWorkspaceStructure();
+  }
+
+  public async syncBeforeServerlessRequest(): Promise<void> {
+    await this.ready();
+    if (!this.isServerless) return;
+    if (this.pgPool && this.pgConnected) {
+      try {
+        const res = await this.pgPool.query(
+          `SELECT updated_at, CASE WHEN updated_at > $1 THEN payload_json ELSE NULL END AS payload_json
+           FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`,
+          [this.remoteSyncedAt]
+        );
+        const row = res.rows?.[0] as { updated_at?: string | number; payload_json?: string | null } | undefined;
+        if (row?.payload_json) {
+          const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
+          this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+        } else if (row?.updated_at) {
+          this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
+        }
+      } catch {}
+    } else if (this.mysqlPool && this.mysqlConnected) {
+      try {
+        const [rows] = await this.mysqlPool.query(
+          `SELECT updated_at, CASE WHEN updated_at > ? THEN payload_json ELSE NULL END AS payload_json
+           FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`,
+          [this.remoteSyncedAt]
+        );
+        const row = Array.isArray(rows)
+          ? (rows[0] as { updated_at?: string | number; payload_json?: string | null } | undefined)
+          : undefined;
+        if (row?.payload_json) {
+          const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
+          this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+        } else if (row?.updated_at) {
+          this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
+        }
+      } catch {}
+    }
+  }
+
   private initSqlite() {
+    if (!SqliteDatabaseSync) {
+      this.sqliteDb = null;
+      return;
+    }
     try {
-      this.sqliteDb = new DatabaseSync(this.sqlitePath);
+      this.sqliteDb = new SqliteDatabaseSync(this.sqlitePath);
       this.sqliteDb.exec(`
         PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS users (
@@ -769,8 +952,30 @@ export class TiziDatabase {
       this.syncToSqliteInstance(this.mysqlEmbeddedDb);
     }
 
-    // 4. Async mirror to remote PostgreSQL / MySQL pools if connected
-    this.syncExternalSqlAsync().catch(() => {});
+    // 4. Coalesced async mirror to remote PostgreSQL / MySQL pools if connected
+    this.enqueueExternalSqlSync();
+  }
+
+  private enqueueExternalSqlSync() {
+    if (!this.hasExternalSqlPool()) return;
+    if (this.externalSyncInFlight) {
+      this.externalSyncPending = true;
+      return;
+    }
+    this.externalSyncInFlight = (async () => {
+      do {
+        this.externalSyncPending = false;
+        await this.syncExternalSqlAsync().catch(() => {});
+      } while (this.externalSyncPending);
+    })().finally(() => {
+      this.externalSyncInFlight = null;
+    });
+  }
+
+  public async flushExternalSqlAsync(): Promise<void> {
+    if (this.externalSyncInFlight) {
+      await this.externalSyncInFlight.catch(() => {});
+    }
   }
 
   private initRelationalSqliteSchema(dbInstance: DatabaseSync) {
@@ -979,58 +1184,64 @@ export class TiziDatabase {
   }
 
   private async syncExternalSqlAsync() {
+    const syncTimestamp = Date.now();
     const snapshotJson = JSON.stringify(this.state);
     if (this.pgPool && this.pgConnected) {
       await this.pgPool.query(
         `INSERT INTO tizi_snapshots (id, updated_at, payload_json)
          VALUES ('primary', $1, $2)
          ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, payload_json = EXCLUDED.payload_json`,
-        [Date.now(), snapshotJson]
+        [syncTimestamp, snapshotJson]
       );
-      for (const u of this.state.users) {
-        await this.pgPool.query(
-          `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           ON CONFLICT (user_id) DO UPDATE SET
-             username = EXCLUDED.username,
-             display_name = EXCLUDED.display_name,
-             power_level = EXCLUDED.power_level,
-             banned = EXCLUDED.banned,
-             payload_json = EXCLUDED.payload_json`,
-          [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
-        );
-      }
-      for (const rm of this.state.rooms) {
-        await this.pgPool.query(
-          `INSERT INTO rooms (room_id, space_id, name, category, is_direct, created_at, payload_json)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           ON CONFLICT (room_id) DO UPDATE SET
-             space_id = EXCLUDED.space_id,
-             name = EXCLUDED.name,
-             category = EXCLUDED.category,
-             is_direct = EXCLUDED.is_direct,
-             payload_json = EXCLUDED.payload_json`,
-          [rm.roomId, rm.spaceId || null, rm.name, rm.category, rm.isDirect ? 1 : 0, rm.createdAt, JSON.stringify(rm)]
-        );
-      }
-      for (const rl of this.state.roles) {
-        await this.pgPool.query(
-          `INSERT INTO roles (role_id, name, power_level, payload_json)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (role_id) DO UPDATE SET
-             name = EXCLUDED.name,
-             power_level = EXCLUDED.power_level,
-             payload_json = EXCLUDED.payload_json`,
-          [rl.roleId, rl.name, rl.powerLevel, JSON.stringify(rl)]
-        );
-      }
-      for (const ev of this.state.events) {
-        await this.pgPool.query(
-          `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
-          [ev.eventId, ev.roomId, ev.senderId, ev.timestamp, ev.msgtype, JSON.stringify(ev)]
-        );
+      this.remoteSyncedAt = syncTimestamp;
+      if (!this.isServerless) {
+        await Promise.all([
+          ...this.state.users.map((u) =>
+            this.pgPool!.query(
+              `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
+               ON CONFLICT (user_id) DO UPDATE SET
+                 username = EXCLUDED.username,
+                 display_name = EXCLUDED.display_name,
+                 power_level = EXCLUDED.power_level,
+                 banned = EXCLUDED.banned,
+                 payload_json = EXCLUDED.payload_json`,
+              [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
+            )
+          ),
+          ...this.state.rooms.map((rm) =>
+            this.pgPool!.query(
+              `INSERT INTO rooms (room_id, space_id, name, category, is_direct, created_at, payload_json)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
+               ON CONFLICT (room_id) DO UPDATE SET
+                 space_id = EXCLUDED.space_id,
+                 name = EXCLUDED.name,
+                 category = EXCLUDED.category,
+                 is_direct = EXCLUDED.is_direct,
+                 payload_json = EXCLUDED.payload_json`,
+              [rm.roomId, rm.spaceId || null, rm.name, rm.category, rm.isDirect ? 1 : 0, rm.createdAt, JSON.stringify(rm)]
+            )
+          ),
+          ...this.state.roles.map((rl) =>
+            this.pgPool!.query(
+              `INSERT INTO roles (role_id, name, power_level, payload_json)
+               VALUES ($1, $2, $3, $4)
+               ON CONFLICT (role_id) DO UPDATE SET
+                 name = EXCLUDED.name,
+                 power_level = EXCLUDED.power_level,
+                 payload_json = EXCLUDED.payload_json`,
+              [rl.roleId, rl.name, rl.powerLevel, JSON.stringify(rl)]
+            )
+          ),
+          ...this.state.events.map((ev) =>
+            this.pgPool!.query(
+              `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
+               VALUES ($1, $2, $3, $4, $5, $6)
+               ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
+              [ev.eventId, ev.roomId, ev.senderId, ev.timestamp, ev.msgtype, JSON.stringify(ev)]
+            )
+          ),
+        ]).catch(() => {});
       }
     }
     if (this.mysqlPool && this.mysqlConnected) {
@@ -1038,30 +1249,45 @@ export class TiziDatabase {
         `INSERT INTO tizi_snapshots (id, updated_at, payload_json)
          VALUES ('primary', ?, ?)
          ON DUPLICATE KEY UPDATE updated_at = VALUES(updated_at), payload_json = VALUES(payload_json)`,
-        [Date.now(), snapshotJson]
+        [syncTimestamp, snapshotJson]
       );
-      for (const u of this.state.users) {
-        await this.mysqlPool.execute(
-          `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE
-             username = VALUES(username),
-             display_name = VALUES(display_name),
-             power_level = VALUES(power_level),
-             banned = VALUES(banned),
-             payload_json = VALUES(payload_json)`,
-          [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
-        );
+      this.remoteSyncedAt = syncTimestamp;
+      if (!this.isServerless) {
+        await Promise.all(
+          this.state.users.map((u) =>
+            this.mysqlPool!.execute(
+              `INSERT INTO users (user_id, username, display_name, power_level, banned, created_at, payload_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON DUPLICATE KEY UPDATE
+                 username = VALUES(username),
+                 display_name = VALUES(display_name),
+                 power_level = VALUES(power_level),
+                 banned = VALUES(banned),
+                 payload_json = VALUES(payload_json)`,
+              [u.userId, u.username, u.displayName, u.powerLevel, u.banned ? 1 : 0, u.createdAt, JSON.stringify(u)]
+            )
+          )
+        ).catch(() => {});
       }
     }
   }
 
-  public async connectPostgres(url: string): Promise<{ ok: boolean; message: string }> {
+  public async connectPostgres(
+    url: string,
+    options?: { hydrateFirst?: boolean }
+  ): Promise<{ ok: boolean; message: string }> {
     const cleanUrl = (url || process.env.DATABASE_URL || '').trim();
     if (!cleanUrl || cleanUrl.startsWith('postgres://local-embedded') || cleanUrl.startsWith('postgresql://local-embedded')) {
+      if (!SqliteDatabaseSync) {
+        this.pgConnected = false;
+        return {
+          ok: false,
+          message: 'Embedded SQLite driver unavailable in this runtime. Set DATABASE_URL to an external PostgreSQL URI.',
+        };
+      }
       try {
         if (!this.pgEmbeddedDb) {
-          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+          this.pgEmbeddedDb = new SqliteDatabaseSync(this.pgEmbeddedPath);
         }
         this.syncToSqliteInstance(this.pgEmbeddedDb);
         this.postgresUrl = cleanUrl || 'postgresql://local-embedded:5432/tizi_pg';
@@ -1084,7 +1310,13 @@ export class TiziDatabase {
       if (this.pgPool) {
         await this.pgPool.end().catch(() => {});
       }
-      const pool = new pg.Pool({ connectionString: cleanUrl, connectionTimeoutMillis: 3500 });
+      const ssl = resolvePostgresSslConfig(cleanUrl);
+      const pool = new pg.Pool({
+        connectionString: cleanUrl,
+        connectionTimeoutMillis: 5000,
+        max: this.isServerless ? 3 : 10,
+        ssl,
+      });
       await pool.query(`
         CREATE TABLE IF NOT EXISTS tizi_snapshots (
           id TEXT PRIMARY KEY,
@@ -1128,17 +1360,47 @@ export class TiziDatabase {
       this.postgresUrl = cleanUrl;
       this.pgConnected = true;
       this.activeDriver = 'postgres';
-      await this.syncExternalSqlAsync();
+
+      let hydratedFromRemote = false;
+      if (options?.hydrateFirst) {
+        try {
+          const snapRes = await pool.query(
+            `SELECT updated_at, payload_json FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`
+          );
+          const row = snapRes.rows?.[0] as { updated_at?: string | number; payload_json?: string } | undefined;
+          if (row?.payload_json) {
+            const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
+            const remoteHasData =
+              (Array.isArray(parsed.users) && parsed.users.length > 0) ||
+              (Array.isArray(parsed.events) && parsed.events.length > 0);
+            if (this.state.users.length === 0 || (remoteHasData && Number(row.updated_at || 0) > this.lastSyncAt)) {
+              this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+              hydratedFromRemote = true;
+            }
+          }
+        } catch {}
+      }
+
+      if (!hydratedFromRemote) {
+        await this.syncExternalSqlAsync();
+      }
       this.syncAllSync();
       return {
         ok: true,
         message: 'Connected to External PostgreSQL Pool and synced relational tables (users, rooms, roles, events, tizi_snapshots).',
       };
     } catch (err) {
-      // Fallback to Local Embedded PostgreSQL Engine if user wants local migration without remote server
+      // Fallback to Local Embedded PostgreSQL Engine if available and user wants local migration without remote server
+      if (!SqliteDatabaseSync) {
+        this.pgConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? `PostgreSQL connection failed: ${err.message}` : 'PostgreSQL connection failed',
+        };
+      }
       try {
         if (!this.pgEmbeddedDb) {
-          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+          this.pgEmbeddedDb = new SqliteDatabaseSync(this.pgEmbeddedPath);
         }
         this.syncToSqliteInstance(this.pgEmbeddedDb);
         this.postgresUrl = cleanUrl;
@@ -1159,12 +1421,22 @@ export class TiziDatabase {
     }
   }
 
-  public async connectMysql(url: string): Promise<{ ok: boolean; message: string }> {
+  public async connectMysql(
+    url: string,
+    options?: { hydrateFirst?: boolean }
+  ): Promise<{ ok: boolean; message: string }> {
     const cleanUrl = (url || process.env.MYSQL_URL || '').trim();
     if (!cleanUrl || cleanUrl.startsWith('mysql://local-embedded')) {
+      if (!SqliteDatabaseSync) {
+        this.mysqlConnected = false;
+        return {
+          ok: false,
+          message: 'Embedded SQLite driver unavailable in this runtime. Set MYSQL_URL to an external MySQL URI.',
+        };
+      }
       try {
         if (!this.mysqlEmbeddedDb) {
-          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+          this.mysqlEmbeddedDb = new SqliteDatabaseSync(this.mysqlEmbeddedPath);
         }
         this.syncToSqliteInstance(this.mysqlEmbeddedDb);
         this.mysqlUrl = cleanUrl || 'mysql://local-embedded:3306/tizi_mysql';
@@ -1210,16 +1482,48 @@ export class TiziDatabase {
       this.mysqlUrl = cleanUrl;
       this.mysqlConnected = true;
       this.activeDriver = 'mysql';
-      await this.syncExternalSqlAsync();
+
+      let hydratedFromRemote = false;
+      if (options?.hydrateFirst) {
+        try {
+          const [rows] = await pool.query(
+            `SELECT updated_at, payload_json FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`
+          );
+          const row = Array.isArray(rows)
+            ? (rows[0] as { updated_at?: string | number; payload_json?: string } | undefined)
+            : undefined;
+          if (row?.payload_json) {
+            const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
+            const remoteHasData =
+              (Array.isArray(parsed.users) && parsed.users.length > 0) ||
+              (Array.isArray(parsed.events) && parsed.events.length > 0);
+            if (this.state.users.length === 0 || (remoteHasData && Number(row.updated_at || 0) > this.lastSyncAt)) {
+              this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+              hydratedFromRemote = true;
+            }
+          }
+        } catch {}
+      }
+
+      if (!hydratedFromRemote) {
+        await this.syncExternalSqlAsync();
+      }
       this.syncAllSync();
       return {
         ok: true,
         message: 'Connected to External MySQL Pool and synced relational tables (users, tizi_snapshots).',
       };
     } catch (err) {
+      if (!SqliteDatabaseSync) {
+        this.mysqlConnected = false;
+        return {
+          ok: false,
+          message: err instanceof Error ? `MySQL connection failed: ${err.message}` : 'MySQL connection failed',
+        };
+      }
       try {
         if (!this.mysqlEmbeddedDb) {
-          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+          this.mysqlEmbeddedDb = new SqliteDatabaseSync(this.mysqlEmbeddedPath);
         }
         this.syncToSqliteInstance(this.mysqlEmbeddedDb);
         this.mysqlUrl = cleanUrl;
@@ -1243,10 +1547,10 @@ export class TiziDatabase {
   public setDriver(driver: DatabaseDriverType) {
     this.activeDriver = driver;
     this.state.activeDriver = driver;
-    if (driver === 'postgres' && !this.pgConnected) {
+    if (driver === 'postgres' && !this.pgConnected && SqliteDatabaseSync) {
       try {
         if (!this.pgEmbeddedDb) {
-          this.pgEmbeddedDb = new DatabaseSync(this.pgEmbeddedPath);
+          this.pgEmbeddedDb = new SqliteDatabaseSync(this.pgEmbeddedPath);
         }
         this.syncToSqliteInstance(this.pgEmbeddedDb);
         if (!this.postgresUrl) {
@@ -1254,10 +1558,10 @@ export class TiziDatabase {
         }
         this.pgConnected = true;
       } catch {}
-    } else if (driver === 'mysql' && !this.mysqlConnected) {
+    } else if (driver === 'mysql' && !this.mysqlConnected && SqliteDatabaseSync) {
       try {
         if (!this.mysqlEmbeddedDb) {
-          this.mysqlEmbeddedDb = new DatabaseSync(this.mysqlEmbeddedPath);
+          this.mysqlEmbeddedDb = new SqliteDatabaseSync(this.mysqlEmbeddedPath);
         }
         this.syncToSqliteInstance(this.mysqlEmbeddedDb);
         if (!this.mysqlUrl) {
@@ -3000,8 +3304,8 @@ export class TiziDatabase {
         // Fallback if schema wasn't initialized on embedded instance
       }
     }
-    // 2. Async single-row upsert if remote PostgreSQL or MySQL pool is active
-    if (this.pgPool && this.pgConnected) {
+    // 2. Async single-row upsert & coalesced snapshot mirror if remote PostgreSQL or MySQL pool is active
+    if (this.pgPool && this.pgConnected && !this.isServerless) {
       this.pgPool
         .query(
           `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
@@ -3018,6 +3322,7 @@ export class TiziDatabase {
         )
         .catch(() => {});
     }
+    this.enqueueExternalSqlSync();
     // 3. Persist JSON mirror snapshot
     try {
       this.state.activeDriver = this.activeDriver;
@@ -3053,6 +3358,7 @@ export class TiziDatabase {
           .run(eventId, roomId);
       } catch {}
     }
+    this.enqueueExternalSqlSync();
     try {
       fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
     } catch {}
@@ -3160,6 +3466,7 @@ export class TiziDatabase {
     } else {
       this.state.wrappedRoomKeys.push(envelope);
     }
+    this.enqueueExternalSqlSync();
     try {
       fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
     } catch {}

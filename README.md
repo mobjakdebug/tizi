@@ -19,6 +19,8 @@ npm run dev
 
 Open `http://localhost:3000`. The first account registered becomes the Server Owner.
 
+For **Vercel**, deploy directly (`vercel.json` + `api/index.ts` are preconfigured) and set `DATABASE_URL` to a PostgreSQL database (such as Neon or Supabase) for permanent persistence across serverless cold starts. Realtime sync falls back automatically from WebSockets to polling on serverless hosts.
+
 ## What's Included
 
 - **Messaging & Media**: DMs, server channels, replies, polls, bookmarks, voice notes, stickers/GIFs, and WebRTC voice rooms.

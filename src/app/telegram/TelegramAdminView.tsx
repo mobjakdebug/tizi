@@ -42,6 +42,7 @@ import {
   ServerRole,
 } from '../../shared/types';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
+import { parseJsonResponse } from '../cinny-node/apiClientHelpers';
 import { TelegramAvatar } from './TelegramAvatar';
 import {
   PERMISSION_DESCRIPTIONS,
@@ -323,7 +324,8 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
       const headers: Record<string, string> = {};
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
       const res = await fetch('/api/admin/db/export', { headers });
-      const data = await res.json();
+      const data = await parseJsonResponse(res);
+      if (!res.ok) throw new Error('Export failed');
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
