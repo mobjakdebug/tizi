@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Copy,
   Database,
   Download,
@@ -15,6 +16,7 @@ import {
   KeyRound,
   Lock,
   MessageSquare,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -53,6 +55,7 @@ import {
   formatPowerLevelBadge,
   formatStorageSize,
   getDatabaseEngineCards,
+  getPresetSqlQueries,
 } from './telegramAdminHelpers';
 import {
   canModerateTarget,
@@ -97,6 +100,8 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     rooms,
     authToken,
     configureDatabase,
+    testPostgresConnection,
+    syncRemoteDatabase,
     migrateDatabaseEngine,
     importDatabaseSnapshot,
     updateSecurityPolicy,
@@ -112,6 +117,9 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     updateRoomSettings,
     toggleFavoriteRoom,
     startDirectMessage,
+    createSpace,
+    updateSpaceSettings,
+    deleteSpaceById,
   } = useCinnyNode();
 
   const canAccessAdmin = Boolean(
@@ -133,8 +141,11 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     dbStatus?.lastMigration || null
   );
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isTestingNeon, setIsTestingNeon] = useState(false);
+  const [isSyncingNeon, setIsSyncingNeon] = useState<'push' | 'pull' | null>(null);
   const [pgUrl, setPgUrl] = useState('');
   const [myUrl, setMyUrl] = useState('');
+  const prefilledRemoteRef = useRef<{ pg: boolean; my: boolean }>({ pg: false, my: false });
   const [showRemoteUriConfig, setShowRemoteUriConfig] = useState(false);
   const [dbFeedback, setDbFeedback] = useState('');
   const [dbFeedbackOk, setDbFeedbackOk] = useState<boolean>(true);
@@ -169,9 +180,17 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
   const [rolePower, setRolePower] = useState('25');
   const [savedRoleId, setSavedRoleId] = useState<string | null>(null);
 
-  // Channel Governance state
+  // Channel & Server Governance state
   const [channelSearch, setChannelSearch] = useState('');
   const [roomRuleSavedId, setRoomRuleSavedId] = useState<string | null>(null);
+  const [showCreateServerForm, setShowCreateServerForm] = useState(false);
+  const [newServerName, setNewServerName] = useState('');
+  const [newServerTopic, setNewServerTopic] = useState('');
+  const [editingSpaceId, setEditingSpaceId] = useState<string | null>(null);
+  const [editingSpaceName, setEditingSpaceName] = useState('');
+  const [editingSpaceTopic, setEditingSpaceTopic] = useState('');
+  const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(null);
+  const [serverFeedback, setServerFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   // Moderation drawers state
   const [expandedModUserId, setExpandedModUserId] = useState<string | null>(null);
@@ -187,10 +206,12 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     if (dbStatus?.lastMigration) {
       setMigrationReceipt(dbStatus.lastMigration);
     }
-    if (dbStatus?.postgresUrlMasked && !pgUrl) {
+    if (dbStatus?.postgresUrlMasked && !prefilledRemoteRef.current.pg && !pgUrl) {
+      prefilledRemoteRef.current.pg = true;
       setPgUrl(dbStatus.postgresUrlMasked);
     }
-    if (dbStatus?.mysqlUrlMasked && !myUrl) {
+    if (dbStatus?.mysqlUrlMasked && !prefilledRemoteRef.current.my && !myUrl) {
+      prefilledRemoteRef.current.my = true;
       setMyUrl(dbStatus.mysqlUrlMasked);
     }
   }, [
@@ -216,6 +237,10 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
   }, [runAdminSqlQuery, canAccessAdmin]);
 
   const engineCards = useMemo(() => getDatabaseEngineCards(dbStatus), [dbStatus]);
+  const presetSqlQueries = useMemo(
+    () => getPresetSqlQueries(dbStatus?.activeDriver, Boolean(dbStatus?.isNeon)),
+    [dbStatus?.activeDriver, dbStatus?.isNeon]
+  );
   const totalRecords = useMemo(() => {
     if (!dbStatus?.tableCounts) return 0;
     return Object.values(dbStatus.tableCounts).reduce((sum, n) => sum + Number(n || 0), 0);
@@ -294,6 +319,50 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
     });
     setDbFeedbackOk(res.ok);
     setDbFeedback(res.message);
+  };
+
+  const handleTestNeon = async () => {
+    setIsTestingNeon(true);
+    setDbFeedback('Testing PostgreSQL / Neon connection...');
+    setDbFeedbackOk(true);
+    try {
+      const cleanUri = pgUrl.trim() && !pgUrl.includes('****') ? pgUrl.trim() : undefined;
+      const res = await testPostgresConnection(cleanUri);
+      setDbFeedbackOk(res.ok);
+      setDbFeedback(res.message);
+    } finally {
+      setIsTestingNeon(false);
+    }
+  };
+
+  const handleConnectNeon = async () => {
+    const cleanUri = pgUrl.trim() && !pgUrl.includes('****') ? pgUrl.trim() : undefined;
+    setSelectedDriver('postgres');
+    setDbFeedback('Connecting to Neon / PostgreSQL and syncing all 11 tables...');
+    setDbFeedbackOk(true);
+    const res = await configureDatabase({
+      driver: 'postgres',
+      postgresUrl: cleanUri,
+    });
+    setDbFeedbackOk(res.ok);
+    setDbFeedback(res.message);
+  };
+
+  const handleSyncNeon = async (direction: 'push' | 'pull') => {
+    setIsSyncingNeon(direction);
+    setDbFeedback(
+      direction === 'push'
+        ? 'Pushing local tables & snapshot to Neon PostgreSQL...'
+        : 'Pulling remote snapshot from Neon PostgreSQL...'
+    );
+    setDbFeedbackOk(true);
+    try {
+      const res = await syncRemoteDatabase(direction);
+      setDbFeedbackOk(res.ok);
+      setDbFeedback(res.message);
+    } finally {
+      setIsSyncingNeon(null);
+    }
   };
 
   const handleRunMigration = async () => {
@@ -934,6 +1003,170 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                 )}
               </section>
 
+              {/* Neon Serverless PostgreSQL & Vercel Integration */}
+              <section className="tg-admin-section" data-testid="neon-vercel-card">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div
+                      style={{
+                        width: 36,
+                        height: 36,
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(0, 229, 153, 0.12)',
+                        color: '#00E599',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Cloud size={18} />
+                    </div>
+                    <div>
+                      <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                        Neon Serverless PostgreSQL &amp; Vercel Sync
+                      </h2>
+                      <p
+                        style={{
+                          fontSize: '12.5px',
+                          color: 'var(--tg-text-muted)',
+                          margin: '2px 0 0',
+                        }}
+                      >
+                        Persist all users, servers, channels, and messages across Vercel serverless lambdas via Neon.
+                      </p>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 700,
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor:
+                          dbStatus?.postgresMode === 'remote-pool'
+                            ? 'rgba(49, 181, 69, 0.14)'
+                            : 'rgba(135, 116, 225, 0.14)',
+                        color:
+                          dbStatus?.postgresMode === 'remote-pool' ? '#31B545' : 'var(--tg-accent)',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {dbStatus?.postgresMode === 'remote-pool'
+                        ? `Connected · ${dbStatus.postgresLatencyMs ?? '—'}ms`
+                        : 'Embedded Local Mirror'}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: 'var(--tg-bg-secondary)',
+                        border: '1px solid var(--tg-border)',
+                        color: dbStatus?.postgresEnvConfigured ? '#31B545' : 'var(--tg-text-muted)',
+                      }}
+                    >
+                      {dbStatus?.postgresEnvConfigured
+                        ? 'Vercel Env: Detected'
+                        : 'Runtime URI Mode'}
+                    </span>
+                  </div>
+                </div>
+
+                {dbStatus?.postgresVersion && (
+                  <div
+                    style={{
+                      fontSize: '12px',
+                      color: 'var(--tg-text-secondary)',
+                      fontFamily: 'monospace',
+                    }}
+                  >
+                    Engine: {dbStatus.postgresVersion}
+                    {dbStatus.postgresTarget ? ` · ${dbStatus.postgresTarget}` : ''}
+                  </div>
+                )}
+
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tg-text-muted)' }}>
+                    Neon Connection URI (DATABASE_URL / POSTGRES_URL)
+                  </span>
+                  <input
+                    type="text"
+                    className="tg-admin-input"
+                    aria-label="Neon Connection URI"
+                    value={pgUrl}
+                    onChange={(e) => setPgUrl(e.target.value)}
+                    placeholder="postgresql://neondb_owner:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require"
+                    style={{ fontFamily: 'monospace', width: '100%' }}
+                  />
+                </label>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '8px',
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      data-testid="neon-test-btn"
+                      className="tg-admin-btn"
+                      disabled={isTestingNeon}
+                      onClick={handleTestNeon}
+                    >
+                      <RefreshCw size={14} />
+                      <span>{isTestingNeon ? 'Testing...' : 'Test URI'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="neon-connect-btn"
+                      className="tg-admin-btn tg-admin-btn-primary"
+                      onClick={handleConnectNeon}
+                    >
+                      <Database size={14} />
+                      <span>Connect &amp; Sync Neon</span>
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      data-testid="neon-push-btn"
+                      className="tg-admin-btn"
+                      disabled={isSyncingNeon !== null}
+                      onClick={() => handleSyncNeon('push')}
+                    >
+                      <Upload size={14} />
+                      <span>{isSyncingNeon === 'push' ? 'Pushing...' : 'Push Local → Neon'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="neon-pull-btn"
+                      className="tg-admin-btn"
+                      disabled={isSyncingNeon !== null}
+                      onClick={() => handleSyncNeon('pull')}
+                    >
+                      <Download size={14} />
+                      <span>{isSyncingNeon === 'pull' ? 'Pulling...' : 'Pull Neon → App'}</span>
+                    </button>
+                  </div>
+                </div>
+              </section>
+
               {/* Live Engine Migration & JSON Backups */}
               <section className="tg-admin-section" data-testid="database-migration-studio">
                 <div
@@ -1174,7 +1407,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                 </div>
 
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  {PRESET_SQL_QUERIES.map((q) => {
+                  {presetSqlQueries.map((q) => {
                     const active = sqlInput.trim() === q.sql.trim();
                     return (
                       <button
@@ -2944,13 +3177,139 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
               </section>
 
               {/* Server Folders Summary */}
-              <section className="tg-admin-section">
-                <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
-                  Server Folders ({spaces.length})
-                </h2>
+              <section className="tg-admin-section" data-testid="admin-server-folders-card">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                  }}
+                >
+                  <div>
+                    <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                      Server Folders ({spaces.length})
+                    </h2>
+                    <p style={{ fontSize: '13px', color: 'var(--tg-text-muted)', margin: '3px 0 0' }}>
+                      Create, rename, moderate, or permanently remove servers and their channels.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="admin-new-server-btn"
+                    className="tg-admin-btn tg-admin-btn-primary"
+                    onClick={() => setShowCreateServerForm((v) => !v)}
+                  >
+                    <Plus size={15} />
+                    <span>{showCreateServerForm ? 'Cancel' : 'New Server'}</span>
+                  </button>
+                </div>
+
+                {showCreateServerForm && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const cleanName = newServerName.trim();
+                      if (!cleanName) return;
+                      await createSpace({
+                        name: cleanName,
+                        topic: newServerTopic.trim() || `${cleanName} server`,
+                      });
+                      setNewServerName('');
+                      setNewServerTopic('');
+                      setShowCreateServerForm(false);
+                      setServerFeedback({ ok: true, text: `Created server "${cleanName}".` });
+                      setTimeout(() => setServerFeedback(null), 3200);
+                    }}
+                    style={{
+                      padding: '14px',
+                      borderRadius: '12px',
+                      backgroundColor: 'var(--tg-bg-secondary)',
+                      border: '1px solid var(--tg-border)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '10px',
+                      alignItems: 'flex-end',
+                    }}
+                  >
+                    <label style={{ flex: '1 1 180px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--tg-text-muted)' }}>
+                        Server Name
+                      </span>
+                      <input
+                        type="text"
+                        className="tg-admin-input"
+                        aria-label="New server name"
+                        value={newServerName}
+                        onChange={(e) => setNewServerName(e.target.value)}
+                        placeholder="e.g. Engineering HQ"
+                        required
+                      />
+                    </label>
+                    <label style={{ flex: '1 1 220px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--tg-text-muted)' }}>
+                        Topic (Optional)
+                      </span>
+                      <input
+                        type="text"
+                        className="tg-admin-input"
+                        aria-label="New server topic"
+                        value={newServerTopic}
+                        onChange={(e) => setNewServerTopic(e.target.value)}
+                        placeholder="Team workspace & announcements"
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      data-testid="admin-create-server-submit"
+                      className="tg-admin-btn tg-admin-btn-primary"
+                      style={{ height: 40 }}
+                    >
+                      Create Server
+                    </button>
+                  </form>
+                )}
+
+                {serverFeedback && (
+                  <div
+                    role="status"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '10px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      backgroundColor: serverFeedback.ok
+                        ? 'rgba(49, 181, 69, 0.12)'
+                        : 'rgba(239, 83, 80, 0.12)',
+                      color: serverFeedback.ok ? '#31B545' : '#EF5350',
+                      border: `1px solid ${
+                        serverFeedback.ok ? 'rgba(49, 181, 69, 0.3)' : 'rgba(239, 83, 80, 0.3)'
+                      }`,
+                    }}
+                  >
+                    {serverFeedback.text}
+                  </div>
+                )}
+
+                {spaces.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '22px 16px',
+                      textAlign: 'center',
+                      borderTop: '1px solid var(--tg-border)',
+                      color: 'var(--tg-text-muted)',
+                      fontSize: '13.5px',
+                    }}
+                  >
+                    No servers exist right now. Click &ldquo;New Server&rdquo; above to create one.
+                  </div>
+                ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   {spaces.map((sp) => {
                     const isExpandedSpaceMod = expandedModSpaceId === sp.spaceId;
+                    const isEditingThisSpace = editingSpaceId === sp.spaceId;
+                    const isConfirmingDelete = confirmDeleteSpaceId === sp.spaceId;
                     const spaceBannedIds = sp.bannedUserIds || [];
                     const activeSpaceMembers = users.filter((u) => sp.memberIds.includes(u.userId));
                     const bannedSpaceUsers = users.filter((u) => spaceBannedIds.includes(u.userId));
@@ -2960,6 +3319,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                     return (
                       <div
                         key={sp.spaceId}
+                        data-testid={`admin-space-row-${sp.spaceId}`}
                         style={{
                           padding: '12px 0',
                           borderTop: '1px solid var(--tg-border)',
@@ -2999,6 +3359,24 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
+                              data-testid={`admin-space-rename-btn-${sp.spaceId}`}
+                              className="tg-admin-btn"
+                              style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                              onClick={() => {
+                                if (isEditingThisSpace) {
+                                  setEditingSpaceId(null);
+                                } else {
+                                  setEditingSpaceId(sp.spaceId);
+                                  setEditingSpaceName(sp.name);
+                                  setEditingSpaceTopic(sp.topic || '');
+                                }
+                              }}
+                            >
+                              <Pencil size={13} />
+                              <span>{isEditingThisSpace ? 'Close' : 'Rename'}</span>
+                            </button>
+                            <button
+                              type="button"
                               data-testid={`admin-space-mod-btn-${sp.spaceId}`}
                               className={`tg-admin-btn ${isExpandedSpaceMod ? 'tg-admin-btn-primary' : ''}`}
                               style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
@@ -3011,8 +3389,111 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                               <Users size={13} />
                               <span>Members &amp; Bans ({activeSpaceMembers.length})</span>
                             </button>
+                            {isConfirmingDelete ? (
+                              <>
+                                <button
+                                  type="button"
+                                  data-testid={`admin-space-confirm-delete-${sp.spaceId}`}
+                                  className="tg-admin-btn tg-admin-btn-danger"
+                                  style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                                  onClick={async () => {
+                                    const res = await deleteSpaceById(sp.spaceId);
+                                    setConfirmDeleteSpaceId(null);
+                                    if (res.ok) {
+                                      setServerFeedback({
+                                        ok: true,
+                                        text: `Removed server "${sp.name}".`,
+                                      });
+                                    } else {
+                                      setServerFeedback({
+                                        ok: false,
+                                        text: res.error || 'Could not remove server.',
+                                      });
+                                    }
+                                    setTimeout(() => setServerFeedback(null), 3200);
+                                  }}
+                                >
+                                  <Trash2 size={13} />
+                                  <span>Confirm Remove</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="tg-admin-btn"
+                                  style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                                  onClick={() => setConfirmDeleteSpaceId(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid={`admin-space-delete-btn-${sp.spaceId}`}
+                                className="tg-admin-btn tg-admin-btn-danger"
+                                style={{ height: 30, padding: '0 10px', fontSize: '12px' }}
+                                onClick={() => setConfirmDeleteSpaceId(sp.spaceId)}
+                              >
+                                <Trash2 size={13} />
+                                <span>Remove Server</span>
+                              </button>
+                            )}
                           </div>
                         </div>
+
+                        {isEditingThisSpace && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              if (!editingSpaceName.trim()) return;
+                              await updateSpaceSettings(sp.spaceId, {
+                                name: editingSpaceName.trim(),
+                                topic: editingSpaceTopic.trim(),
+                              });
+                              setEditingSpaceId(null);
+                              setServerFeedback({
+                                ok: true,
+                                text: `Updated server "${editingSpaceName.trim()}".`,
+                              });
+                              setTimeout(() => setServerFeedback(null), 3000);
+                            }}
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: '10px',
+                              backgroundColor: 'var(--tg-bg-secondary)',
+                              border: '1px solid var(--tg-border)',
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              gap: '8px',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="tg-admin-input"
+                              aria-label="Edit server name"
+                              value={editingSpaceName}
+                              onChange={(e) => setEditingSpaceName(e.target.value)}
+                              style={{ flex: '1 1 160px', height: 34 }}
+                              required
+                            />
+                            <input
+                              type="text"
+                              className="tg-admin-input"
+                              aria-label="Edit server topic"
+                              value={editingSpaceTopic}
+                              onChange={(e) => setEditingSpaceTopic(e.target.value)}
+                              placeholder="Server topic"
+                              style={{ flex: '1 1 200px', height: 34 }}
+                            />
+                            <button
+                              type="submit"
+                              className="tg-admin-btn tg-admin-btn-primary"
+                              style={{ height: 34, padding: '0 12px', fontSize: '12px' }}
+                            >
+                              Save
+                            </button>
+                          </form>
+                        )}
 
                         {isExpandedSpaceMod && (
                           <div
@@ -3229,6 +3710,7 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                     );
                   })}
                 </div>
+                )}
               </section>
             </>
           )}

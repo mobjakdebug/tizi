@@ -3541,29 +3541,25 @@ export function CinnyGlobalModals() {
                   </Box>
 
                   <Box justifyContent="SpaceBetween" alignItems="Center" style={{ marginTop: 4 }}>
-                    {spaces.length > 1 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          deleteSpaceById(currentSpace.spaceId);
-                          setIsSpaceSettingsOpen(false);
-                        }}
-                        style={{
-                          padding: '9px 14px',
-                          borderRadius: '10px',
-                          border: '1px solid rgba(239, 68, 68, 0.35)',
-                          backgroundColor: 'rgba(239, 68, 68, 0.12)',
-                          color: '#EF4444',
-                          fontWeight: 700,
-                          fontSize: '12.5px',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Delete Server
-                      </button>
-                    ) : (
-                      <span />
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteSpaceById(currentSpace.spaceId);
+                        setIsSpaceSettingsOpen(false);
+                      }}
+                      style={{
+                        padding: '9px 14px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(239, 68, 68, 0.35)',
+                        backgroundColor: 'rgba(239, 68, 68, 0.12)',
+                        color: '#EF4444',
+                        fontWeight: 700,
+                        fontSize: '12.5px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Delete Server
+                    </button>
                     <Box gap="200">
                       <button
                         type="button"

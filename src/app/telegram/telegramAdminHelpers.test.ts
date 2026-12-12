@@ -7,10 +7,11 @@ import {
   formatPowerLevelBadge,
   formatStorageSize,
   getDatabaseEngineCards,
+  getPresetSqlQueries,
 } from './telegramAdminHelpers';
 import { DatabaseStatusInfo, RoomItem, ServerRole, UserProfile } from '../../shared/types';
 
-test('getDatabaseEngineCards marks active primary engine and formats endpoints', () => {
+test('getDatabaseEngineCards marks active primary engine and formats Neon vs standard PostgreSQL', () => {
   const status: DatabaseStatusInfo = {
     activeDriver: 'postgres',
     storageBytes: 204800,
@@ -20,8 +21,9 @@ test('getDatabaseEngineCards marks active primary engine and formats endpoints',
     jsonConnected: true,
     postgresConnected: true,
     mysqlConnected: false,
+    isNeon: true,
     postgresMode: 'remote-pool',
-    postgresTarget: 'postgresql://user:****@db.example.com:5432/tizi',
+    postgresTarget: 'postgresql://user:****@ep-test.neon.tech/neondb',
     lastSyncAt: Date.now(),
     engineVersion: '1.0.0',
     tableCounts: {
@@ -40,8 +42,24 @@ test('getDatabaseEngineCards marks active primary engine and formats endpoints',
   const pg = cards.find((c) => c.id === 'postgres');
   assert.equal(pg?.isPrimary, true);
   assert.equal(pg?.connected, true);
+  assert.equal(pg?.name, 'Neon PostgreSQL');
   assert.equal(pg?.modeLabel, 'Remote pg.Pool');
   assert.equal(cards.find((c) => c.id === 'sqlite')?.isPrimary, false);
+
+  const nonNeonCards = getDatabaseEngineCards({ ...status, isNeon: false });
+  assert.equal(nonNeonCards.find((c) => c.id === 'postgres')?.name, 'PostgreSQL');
+});
+
+test('getPresetSqlQueries adapts Schema Tables preset for Neon/PostgreSQL vs SQLite', () => {
+  const pgPresets = getPresetSqlQueries('postgres', true);
+  const pgSchema = pgPresets.find((p) => p.label === 'Schema Tables');
+  assert.ok(pgSchema);
+  assert.match(pgSchema.sql, /information_schema\.tables/);
+
+  const sqlitePresets = getPresetSqlQueries('sqlite', false);
+  const sqliteSchema = sqlitePresets.find((p) => p.label === 'Schema Tables');
+  assert.ok(sqliteSchema);
+  assert.match(sqliteSchema.sql, /sqlite_master/);
 });
 
 test('formatStorageSize and formatPowerLevelBadge produce clean tabular labels', () => {

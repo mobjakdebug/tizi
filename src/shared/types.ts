@@ -327,6 +327,11 @@ export interface DatabaseStatusInfo {
   postgresMode?: 'remote-pool' | 'embedded-local' | 'disconnected';
   mysqlTarget?: string;
   mysqlMode?: 'remote-pool' | 'embedded-local' | 'disconnected';
+  isNeon?: boolean;
+  isServerless?: boolean;
+  postgresEnvConfigured?: boolean;
+  postgresLatencyMs?: number;
+  postgresVersion?: string;
   sqliteSizeBytes?: number;
   jsonSizeBytes?: number;
   postgresConnected: boolean;

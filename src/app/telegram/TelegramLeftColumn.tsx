@@ -163,6 +163,16 @@ export function TelegramLeftColumn({
     return base;
   }, [rooms, spaces]);
 
+  useEffect(() => {
+    if (
+      activeFolderId !== 'all' &&
+      activeFolderId !== 'dms' &&
+      !spaces.some((sp) => sp.spaceId === activeFolderId)
+    ) {
+      setActiveFolderId('all');
+    }
+  }, [activeFolderId, spaces, setActiveFolderId]);
+
   // Sorted chats for current folder
   const visibleChats = useMemo(() => {
     const filtered = filterChatsByFolder(rooms, spaces, activeFolderId, searchQuery);
@@ -1435,6 +1445,10 @@ export function TelegramLeftColumn({
         <div className="tg-folder-tabs" role="tablist" aria-label="Chat folders">
           {folderTabs.map((folder) => {
             const active = activeFolderId === folder.id;
+            const matchedSpace =
+              folder.id !== 'all' && folder.id !== 'dms'
+                ? spaces.find((s) => s.spaceId === folder.id)
+                : undefined;
             return (
               <button
                 key={folder.id}
@@ -1444,6 +1458,16 @@ export function TelegramLeftColumn({
                 data-active={active}
                 className="tg-folder-tab"
                 onClick={() => setActiveFolderId(folder.id)}
+                onContextMenu={(e) => {
+                  if (!matchedSpace) return;
+                  e.preventDefault();
+                  openContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    kind: 'space',
+                    space: matchedSpace,
+                  });
+                }}
               >
                 <span>{folder.label}</span>
                 {folder.count > 0 && (

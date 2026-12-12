@@ -30,6 +30,22 @@ export const PRESET_SQL_QUERIES: Array<{ label: string; sql: string }> = [
   },
 ];
 
+export function getPresetSqlQueries(
+  driver: DatabaseDriverType = 'sqlite',
+  isNeon = false
+): Array<{ label: string; sql: string }> {
+  if (driver === 'postgres' || isNeon) {
+    return [
+      ...PRESET_SQL_QUERIES.slice(0, 4),
+      {
+        label: 'Schema Tables',
+        sql: "SELECT table_name AS name, table_type AS type FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name ASC;",
+      },
+    ];
+  }
+  return PRESET_SQL_QUERIES;
+}
+
 export const PERMISSION_DESCRIPTIONS: Record<
   keyof RolePermissions,
   { label: string; summary: string }
@@ -89,6 +105,7 @@ export function getDatabaseEngineCards(
   dbStatus: DatabaseStatusInfo | null
 ): DatabaseEngineCardData[] {
   const active = dbStatus?.activeDriver || 'sqlite';
+  const pgName = dbStatus?.isNeon ? 'Neon PostgreSQL' : 'PostgreSQL';
   return [
     {
       id: 'sqlite',
@@ -100,7 +117,7 @@ export function getDatabaseEngineCards(
     },
     {
       id: 'postgres',
-      name: 'PostgreSQL',
+      name: pgName,
       connected: Boolean(dbStatus?.postgresConnected),
       isPrimary: active === 'postgres',
       modeLabel:

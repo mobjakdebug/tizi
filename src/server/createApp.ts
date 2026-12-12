@@ -502,19 +502,56 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.delete('/api/spaces/:spaceId', (req, res) => {
-    const { spaceId } = req.params;
-    const ok = db.deleteSpace(spaceId);
-    if (!ok) {
-      res.status(400).json({ error: 'Cannot delete the last remaining space' });
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
       return;
     }
+    const { spaceId } = req.params;
+    const targetSpace = db.getSpaces().find((s) => s.spaceId === spaceId);
+    if (!targetSpace) {
+      res.status(404).json({ error: 'Server not found' });
+      return;
+    }
+    const actorPerms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    const canDelete =
+      actor.powerLevel >= 100 ||
+      actor.roleIds?.includes('role_admin') ||
+      actorPerms.manageRooms ||
+      targetSpace.ownerId === actor.userId;
+    if (!canDelete) {
+      res.status(403).json({ error: 'Insufficient permissions to delete this server' });
+      return;
+    }
+    const ok = db.deleteSpace(spaceId);
+    if (!ok) {
+      res.status(404).json({ error: 'Server not found' });
+      return;
+    }
+    db.addAuditLog({
+      actorUserId: actor.userId,
+      peerUserId: spaceId,
+      peerDeviceId: 'SERVER_ADMIN',
+      method: 'admin-action',
+      status: 'verified',
+      details: `Deleted server ${targetSpace.name} (${spaceId})`,
+    });
     broadcast({
       type: 'spaces_updated',
       spaces: db.getSpaces(),
       rooms: db.getRooms(),
       dbStatus: db.getStatus(),
     });
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      spaces: db.getSpacesForUser(actor),
+      rooms: db.getRoomsForUser(actor),
+      dbStatus: db.getStatus(),
+    });
   });
 
   app.post('/api/spaces/update', (req, res) => {
@@ -533,23 +570,60 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/spaces/delete', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
     const { spaceId } = req.body as { spaceId?: string };
     if (!spaceId) {
       res.status(400).json({ error: 'spaceId is required' });
       return;
     }
-    const ok = db.deleteSpace(spaceId);
-    if (!ok) {
-      res.status(400).json({ error: 'Cannot delete the last remaining space' });
+    const targetSpace = db.getSpaces().find((s) => s.spaceId === spaceId);
+    if (!targetSpace) {
+      res.status(404).json({ error: 'Server not found' });
       return;
     }
+    const actorPerms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    const canDelete =
+      actor.powerLevel >= 100 ||
+      actor.roleIds?.includes('role_admin') ||
+      actorPerms.manageRooms ||
+      targetSpace.ownerId === actor.userId;
+    if (!canDelete) {
+      res.status(403).json({ error: 'Insufficient permissions to delete this server' });
+      return;
+    }
+    const ok = db.deleteSpace(spaceId);
+    if (!ok) {
+      res.status(404).json({ error: 'Server not found' });
+      return;
+    }
+    db.addAuditLog({
+      actorUserId: actor.userId,
+      peerUserId: spaceId,
+      peerDeviceId: 'SERVER_ADMIN',
+      method: 'admin-action',
+      status: 'verified',
+      details: `Deleted server ${targetSpace.name} (${spaceId})`,
+    });
     broadcast({
       type: 'spaces_updated',
       spaces: db.getSpaces(),
       rooms: db.getRooms(),
       dbStatus: db.getStatus(),
     });
-    res.json({ ok: true, spaces: db.getSpaces(), rooms: db.getRooms() });
+    res.json({
+      ok: true,
+      spaces: db.getSpacesForUser(actor),
+      rooms: db.getRoomsForUser(actor),
+      dbStatus: db.getStatus(),
+    });
   });
 
   // --- Rooms & DMs ---
@@ -2099,6 +2173,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       postgresUrl,
       mysqlUrl,
       actorUserId: actor.userId,
+      switchActiveToTarget: true,
     });
 
     broadcast({
@@ -2106,22 +2181,68 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       dbStatus: migResult.status,
       verificationLogs: db.getVerificationLogs(),
     });
-    res.json({
+    res.status(migResult.ok ? 200 : 400).json({
       ok: migResult.ok,
+      error: migResult.ok ? undefined : migResult.message,
       message: migResult.message,
       receipt: migResult.receipt,
       dbStatus: migResult.status,
     });
   });
 
+  app.post('/api/admin/db/test', async (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
+    const { postgresUrl } = req.body as { postgresUrl?: string };
+    const result = await db.testPostgresConnection(postgresUrl);
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      dbStatus: db.getStatus(),
+    });
+  });
+
+  app.post('/api/admin/db/sync', async (req, res) => {
+    const actor = requireAdmin(req, res);
+    if (!actor) return;
+    const { direction } = req.body as { direction?: 'push' | 'pull' };
+    const cleanDir = direction === 'pull' ? 'pull' : 'push';
+    const result = await db.syncPostgresDirection(cleanDir);
+    if (result.ok) {
+      if (cleanDir === 'pull') {
+        broadcast({
+          type: 'users_updated',
+          users: db.getPublicUsers(),
+          spaces: db.getSpaces(),
+          rooms: db.getRooms(),
+          joinRequests: db.getJoinRequests(),
+          verificationLogs: db.getVerificationLogs(),
+          dbStatus: result.status,
+        });
+      } else {
+        broadcast({
+          type: 'db_status_updated',
+          dbStatus: result.status,
+          verificationLogs: db.getVerificationLogs(),
+        });
+      }
+    }
+    res.status(result.ok ? 200 : 400).json({
+      ok: result.ok,
+      error: result.ok ? undefined : result.message,
+      message: result.message,
+      dbStatus: result.status,
+    });
+  });
+
   app.post('/api/admin/db/migrate', async (req, res) => {
     const actor = requireAdmin(req, res);
     if (!actor) return;
-    const { sourceDriver, targetDriver, postgresUrl, mysqlUrl } = req.body as {
+    const { sourceDriver, targetDriver, postgresUrl, mysqlUrl, switchActiveToTarget } = req.body as {
       sourceDriver?: DatabaseDriverType;
       targetDriver?: DatabaseDriverType;
       postgresUrl?: string;
       mysqlUrl?: string;
+      switchActiveToTarget?: boolean;
     };
     if (!targetDriver) {
       res.status(400).json({ error: 'targetDriver is required' });
@@ -2133,13 +2254,18 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       postgresUrl,
       mysqlUrl,
       actorUserId: actor.userId,
+      switchActiveToTarget,
     });
     broadcast({
       type: 'db_status_updated',
       dbStatus: result.status,
       verificationLogs: db.getVerificationLogs(),
     });
-    res.json(result);
+    res.status(result.ok ? 200 : 400).json({
+      ...result,
+      error: result.ok ? undefined : result.message,
+      dbStatus: result.status,
+    });
   });
 
   app.post('/api/admin/db/import', (req, res) => {

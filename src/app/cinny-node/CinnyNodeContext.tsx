@@ -247,7 +247,7 @@ interface CinnyNodeContextValue {
     joinRule?: 'public' | 'invite' | 'restricted';
   }) => Promise<void>;
   updateSpaceSettings: (spaceId: string, patch: Partial<SpaceItem>) => Promise<void>;
-  deleteSpaceById: (spaceId: string) => Promise<void>;
+  deleteSpaceById: (spaceId: string) => Promise<{ ok: boolean; error?: string }>;
   reorderRoomsAndCategories: (params: {
     spaceId?: string;
     roomOrders?: Array<{
@@ -314,6 +314,18 @@ interface CinnyNodeContextValue {
     postgresUrl?: string;
     mysqlUrl?: string;
   }) => Promise<{ ok: boolean; message: string }>;
+  testPostgresConnection: (postgresUrl?: string) => Promise<{
+    ok: boolean;
+    latencyMs?: number;
+    version?: string;
+    isNeon?: boolean;
+    maskedUrl?: string;
+    message: string;
+  }>;
+  syncRemoteDatabase: (direction: 'push' | 'pull') => Promise<{
+    ok: boolean;
+    message: string;
+  }>;
   runAdminSqlQuery: (
     sql: string
   ) => Promise<{ columns: string[]; rows: Record<string, unknown>[]; error?: string }>;
@@ -650,6 +662,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const webrtcListenersRef = useRef<Set<(packet: WebRtcSignalPacket) => void>>(new Set());
+  const skipNextTokenFetchRef = useRef<string | null>(null);
+  const authenticatedRef = useRef<boolean>(false);
+  const authTransitionInFlightRef = useRef<boolean>(false);
+  const bootstrapGenerationRef = useRef<number>(0);
+  const wsConnectedRef = useRef<boolean>(false);
+  const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
+  const decryptedCacheRef = useRef<Record<string, DecryptedEventResult>>({});
+  const decryptedSigRef = useRef<Record<string, string>>({});
+  const recentConfirmedEventsRef = useRef<
+    Map<string, { event: TimelineEvent; confirmedAt: number }>
+  >(new Map());
   const [deviceKeyBundle, setDeviceKeyBundle] = useState<DeviceEcdhKeyBundle | null>(null);
   const [roomHasMoreHistory, setRoomHasMoreHistory] = useState<Record<string, boolean>>({});
 
@@ -800,62 +823,97 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     root.style.setProperty('--tizi-accent-border', `${accentColor}55`);
   }, [activeTheme, themeId, accentColor]);
 
-  const persistSavedAccount = useCallback((token: string, user: UserProfile) => {
-    try {
-      localStorage.setItem('tizi_auth_token', token);
-      setAuthToken(token);
-      setSavedAccounts((prev) => {
-        const filtered = prev.filter((a) => a.userId !== user.userId);
-        const next: SavedAccountSession[] = [
-          {
-            token,
-            userId: user.userId,
-            username: user.username,
-            displayName: user.displayName,
-            avatarColor: user.avatarColor,
-          },
-          ...filtered,
-        ];
-        localStorage.setItem('tizi_saved_accounts', JSON.stringify(next));
-        return next;
-      });
-    } catch {}
+  const recordConfirmedEvent = useCallback((ev: TimelineEvent) => {
+    const now = Date.now();
+    recentConfirmedEventsRef.current.set(ev.eventId, { event: ev, confirmedAt: now });
+    for (const [id, entry] of recentConfirmedEventsRef.current.entries()) {
+      if (now - entry.confirmedAt > 60000) {
+        recentConfirmedEventsRef.current.delete(id);
+      }
+    }
   }, []);
+
+  const persistSavedAccount = useCallback(
+    (token: string, user: UserProfile, opts?: { skipTokenFetch?: boolean }) => {
+      try {
+        localStorage.setItem('tizi_auth_token', token);
+        if (opts?.skipTokenFetch) {
+          skipNextTokenFetchRef.current = token;
+        }
+        setAuthToken(token);
+        setSavedAccounts((prev) => {
+          const filtered = prev.filter((a) => a.userId !== user.userId);
+          const next: SavedAccountSession[] = [
+            {
+              token,
+              userId: user.userId,
+              username: user.username,
+              displayName: user.displayName,
+              avatarColor: user.avatarColor,
+            },
+            ...filtered,
+          ];
+          localStorage.setItem('tizi_saved_accounts', JSON.stringify(next));
+          return next;
+        });
+      } catch {}
+    },
+    []
+  );
 
   const decryptAndCacheEvents = useCallback(async (events: TimelineEvent[]) => {
     if (events.length === 0) return;
+    const pending: Array<{ ev: TimelineEvent; sig: string }> = [];
+    for (const ev of events) {
+      const sig = `${ev.editedAt || 0}:${ev.redacted ? 1 : 0}:${
+        ev.encryptedPayload?.ciphertext?.slice(0, 16) || ''
+      }`;
+      if (decryptedSigRef.current[ev.eventId] === sig && decryptedCacheRef.current[ev.eventId]) {
+        continue;
+      }
+      pending.push({ ev, sig });
+    }
+    if (pending.length === 0) return;
+
     const entries = await Promise.all(
-      events.map(async (ev) => {
+      pending.map(async ({ ev, sig }) => {
         if (ev.redacted) {
-          return [
-            ev.eventId,
-            {
+          return {
+            eventId: ev.eventId,
+            sig,
+            val: {
               plaintext: '[Message deleted]',
               verified: true,
               sessionId: ev.encryptedPayload.sessionId,
               ratchetIndex: ev.encryptedPayload.ratchetIndex,
-            },
-          ] as const;
+            } as DecryptedEventResult,
+          };
         }
         const dec = await decryptRoomEvent({
           payload: ev.encryptedPayload,
           roomId: ev.roomId,
           senderId: ev.senderId,
         });
-        return [
-          ev.eventId,
-          {
+        return {
+          eventId: ev.eventId,
+          sig,
+          val: {
             ...dec,
             plaintext: dec.verified ? dec.plaintext : ev.plaintextFallback || dec.plaintext,
-          },
-        ] as const;
+          } as DecryptedEventResult,
+        };
       })
     );
 
+    for (const item of entries) {
+      decryptedSigRef.current[item.eventId] = item.sig;
+      decryptedCacheRef.current[item.eventId] = item.val;
+    }
+
     setDecryptedMap((prev) => {
       const next = { ...prev };
-      for (const [id, val] of entries) {
-        next[id] = val;
+      for (const item of entries) {
+        next[item.eventId] = item.val;
       }
       return next;
     });
@@ -863,6 +921,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const applyBootstrap = useCallback(
     async (data: BootstrapResponse) => {
+      authenticatedRef.current = Boolean(data.authenticated);
       setAuthenticated(data.authenticated);
       setCurrentUser(data.currentUser);
       setUsers(data.users);
@@ -879,17 +938,54 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       setJoinRequests(data.joinRequests || []);
       setDiscoverableSpaces(data.discoverableSpaces || []);
       setDiscoverableRooms(data.discoverableRooms || []);
+
+      const now = Date.now();
+      const serverSeenIds = new Set<string>();
+      for (const list of Object.values(data.eventsByRoom)) {
+        for (const ev of list) serverSeenIds.add(ev.eventId);
+      }
+
       setEventsByRoom((prev) => {
-        const merged: Record<string, TimelineEvent[]> = { ...data.eventsByRoom };
-        for (const [rId, prevList] of Object.entries(prev)) {
-          const tempItems = (prevList || []).filter((e) => e.eventId.startsWith('temp_'));
-          if (tempItems.length > 0) {
-            const serverList = merged[rId] || [];
-            merged[rId] = [...serverList, ...tempItems];
+        const merged: Record<string, TimelineEvent[]> = {};
+        const validRoomIds = new Set(data.rooms.map((r) => r.roomId));
+
+        for (const [rId, serverList] of Object.entries(data.eventsByRoom)) {
+          const map = new Map<string, TimelineEvent>();
+          for (const ev of serverList) {
+            map.set(ev.eventId, ev);
+          }
+          // Preserve unexpired optimistic temp_ messages and recently confirmed local writes
+          const prevList = prev[rId] || [];
+          for (const ev of prevList) {
+            if (ev.eventId.startsWith('temp_')) {
+              map.set(ev.eventId, ev);
+            }
+          }
+          for (const entry of recentConfirmedEventsRef.current.values()) {
+            if (entry.event.roomId === rId && now - entry.confirmedAt <= 45000) {
+              const existing = map.get(entry.event.eventId);
+              if (
+                !existing ||
+                (entry.event.redacted && !existing.redacted) ||
+                (entry.event.editedAt || 0) > (existing.editedAt || 0)
+              ) {
+                map.set(entry.event.eventId, entry.event);
+              }
+            }
+          }
+          merged[rId] = Array.from(map.values()).sort((a, b) => a.timestamp - b.timestamp);
+        }
+
+        // Also include recent confirmed events for valid rooms that were empty in server payload
+        for (const entry of recentConfirmedEventsRef.current.values()) {
+          const rId = entry.event.roomId;
+          if (validRoomIds.has(rId) && !merged[rId] && now - entry.confirmedAt <= 45000) {
+            merged[rId] = [entry.event];
           }
         }
         return merged;
       });
+
       if (data.callsByRoom) {
         setCallsByRoom(data.callsByRoom);
       }
@@ -897,8 +993,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
       if (data.spaces.length > 0) {
         setSelectedSpaceId((prev) =>
-          data.spaces.some((s) => s.spaceId === prev) ? prev : data.spaces[0].spaceId
+          prev && data.spaces.some((s) => s.spaceId === prev) ? prev : data.spaces[0].spaceId
         );
+      } else {
+        setSelectedSpaceId(null);
       }
 
       if (data.rooms.length > 0) {
@@ -931,27 +1029,69 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshScopedBootstrap = useCallback(async () => {
-    try {
-      const headers: Record<string, string> = {};
-      const activeTok = localStorage.getItem('tizi_auth_token') || authToken;
-      if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
-      const res = await fetch('/api/bootstrap', { headers });
-      if (res.ok) {
-        const data = await parseJsonResponse<BootstrapResponse>(res);
-        await applyBootstrap(data);
+    if (authTransitionInFlightRef.current) {
+      return;
+    }
+    if (bootstrapInFlightRef.current) {
+      return bootstrapInFlightRef.current;
+    }
+    const reqGen = bootstrapGenerationRef.current;
+    const task = (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        const activeTok = localStorage.getItem('tizi_auth_token') || authToken;
+        if (activeTok) headers.Authorization = `Bearer ${activeTok}`;
+        const res = await fetch('/api/bootstrap', { headers });
+        if (res.ok) {
+          const data = await parseJsonResponse<BootstrapResponse>(res);
+          if (reqGen !== bootstrapGenerationRef.current || authTransitionInFlightRef.current) {
+            return;
+          }
+          await applyBootstrap(data);
+        }
+      } catch {} finally {
+        bootstrapInFlightRef.current = null;
       }
-    } catch {}
+    })();
+    bootstrapInFlightRef.current = task;
+    return task;
   }, [authToken, applyBootstrap]);
 
+  const refreshScopedBootstrapRef = useRef(refreshScopedBootstrap);
+  const decryptAndCacheEventsRef = useRef(decryptAndCacheEvents);
+
   useEffect(() => {
+    refreshScopedBootstrapRef.current = refreshScopedBootstrap;
+  }, [refreshScopedBootstrap]);
+
+  useEffect(() => {
+    decryptAndCacheEventsRef.current = decryptAndCacheEvents;
+  }, [decryptAndCacheEvents]);
+
+  useEffect(() => {
+    authenticatedRef.current = authenticated;
+  }, [authenticated]);
+
+  useEffect(() => {
+    wsConnectedRef.current = wsConnected;
+  }, [wsConnected]);
+
+  useEffect(() => {
+    if (authToken && skipNextTokenFetchRef.current === authToken) {
+      setLoading(false);
+      return;
+    }
     let mounted = true;
+    const reqGen = bootstrapGenerationRef.current;
     async function loadBootstrap() {
       try {
         const headers: Record<string, string> = {};
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
         const res = await fetch('/api/bootstrap', { headers });
         const data = await parseJsonResponse<BootstrapResponse>(res);
-        if (!mounted) return;
+        if (!mounted || reqGen !== bootstrapGenerationRef.current || authTransitionInFlightRef.current) {
+          return;
+        }
 
         if (!data.authenticated && authToken) {
           let storedSaved: SavedAccountSession[] = [];
@@ -980,7 +1120,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
                 bootstrap: BootstrapResponse;
               }>(resumeRes);
               if (!mounted) return;
-              persistSavedAccount(resumeData.token, resumeData.user);
+              bootstrapGenerationRef.current += 1;
+              persistSavedAccount(resumeData.token, resumeData.user, { skipTokenFetch: true });
               await applyBootstrap(resumeData.bootstrap);
               return;
             }
@@ -993,6 +1134,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        if (reqGen !== bootstrapGenerationRef.current || authTransitionInFlightRef.current) {
+          return;
+        }
         await applyBootstrap(data);
       } catch (err) {
         console.error('Bootstrap error:', err);
@@ -1012,10 +1156,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     let openedOnce = false;
     let failedWithoutOpenCount = 0;
+    let pollTick = 0;
 
     function connectWs() {
       if (!active) return;
       if (shouldDisableRealtimeWebSocket(window.location.hostname, failedWithoutOpenCount)) {
+        wsConnectedRef.current = false;
         setWsConnected(false);
         return;
       }
@@ -1028,6 +1174,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         openedOnce = true;
         failedWithoutOpenCount = 0;
+        wsConnectedRef.current = true;
         setWsConnected(true);
         if (pingInterval) clearInterval(pingInterval);
         pingInterval = setInterval(() => {
@@ -1040,6 +1187,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       };
       ws.onclose = () => {
         if (!active) return;
+        wsConnectedRef.current = false;
         setWsConnected(false);
         if (pingInterval) clearInterval(pingInterval);
         if (!openedOnce) {
@@ -1051,7 +1199,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         reconnectTimer = setTimeout(connectWs, openedOnce ? 900 : 1800);
       };
       ws.onerror = () => {
-        if (active) setWsConnected(false);
+        if (active) {
+          wsConnectedRef.current = false;
+          setWsConnected(false);
+        }
       };
 
       ws.onmessage = async (msgEvent) => {
@@ -1060,7 +1211,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           if (data.type === 'pong') return;
           if (data.type === 'event_created' && data.event) {
             const ev: TimelineEvent = data.event;
-            await decryptAndCacheEvents([ev]);
+            await decryptAndCacheEventsRef.current([ev]);
             setEventsByRoom((prev) => {
               const list = prev[ev.roomId] || [];
               if (list.some((item) => item.eventId === ev.eventId)) return prev;
@@ -1069,7 +1220,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'event_updated' && data.event) {
             const ev: TimelineEvent = data.event;
-            await decryptAndCacheEvents([ev]);
+            await decryptAndCacheEventsRef.current([ev]);
             setEventsByRoom((prev) => {
               const list = prev[ev.roomId] || [];
               return {
@@ -1078,23 +1229,35 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
               };
             });
           } else if (data.type === 'room_created' && data.room) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'room_updated' && data.room) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.verificationLog) {
               setVerificationLogs((prev) => [data.verificationLog, ...prev]);
             }
           } else if (data.type === 'rooms_updated' && data.rooms) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'space_created' && data.space) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'space_updated' && data.space) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
           } else if (data.type === 'spaces_updated' && data.spaces) {
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'user_updated' && data.user) {
             const usr: UserProfile = data.user;
@@ -1109,12 +1272,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
                   try {
                     localStorage.removeItem('tizi_auth_token');
                   } catch {}
+                  authenticatedRef.current = false;
                   setAuthenticated(false);
                   return null;
                 }
-                if (prev.approvalStatus !== usr.approvalStatus) {
+                if (prev.approvalStatus !== usr.approvalStatus && !authTransitionInFlightRef.current) {
                   setTimeout(() => {
-                    refreshScopedBootstrap();
+                    refreshScopedBootstrapRef.current();
                   }, 10);
                 }
                 return usr;
@@ -1126,7 +1290,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             }
           } else if (data.type === 'users_updated' && data.users) {
             setUsers(data.users);
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
             if (data.verificationLogs) setVerificationLogs(data.verificationLogs);
             if (data.dbStatus) setDbStatus(data.dbStatus);
           } else if (data.type === 'roles_updated' && data.roles) {
@@ -1142,11 +1308,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             if (data.securityPolicy) setSecurityPolicy(data.securityPolicy);
           } else if (data.type === 'join_requests_updated' && data.joinRequests) {
             setJoinRequests(data.joinRequests);
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
           } else if (data.type === 'security_policy_updated' && data.securityPolicy) {
             setSecurityPolicy(data.securityPolicy);
             if (data.dbStatus) setDbStatus(data.dbStatus);
-            await refreshScopedBootstrap();
+            if (authenticatedRef.current && !authTransitionInFlightRef.current) {
+              await refreshScopedBootstrapRef.current();
+            }
           } else if (data.type === 'hello' && data.callsByRoom) {
             setCallsByRoom(data.callsByRoom);
           } else if (data.type === 'call_updated' && data.roomId) {
@@ -1179,12 +1349,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
     connectWs();
 
-    // Background sync fallback every 2.5s so proxy WebSocket drops never stall messages, avatars, or approvals
+    // Adaptive background sync: skip while logged out, every 12s when WS active, every 4s on serverless/no-WS
     const syncTimer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        refreshScopedBootstrap();
-      }
-    }, 2500);
+      if (!authenticatedRef.current || document.visibilityState !== 'visible') return;
+      pollTick += 1;
+      if (wsConnectedRef.current && pollTick % 3 !== 0) return;
+      refreshScopedBootstrapRef.current();
+    }, 4000);
 
     return () => {
       active = false;
@@ -1193,7 +1364,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       clearInterval(syncTimer);
       wsRef.current?.close();
     };
-  }, [decryptAndCacheEvents, refreshScopedBootstrap]);
+  }, []);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1253,66 +1424,84 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       registrationKey?: string;
       joinReason?: string;
     }) => {
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-      });
-      const data = await parseJsonResponse<{
-        error?: string;
-        token: string;
-        user: UserProfile;
-        bootstrap: BootstrapResponse;
-      }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Registration failed');
+      authTransitionInFlightRef.current = true;
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const data = await parseJsonResponse<{
+          error?: string;
+          token: string;
+          user: UserProfile;
+          bootstrap: BootstrapResponse;
+        }>(res);
+        if (!res.ok) {
+          throw new Error(data.error || 'Registration failed');
+        }
+        bootstrapGenerationRef.current += 1;
+        persistSavedAccount(data.token, data.user, { skipTokenFetch: true });
+        await applyBootstrap(data.bootstrap);
+      } finally {
+        authTransitionInFlightRef.current = false;
       }
-      persistSavedAccount(data.token, data.user);
-      await applyBootstrap(data.bootstrap);
     },
     [persistSavedAccount, applyBootstrap]
   );
 
   const loginAccount = useCallback(
     async (params: { username: string; password: string }) => {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-      });
-      const data = await parseJsonResponse<{
-        error?: string;
-        token: string;
-        user: UserProfile;
-        bootstrap: BootstrapResponse;
-      }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Login failed');
+      authTransitionInFlightRef.current = true;
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const data = await parseJsonResponse<{
+          error?: string;
+          token: string;
+          user: UserProfile;
+          bootstrap: BootstrapResponse;
+        }>(res);
+        if (!res.ok) {
+          throw new Error(data.error || 'Login failed');
+        }
+        bootstrapGenerationRef.current += 1;
+        persistSavedAccount(data.token, data.user, { skipTokenFetch: true });
+        await applyBootstrap(data.bootstrap);
+      } finally {
+        authTransitionInFlightRef.current = false;
       }
-      persistSavedAccount(data.token, data.user);
-      await applyBootstrap(data.bootstrap);
     },
     [persistSavedAccount, applyBootstrap]
   );
 
   const resetPasswordAccount = useCallback(
     async (params: { username: string; newPassword: string }) => {
-      const res = await fetch('/api/auth/reset-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(params),
-      });
-      const data = await parseJsonResponse<{
-        error?: string;
-        token: string;
-        user: UserProfile;
-        bootstrap: BootstrapResponse;
-      }>(res);
-      if (!res.ok) {
-        throw new Error(data.error || 'Password reset failed');
+      authTransitionInFlightRef.current = true;
+      try {
+        const res = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(params),
+        });
+        const data = await parseJsonResponse<{
+          error?: string;
+          token: string;
+          user: UserProfile;
+          bootstrap: BootstrapResponse;
+        }>(res);
+        if (!res.ok) {
+          throw new Error(data.error || 'Password reset failed');
+        }
+        bootstrapGenerationRef.current += 1;
+        persistSavedAccount(data.token, data.user, { skipTokenFetch: true });
+        await applyBootstrap(data.bootstrap);
+      } finally {
+        authTransitionInFlightRef.current = false;
       }
-      persistSavedAccount(data.token, data.user);
-      await applyBootstrap(data.bootstrap);
     },
     [persistSavedAccount, applyBootstrap]
   );
@@ -1334,36 +1523,42 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         (a) => a.token === token || a.userId === token || a.username === token
       );
 
-      const resumeRes = await fetch('/api/auth/resume', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          token: matched?.token || token,
-          username: matched?.username,
-          userId: matched?.userId,
-          displayName: matched?.displayName,
-          avatarColor: matched?.avatarColor,
-        }),
-      });
+      authTransitionInFlightRef.current = true;
+      try {
+        const resumeRes = await fetch('/api/auth/resume', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            token: matched?.token || token,
+            username: matched?.username,
+            userId: matched?.userId,
+            displayName: matched?.displayName,
+            avatarColor: matched?.avatarColor,
+          }),
+        });
 
-      if (resumeRes.ok) {
-        const resumeData = await parseJsonResponse<{
-          token: string;
-          user: UserProfile;
-          bootstrap: BootstrapResponse;
-        }>(resumeRes);
-        persistSavedAccount(resumeData.token, resumeData.user);
-        await applyBootstrap(resumeData.bootstrap);
-        return;
+        if (resumeRes.ok) {
+          const resumeData = await parseJsonResponse<{
+            token: string;
+            user: UserProfile;
+            bootstrap: BootstrapResponse;
+          }>(resumeRes);
+          bootstrapGenerationRef.current += 1;
+          persistSavedAccount(resumeData.token, resumeData.user, { skipTokenFetch: true });
+          await applyBootstrap(resumeData.bootstrap);
+          return;
+        }
+
+        const errData = await parseJsonResponse<{ error?: string }>(resumeRes).catch(
+          () => ({} as { error?: string })
+        );
+        throw new Error(errData.error || 'Could not resume saved session');
+      } finally {
+        authTransitionInFlightRef.current = false;
       }
-
-      const errData = await parseJsonResponse<{ error?: string }>(resumeRes).catch(
-        () => ({} as { error?: string })
-      );
-      throw new Error(errData.error || 'Could not resume saved session');
     },
     [savedAccounts, persistSavedAccount, applyBootstrap]
   );
@@ -1379,6 +1574,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logoutAccount = useCallback(async () => {
+    bootstrapGenerationRef.current += 1;
+    skipNextTokenFetchRef.current = null;
+    authenticatedRef.current = false;
     if (authToken) {
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -1693,15 +1891,23 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
 
         if (ok && created && created.eventId) {
+          recordConfirmedEvent(created);
+          const createdSig = `${created.editedAt || 0}:${created.redacted ? 1 : 0}:${
+            created.encryptedPayload?.ciphertext?.slice(0, 16) || ''
+          }`;
+          const createdDecVal: DecryptedEventResult = {
+            plaintext: textToSend,
+            verified: true,
+            sessionId: created.encryptedPayload.sessionId,
+            ratchetIndex: created.encryptedPayload.ratchetIndex,
+          };
+          decryptedSigRef.current[created.eventId] = createdSig;
+          decryptedCacheRef.current[created.eventId] = createdDecVal;
+
           setDecryptedMap((prev) => {
             const next = { ...prev };
             delete next[tempEventId];
-            next[created.eventId] = {
-              plaintext: textToSend,
-              verified: true,
-              sessionId: created.encryptedPayload.sessionId,
-              ratchetIndex: created.encryptedPayload.ratchetIndex,
-            };
+            next[created.eventId] = createdDecVal;
             return next;
           });
           setEventsByRoom((prev) => {
@@ -1727,6 +1933,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       updateRoomTopic,
       authHeaders,
       safeApiCall,
+      recordConfirmedEvent,
     ]
   );
 
@@ -1771,6 +1978,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       if (ok && updated && updated.eventId) {
+        recordConfirmedEvent(updated);
         setEventsByRoom((prev) => {
           const list = prev[room.roomId] || [];
           return {
@@ -1780,7 +1988,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const deleteMessage = useCallback(
@@ -1813,6 +2021,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       if (ok && updated && updated.eventId) {
+        recordConfirmedEvent(updated);
         setEventsByRoom((prev) => {
           const list = prev[selectedRoomId] || [];
           return {
@@ -1824,7 +2033,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [selectedRoomId, authHeaders, safeApiCall]
+    [selectedRoomId, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const toggleReaction = useCallback(
@@ -1864,6 +2073,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         }),
       });
       if (ok && updated && updated.eventId) {
+        recordConfirmedEvent(updated);
         setEventsByRoom((prev) => {
           const list = prev[selectedRoomId] || [];
           return {
@@ -1875,7 +2085,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [selectedRoomId, currentUser, authHeaders, safeApiCall]
+    [selectedRoomId, currentUser, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const togglePinEvent = useCallback(
@@ -1940,14 +2150,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (ok && created && created.eventId) {
+        recordConfirmedEvent(created);
+        const createdDecVal: DecryptedEventResult = {
+          plaintext: label,
+          verified: true,
+          sessionId: created.encryptedPayload.sessionId,
+          ratchetIndex: created.encryptedPayload.ratchetIndex,
+        };
+        decryptedCacheRef.current[created.eventId] = createdDecVal;
         setDecryptedMap((prev) => ({
           ...prev,
-          [created.eventId]: {
-            plaintext: label,
-            verified: true,
-            sessionId: created.encryptedPayload.sessionId,
-            ratchetIndex: created.encryptedPayload.ratchetIndex,
-          },
+          [created.eventId]: createdDecVal,
         }));
         setEventsByRoom((prev) => {
           const list = prev[room.roomId] || [];
@@ -1956,7 +2169,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const createPoll = useCallback(
@@ -2005,14 +2218,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (ok && created && created.eventId) {
+        recordConfirmedEvent(created);
+        const createdDecVal: DecryptedEventResult = {
+          plaintext: cleanQuestion,
+          verified: true,
+          sessionId: created.encryptedPayload.sessionId,
+          ratchetIndex: created.encryptedPayload.ratchetIndex,
+        };
+        decryptedCacheRef.current[created.eventId] = createdDecVal;
         setDecryptedMap((prev) => ({
           ...prev,
-          [created.eventId]: {
-            plaintext: cleanQuestion,
-            verified: true,
-            sessionId: created.encryptedPayload.sessionId,
-            ratchetIndex: created.encryptedPayload.ratchetIndex,
-          },
+          [created.eventId]: createdDecVal,
         }));
         setEventsByRoom((prev) => {
           const list = prev[room.roomId] || [];
@@ -2021,7 +2237,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         });
       }
     },
-    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall]
+    [rooms, selectedRoomId, currentUser, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const votePoll = useCallback(
@@ -2142,6 +2358,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (ok && created && created.eventId) {
+        recordConfirmedEvent(created);
         setDecryptedMap((prev) => ({
           ...prev,
           [created.eventId]: {
@@ -2160,7 +2377,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         setForwardingEvent(null);
       }
     },
-    [rooms, users, currentUser, decryptedMap, authHeaders, safeApiCall]
+    [rooms, users, currentUser, decryptedMap, authHeaders, safeApiCall, recordConfirmedEvent]
   );
 
   const playCallChime = useCallback((kind: 'join' | 'leave' | 'toggle') => {
@@ -2442,19 +2659,56 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteSpaceById = useCallback(
-    async (spaceId: string) => {
-      const { ok } = await safeApiCall('/api/spaces/delete', {
+    async (spaceId: string): Promise<{ ok: boolean; error?: string }> => {
+      const removedRoomIds = new Set(
+        rooms.filter((r) => !r.isDirect && r.spaceId === spaceId).map((r) => r.roomId)
+      );
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        error?: string;
+        spaces?: SpaceItem[];
+        rooms?: RoomItem[];
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/spaces/delete', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify({ spaceId }),
       });
-      if (ok) {
-        setSpaces((prev) => prev.filter((s) => s.spaceId !== spaceId));
-        setSelectedSpaceId(null);
+      if (!ok || !data?.ok) {
+        return { ok: false, error: data?.error || 'Failed to delete server' };
+      }
+
+      const nextSpaces = Array.isArray(data.spaces)
+        ? data.spaces
+        : spaces.filter((s) => s.spaceId !== spaceId);
+      const nextRooms = Array.isArray(data.rooms)
+        ? data.rooms
+        : rooms.filter((r) => !removedRoomIds.has(r.roomId));
+
+      setSpaces(nextSpaces);
+      setRooms(nextRooms);
+      if (data.dbStatus) setDbStatus(data.dbStatus);
+
+      setEventsByRoom((prev) => {
+        const next = { ...prev };
+        for (const rId of removedRoomIds) {
+          delete next[rId];
+        }
+        return next;
+      });
+
+      setSelectedSpaceId((prev) =>
+        prev === spaceId ? nextSpaces[0]?.spaceId ?? null : prev
+      );
+      if (removedRoomIds.has(selectedRoomId)) {
+        setSelectedRoomId(nextRooms[0]?.roomId || '');
+      }
+      if (nextSpaces.length === 0) {
         setActiveTab('home');
       }
+      return { ok: true };
     },
-    [authHeaders, safeApiCall]
+    [authHeaders, rooms, safeApiCall, selectedRoomId, spaces]
   );
 
   const sendTypingIndicator = useCallback(
@@ -2737,6 +2991,66 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       return {
         ok: Boolean(ok && data?.ok),
         message: data?.message || data?.error || 'Database updated',
+      };
+    },
+    [authHeaders, refreshScopedBootstrap, safeApiCall]
+  );
+
+  const testPostgresConnection = useCallback(
+    async (postgresUrl?: string): Promise<{
+      ok: boolean;
+      latencyMs?: number;
+      version?: string;
+      isNeon?: boolean;
+      maskedUrl?: string;
+      message: string;
+    }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        latencyMs?: number;
+        version?: string;
+        isNeon?: boolean;
+        maskedUrl?: string;
+        message?: string;
+        error?: string;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/test', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ postgresUrl }),
+      });
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      return {
+        ok: Boolean(ok && data?.ok),
+        latencyMs: data?.latencyMs,
+        version: data?.version,
+        isNeon: data?.isNeon,
+        maskedUrl: data?.maskedUrl,
+        message: data?.message || data?.error || 'Connection test finished',
+      };
+    },
+    [authHeaders, safeApiCall]
+  );
+
+  const syncRemoteDatabase = useCallback(
+    async (direction: 'push' | 'pull'): Promise<{ ok: boolean; message: string }> => {
+      const { ok, data } = await safeApiCall<{
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        dbStatus?: DatabaseStatusInfo;
+      }>('/api/admin/db/sync', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ direction }),
+      });
+      if (data?.dbStatus) setDbStatus(data.dbStatus);
+      if (ok && direction === 'pull') {
+        await refreshScopedBootstrap();
+      }
+      return {
+        ok: Boolean(ok && data?.ok),
+        message: data?.message || data?.error || 'Sync failed',
       };
     },
     [authHeaders, refreshScopedBootstrap, safeApiCall]
@@ -3222,6 +3536,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       createCustomGif,
       deleteCustomGif,
       configureDatabase,
+      testPostgresConnection,
+      syncRemoteDatabase,
       runAdminSqlQuery,
       deviceKeyBundle,
       rotateDeviceEcdhKeys,
@@ -3341,6 +3657,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       createCustomGif,
       deleteCustomGif,
       configureDatabase,
+      testPostgresConnection,
+      syncRemoteDatabase,
       runAdminSqlQuery,
       deviceKeyBundle,
       rotateDeviceEcdhKeys,
