@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
-import { Box, config } from 'folds';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Camera, Clock, LogOut, RefreshCw, ShieldAlert } from 'lucide-react';
 import { CinnyNodeProvider, useCinnyNode } from './CinnyNodeContext';
-import { CinnyGlobalModals } from './CinnyViewsAndModals';
-import { TiziCustomContextMenu } from './TiziCustomContextMenu';
+import { TelegramModals } from '../telegram/TelegramModals';
+import { TelegramContextMenu } from '../telegram/TelegramContextMenu';
 import { TelegramWorkspace } from '../telegram/TelegramWorkspace';
 import { TelegramAuthScreen } from '../telegram/TelegramAuthScreen';
+import { TelegramAvatar } from '../telegram/TelegramAvatar';
+import { resolveTelegramTheme } from '../telegram/telegramTheme';
+import '../telegram/telegram.css';
 import { parseJsonResponse } from './apiClientHelpers';
 
 const HERO_WIREFRAMES = [150, 184, 218, 252, 286];
@@ -147,7 +150,7 @@ function TiziStartingAnimation({
         justifyContent: 'center',
         background:
           'radial-gradient(circle at 50% 44%, #181A24 0%, #0E1016 52%, #08090C 100%)',
-        fontFamily: config.font.Inter,
+        fontFamily: "var(--tizi-font-display, 'Plus Jakarta Sans', 'DM Sans', sans-serif)",
         overflow: 'hidden',
         userSelect: 'none',
         cursor: 'pointer',
@@ -399,7 +402,7 @@ function TiziStartingAnimation({
       <div
         className="tizi-intro-anim"
         style={{
-          fontFamily: config.font.Inter,
+          fontFamily: "var(--tizi-font-display, 'Plus Jakarta Sans', 'DM Sans', sans-serif)",
           fontSize: 'clamp(2.5rem, 5.5vw, 3.6rem)',
           fontWeight: 800,
           lineHeight: 1,
@@ -521,13 +524,14 @@ function TiziPendingApprovalView() {
 
   return (
     <div
+      data-testid="tg-pending-approval"
       style={{
         width: '100%',
         height: '100%',
         minHeight: '100vh',
-        backgroundColor: '#191B22',
-        color: '#F3F4F6',
-        fontFamily: config.font.Inter,
+        backgroundColor: 'var(--tg-bg-secondary, #181818)',
+        color: 'var(--tg-text-primary, #FFFFFF)',
+        fontFamily: "var(--tizi-font-body, 'DM Sans', sans-serif)",
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -536,171 +540,129 @@ function TiziPendingApprovalView() {
       }}
     >
       <div
+        className="tg-modal-card"
         style={{
-          width: '100%',
-          maxWidth: '520px',
-          backgroundColor: '#21242D',
-          borderRadius: '16px',
-          border: '1px solid rgba(255,255,255,0.08)',
-          boxShadow: '0 24px 64px rgba(0,0,0,0.55)',
-          overflow: 'hidden',
+          maxWidth: '480px',
+          maxHeight: 'none',
         }}
       >
-        {/* Top Banner */}
+        {/* Telegram Header */}
         <div
           style={{
-            padding: '24px 28px',
-            background: isRejected
-              ? 'linear-gradient(135deg, #4C1D24 0%, #2A151B 100%)'
-              : 'linear-gradient(135deg, #3B4268 0%, #252940 100%)',
+            padding: '24px 24px 18px',
+            borderBottom: '1px solid var(--tg-border)',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
+            gap: '14px',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <img
-              src="/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg"
-              alt="tizi"
+          <div
+            style={{
+              width: 52,
+              height: 52,
+              borderRadius: '50%',
+              backgroundColor: isRejected
+                ? 'rgba(239, 83, 80, 0.14)'
+                : 'var(--tg-accent-soft)',
+              color: isRejected ? '#EF5350' : 'var(--tg-accent)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            {isRejected ? <ShieldAlert size={26} /> : <Clock size={26} />}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h1
               style={{
-                width: '48px',
-                height: '48px',
-                borderRadius: '12px',
-                objectFit: 'cover',
-                border: '1px solid rgba(255,255,255,0.18)',
+                margin: 0,
+                fontSize: '20px',
+                fontWeight: 700,
+                color: 'var(--tg-text-primary)',
+                lineHeight: 1.25,
               }}
-            />
-            <div>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '3px 10px',
-                  borderRadius: '999px',
-                  backgroundColor: isRejected
-                    ? 'rgba(248, 113, 113, 0.2)'
-                    : 'rgba(129, 140, 248, 0.22)',
-                  color: isRejected ? '#FCA5A5' : '#C7D2FE',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  letterSpacing: '0.03em',
-                  textTransform: 'uppercase',
-                  marginBottom: '4px',
-                }}
-              >
-                <span
-                  style={{
-                    width: '7px',
-                    height: '7px',
-                    borderRadius: '50%',
-                    backgroundColor: isRejected ? '#F87171' : '#818CF8',
-                  }}
-                />
-                {isRejected ? 'Access Declined' : 'Awaiting Admin Approval'}
-              </div>
-              <div style={{ fontSize: '18px', fontWeight: 800, color: '#FFFFFF' }}>
-                {isRejected ? 'Membership Request Declined' : 'Welcome to tizi'}
-              </div>
+            >
+              {isRejected ? 'Membership Request Declined' : 'Awaiting Server Approval'}
+            </h1>
+            <div style={{ fontSize: '13px', color: 'var(--tg-text-muted)', marginTop: 3 }}>
+              @{currentUser.username}
             </div>
           </div>
         </div>
 
         {/* Body */}
-        <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div
-            style={{
-              fontSize: '14px',
-              lineHeight: 1.55,
-              color: '#D1D5DB',
-              backgroundColor: '#191B22',
-              padding: '14px 16px',
-              borderRadius: '10px',
-              border: '1px solid rgba(255,255,255,0.06)',
-            }}
-          >
+        <div className="tg-modal-body" style={{ padding: '20px 24px 24px' }}>
+          <div className="tg-surface-card" style={{ fontSize: '13.5px', lineHeight: 1.55, color: 'var(--tg-text-secondary)' }}>
             {isRejected ? (
-              <>
+              <span>
                 An administrator reviewed your registration request for{' '}
-                <strong style={{ color: '#FFFFFF' }}>@{currentUser.username}</strong> and declined
-                access to this server.
-              </>
+                <strong style={{ color: 'var(--tg-text-primary)' }}>@{currentUser.username}</strong>{' '}
+                and declined access to this server.
+              </span>
             ) : (
-              <>
-                Your account <strong style={{ color: '#FFFFFF' }}>@{currentUser.username}</strong>{' '}
-                is registered and encrypted. An administrator has been notified. This screen will
-                automatically open the workspace the moment your request is approved.
-              </>
+              <span>
+                Your account{' '}
+                <strong style={{ color: 'var(--tg-text-primary)' }}>@{currentUser.username}</strong>{' '}
+                is registered. An administrator has been notified and this page will unlock automatically once approved.
+              </span>
             )}
             {myRequest?.message && (
               <div
                 style={{
-                  marginTop: '10px',
-                  paddingTop: '10px',
-                  borderTop: '1px solid rgba(255,255,255,0.06)',
-                  fontSize: '12px',
-                  color: '#9CA3AF',
+                  marginTop: '6px',
+                  paddingTop: '8px',
+                  borderTop: '1px solid var(--tg-border)',
+                  fontSize: '12.5px',
+                  color: 'var(--tg-text-muted)',
                 }}
               >
-                Request note: <span style={{ color: '#E5E7EB' }}>"{myRequest.message}"</span>
+                Note: <span style={{ color: 'var(--tg-text-primary)' }}>"{myRequest.message}"</span>
               </div>
             )}
           </div>
 
           {/* Profile customization card while waiting */}
-          <form
-            onSubmit={handleSaveWaitingProfile}
-            style={{
-              backgroundColor: '#2B2E3B',
-              borderRadius: '12px',
-              padding: '16px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '14px',
-            }}
-          >
-            <div
-              style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                textTransform: 'uppercase',
-                letterSpacing: '0.05em',
-                color: '#9CA3AF',
-              }}
-            >
-              Customize Your Profile While Waiting
+          <form onSubmit={handleSaveWaitingProfile} className="tg-surface-card" style={{ gap: '12px' }}>
+            <div className="tg-field-label" style={{ marginBottom: 0 }}>
+              Customize Profile While Waiting
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <label
                 style={{
                   position: 'relative',
-                  width: '56px',
-                  height: '56px',
-                  borderRadius: '50%',
-                  backgroundColor: currentUser.avatarColor || '#5865F2',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '20px',
-                  fontWeight: 800,
-                  color: '#FFFFFF',
                   cursor: 'pointer',
-                  overflow: 'hidden',
                   flexShrink: 0,
-                  border: '2px solid rgba(255,255,255,0.16)',
+                  borderRadius: '50%',
+                  display: 'inline-block',
                 }}
-                title="Click to upload avatar"
+                title="Upload profile photo"
               >
-                {currentUser.avatarUrl ? (
-                  <img
-                    src={currentUser.avatarUrl}
-                    alt={currentUser.displayName}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                  />
-                ) : (
-                  (currentUser.displayName || currentUser.username).slice(0, 2).toUpperCase()
-                )}
+                <TelegramAvatar
+                  name={editDisplayName || currentUser.displayName || currentUser.username}
+                  seed={currentUser.userId}
+                  avatarUrl={currentUser.avatarUrl}
+                  avatarColor={currentUser.avatarColor}
+                  size={56}
+                />
+                <span
+                  style={{
+                    position: 'absolute',
+                    right: -2,
+                    bottom: -2,
+                    width: 22,
+                    height: 22,
+                    borderRadius: '50%',
+                    backgroundColor: 'var(--tg-accent)',
+                    color: '#FFFFFF',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '2px solid var(--tg-bg-secondary)',
+                  }}
+                >
+                  <Camera size={11} />
+                </span>
                 <input
                   type="file"
                   accept="image/*"
@@ -708,55 +670,34 @@ function TiziPendingApprovalView() {
                   style={{ display: 'none' }}
                 />
               </label>
-              <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <input
                   type="text"
+                  className="tg-input"
+                  style={{ height: 38 }}
                   value={editDisplayName}
                   onChange={(e) => setEditDisplayName(e.target.value)}
                   placeholder="Display Name"
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    backgroundColor: '#191B22',
-                    color: '#FFFFFF',
-                    fontSize: '13px',
-                    outline: 'none',
-                  }}
                 />
                 <input
                   type="text"
+                  className="tg-input"
+                  style={{ height: 38, fontSize: '13px' }}
                   value={editBio}
                   onChange={(e) => setEditBio(e.target.value)}
-                  placeholder="Status / Bio"
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    backgroundColor: '#191B22',
-                    color: '#D1D5DB',
-                    fontSize: '12px',
-                    outline: 'none',
-                  }}
+                  placeholder="Bio or status note"
                 />
               </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 type="submit"
+                className="tg-btn tg-btn-primary"
+                style={{ height: 34, fontSize: '13px' }}
                 disabled={savingProfile}
-                style={{
-                  padding: '9px 14px',
-                  borderRadius: '8px',
-                  border: 'none',
-                  backgroundColor: '#5865F2',
-                  color: '#FFFFFF',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
               >
-                {savingProfile ? 'Saving...' : 'Save'}
+                {savingProfile ? 'Saving...' : 'Save Profile'}
               </button>
             </div>
           </form>
@@ -764,52 +705,36 @@ function TiziPendingApprovalView() {
           {statusMessage && (
             <div
               style={{
-                fontSize: '12px',
-                color: '#A5B4FC',
-                backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                fontSize: '13px',
+                color: 'var(--tg-accent)',
+                backgroundColor: 'var(--tg-accent-soft)',
                 padding: '10px 12px',
-                borderRadius: '8px',
+                borderRadius: '10px',
               }}
             >
               {statusMessage}
             </div>
           )}
 
-          {/* Actions */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <button
               type="button"
+              className="tg-btn tg-btn-primary"
+              style={{ flex: 1, height: 42 }}
               onClick={handleCheckStatus}
               disabled={checking}
-              style={{
-                flex: 1,
-                padding: '11px 16px',
-                borderRadius: '10px',
-                border: 'none',
-                backgroundColor: '#3B4268',
-                color: '#FFFFFF',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
             >
-              {checking ? 'Checking Status...' : 'Check Approval Status'}
+              <RefreshCw size={15} />
+              <span>{checking ? 'Checking Status...' : 'Check Approval Status'}</span>
             </button>
             <button
               type="button"
+              className="tg-btn"
+              style={{ height: 42 }}
               onClick={() => logoutAccount()}
-              style={{
-                padding: '11px 16px',
-                borderRadius: '10px',
-                border: '1px solid rgba(255,255,255,0.12)',
-                backgroundColor: 'transparent',
-                color: '#E5E7EB',
-                fontSize: '13px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
             >
-              Sign Out
+              <LogOut size={15} />
+              <span>Sign Out</span>
             </button>
           </div>
 
@@ -817,14 +742,14 @@ function TiziPendingApprovalView() {
             <div
               style={{
                 paddingTop: '12px',
-                borderTop: '1px solid rgba(255,255,255,0.08)',
+                borderTop: '1px solid var(--tg-border)',
                 display: 'flex',
                 flexDirection: 'column',
                 gap: '8px',
               }}
             >
-              <div style={{ fontSize: '11px', fontWeight: 700, color: '#9CA3AF', textTransform: 'uppercase' }}>
-                Switch to Saved Account
+              <div className="tg-field-label" style={{ marginBottom: 0 }}>
+                Switch Account
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                 {savedAccounts
@@ -833,17 +758,9 @@ function TiziPendingApprovalView() {
                     <button
                       key={acc.userId}
                       type="button"
+                      className="tg-btn"
+                      style={{ height: 34, padding: '0 12px', fontSize: '12.5px' }}
                       onClick={() => switchAccount(acc.token)}
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        backgroundColor: '#191B22',
-                        color: '#E5E7EB',
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                      }}
                     >
                       @{acc.username}
                     </button>
@@ -865,7 +782,38 @@ function CinnyNodeWorkspace() {
     openContextMenu,
     closeContextMenu,
     highContrast,
+    themeId,
+    accentColor,
   } = useCinnyNode();
+
+  const resolvedTheme = useMemo(
+    () => resolveTelegramTheme(themeId, accentColor),
+    [themeId, accentColor]
+  );
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--tg-bg-primary', resolvedTheme.bgPrimary);
+    root.style.setProperty('--tg-bg-secondary', resolvedTheme.bgSecondary);
+    root.style.setProperty('--tg-bg-chat', resolvedTheme.bgChat);
+    root.style.setProperty('--tg-bg-hover', resolvedTheme.bgHover);
+    root.style.setProperty('--tg-bg-input', resolvedTheme.bgInput);
+    root.style.setProperty('--tg-bubble-in', resolvedTheme.bgBubbleIn);
+    root.style.setProperty('--tg-bubble-out', resolvedTheme.bgBubbleOut);
+    root.style.setProperty('--tg-text-primary', resolvedTheme.textPrimary);
+    root.style.setProperty('--tg-text-secondary', resolvedTheme.textSecondary);
+    root.style.setProperty('--tg-text-muted', resolvedTheme.textMuted);
+    root.style.setProperty('--tg-text-on-out', resolvedTheme.textOnOut);
+    root.style.setProperty('--tg-text-meta-out', resolvedTheme.textMetaOut);
+    root.style.setProperty('--tg-border', resolvedTheme.border);
+    root.style.setProperty('--tg-border-strong', resolvedTheme.borderStrong);
+    root.style.setProperty('--tg-accent', resolvedTheme.accent);
+    root.style.setProperty('--tg-accent-soft', `${resolvedTheme.accent}24`);
+    root.style.setProperty('--tg-date-pill-bg', resolvedTheme.datePillBg);
+    root.style.setProperty('--tg-date-pill-text', resolvedTheme.datePillText);
+    root.style.setProperty('--tg-shadow-float', resolvedTheme.shadowFloat);
+    root.style.setProperty('--tg-shadow-bubble', resolvedTheme.shadowBubble);
+  }, [resolvedTheme]);
 
   const isAwaitingApproval = Boolean(
     currentUser &&
@@ -937,7 +885,8 @@ function CinnyNodeWorkspace() {
       )}
       {!loading && (!authenticated || !currentUser) ? (
         <div
-          onContextMenu={(e: any) => {
+          style={{ width: '100%', height: '100%' }}
+          onContextMenu={(e) => {
             e.preventDefault();
           }}
         >
@@ -946,10 +895,9 @@ function CinnyNodeWorkspace() {
       ) : !loading && authenticated && currentUser && isAwaitingApproval ? (
         <TiziPendingApprovalView />
       ) : !loading && authenticated && currentUser ? (
-        <Box
-          grow="Yes"
+        <div
           onClick={() => closeContextMenu()}
-          onContextMenu={(e: any) => {
+          onContextMenu={(e) => {
             if (e.defaultPrevented) return;
             e.preventDefault();
             openContextMenu({
@@ -959,6 +907,7 @@ function CinnyNodeWorkspace() {
             });
           }}
           style={{
+            flex: 1,
             width: '100%',
             height: '100%',
             overflow: 'hidden',
@@ -967,10 +916,10 @@ function CinnyNodeWorkspace() {
         >
           <TelegramWorkspace />
           <ModalErrorBoundary>
-            <CinnyGlobalModals />
+            <TelegramModals />
           </ModalErrorBoundary>
-          <TiziCustomContextMenu />
-        </Box>
+          <TelegramContextMenu />
+        </div>
       ) : null}
     </div>
   );

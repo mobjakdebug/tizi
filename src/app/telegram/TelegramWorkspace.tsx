@@ -24,8 +24,11 @@ export function TelegramWorkspace() {
     accentColor,
     leftPanelWidth,
     setLeftPanelWidth,
+    selectedRoomId,
     setSelectedRoomId,
+    selectedSpaceId,
     setSelectedSpaceId,
+    activeTab,
     setActiveTab,
     viewingProfileUser,
     setViewingProfileUser,
@@ -76,6 +79,39 @@ export function TelegramWorkspace() {
       setViewingProfileUser(null);
     }
   }, [viewingProfileUser, setViewingProfileUser]);
+
+  const lastRoomClickSpaceRef = useRef<string | null>(null);
+  const prevRoomIdRef = useRef<string>(selectedRoomId);
+
+  // Sync context-menu "Admin & Database" (activeTab === 'admin') -> TelegramAdminView
+  useEffect(() => {
+    if (activeTab === 'admin' && canAccessAdmin) {
+      setIsAdminOpen(true);
+      setMobileView('chat');
+    }
+  }, [activeTab, canAccessAdmin]);
+
+  // Sync external folder jumps (Quick Switcher or Context Menu) to folder tab strip
+  useEffect(() => {
+    if (activeTab === 'space' && selectedSpaceId) {
+      if (lastRoomClickSpaceRef.current === selectedSpaceId) {
+        lastRoomClickSpaceRef.current = null;
+        return;
+      }
+      setActiveFolderId(selectedSpaceId);
+      setLeftScreen('chats');
+      setIsAdminOpen(false);
+    }
+  }, [activeTab, selectedSpaceId]);
+
+  // Sync external room changes (Quick Switcher / Context Menu) to close Admin & switch mobile pane
+  useEffect(() => {
+    if (prevRoomIdRef.current !== selectedRoomId) {
+      prevRoomIdRef.current = selectedRoomId;
+      setIsAdminOpen(false);
+      if (isMobile) setMobileView('chat');
+    }
+  }, [selectedRoomId, isMobile]);
 
   // Resolve and inject unified definable Telegram CSS tokens globally
   const resolvedTheme = useMemo(
@@ -164,7 +200,11 @@ export function TelegramWorkspace() {
   };
 
   const handleSelectRoom = (roomId: string, spaceId?: string, isDirect?: boolean) => {
-    if (spaceId) setSelectedSpaceId(spaceId);
+    if (spaceId) {
+      lastRoomClickSpaceRef.current = spaceId;
+      setSelectedSpaceId(spaceId);
+    }
+    prevRoomIdRef.current = roomId;
     setSelectedRoomId(roomId);
     setActiveTab(isDirect ? 'direct' : 'space');
     setIsAdminOpen(false);
@@ -250,6 +290,7 @@ export function TelegramWorkspace() {
                 aria-label="Back to chats"
                 onClick={() => {
                   setIsAdminOpen(false);
+                  if (activeTab === 'admin') setActiveTab('space');
                   if (isMobile) setMobileView('list');
                 }}
               >
@@ -291,6 +332,7 @@ export function TelegramWorkspace() {
             <TelegramAdminView
               onCloseAdmin={() => {
                 setIsAdminOpen(false);
+                if (activeTab === 'admin') setActiveTab('space');
                 if (isMobile) setMobileView('list');
               }}
             />

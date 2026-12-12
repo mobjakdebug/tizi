@@ -38,7 +38,7 @@ import {
   RichMarkdownBody,
   RoomCallStageBar,
   VoiceNotePlayer,
-} from '../cinny-node/CinnyRichMediaComponents';
+} from './TelegramRichMedia';
 import { timeHourMinute } from '../utils/time';
 import { TimelineEvent, UserProfile } from '../../shared/types';
 import { TelegramAvatar } from './TelegramAvatar';
@@ -1377,7 +1377,11 @@ export function TelegramChatColumn({
                       {/* Voice Note */}
                       {ev.msgtype === 'm.audio' && ev.attachment && !ev.redacted && (
                         <div style={{ marginBottom: '4px', minWidth: 220 }}>
-                          <VoiceNotePlayer attachment={ev.attachment} />
+                          <VoiceNotePlayer
+                            attachment={ev.attachment}
+                            isOwn={isOwn}
+                            isDarkTheme={isDarkTheme}
+                          />
                         </div>
                       )}
 
@@ -1477,6 +1481,8 @@ export function TelegramChatColumn({
                               ev.senderId === currentUser?.userId ||
                                 (currentUser?.powerLevel || 0) >= 50
                             )}
+                            isOwn={isOwn}
+                            isDarkTheme={isDarkTheme}
                             onVote={(optId) => votePoll(currentRoom.roomId, ev.eventId, optId)}
                             onClosePoll={() => closePoll(currentRoom.roomId, ev.eventId)}
                           />
@@ -1490,6 +1496,8 @@ export function TelegramChatColumn({
                             text={bodyText}
                             users={users}
                             currentUserId={currentUser?.userId}
+                            isOwn={isOwn}
+                            isDarkTheme={isDarkTheme}
                             onMentionClick={(u) => onOpenUserProfile(u)}
                           />
                         </div>

@@ -504,6 +504,195 @@ button.tg-info-row:hover {
   background-color: var(--tg-bg-hover, #2B2B2B);
 }
 
+/* Telegram Modal / Dialog Overlay */
+.tg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 260;
+  background-color: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.tg-modal-card {
+  width: 100%;
+  max-width: 480px;
+  max-height: min(88vh, 720px);
+  background-color: var(--tg-bg-primary, #212121);
+  color: var(--tg-text-primary, #FFFFFF);
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.12));
+  border-radius: 16px;
+  box-shadow: var(--tg-shadow-float, 0 12px 36px rgba(0, 0, 0, 0.45));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--tizi-font-body, 'DM Sans', sans-serif);
+}
+
+.tg-modal-header {
+  padding: 16px 18px 14px;
+  border-bottom: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.tg-modal-body {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+  min-height: 0;
+}
+
+.tg-modal-footer {
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.tg-field-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tg-accent, #8774E1);
+  margin-bottom: 6px;
+}
+
+.tg-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.14));
+  background-color: var(--tg-bg-input, #181818);
+  color: var(--tg-text-primary, #FFFFFF);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 140ms ease;
+}
+
+.tg-input:focus {
+  border-color: var(--tg-accent, #8774E1);
+}
+
+.tg-surface-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background-color: var(--tg-bg-secondary, #181818);
+  border: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tg-btn {
+  height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.14));
+  background-color: var(--tg-bg-hover, #2B2B2B);
+  color: var(--tg-text-primary, #FFFFFF);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: filter 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.tg-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.tg-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.tg-btn-primary {
+  background-color: var(--tg-accent, #8774E1);
+  border-color: var(--tg-accent, #8774E1);
+  color: #FFFFFF;
+}
+
+.tg-btn-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--tg-text-muted, #AAAAAA);
+}
+
+.tg-btn-ghost:hover:not(:disabled) {
+  background-color: var(--tg-bg-hover, #2B2B2B);
+  color: var(--tg-text-primary, #FFFFFF);
+  filter: none;
+}
+
+.tg-btn-danger {
+  background-color: rgba(239, 83, 80, 0.12);
+  border-color: rgba(239, 83, 80, 0.36);
+  color: #EF5350;
+}
+
+.tg-btn-success {
+  background-color: #31B545;
+  border-color: #31B545;
+  color: #FFFFFF;
+}
+
+/* Telegram Rich Media (Code, Link Preview, Polls, Voice, Stage) */
+.tg-code-block {
+  margin: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.12));
+  background-color: var(--tg-bg-secondary, #181818);
+  color: var(--tg-text-primary, #FFFFFF);
+  overflow: hidden;
+}
+
+.tg-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background-color: var(--tg-bg-hover, #2B2B2B);
+  border-bottom: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--tg-text-muted, #AAAAAA);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tg-call-stage {
+  border-radius: 14px;
+  background-color: var(--tg-bg-primary, #212121);
+  border: 1px solid var(--tg-border-strong, rgba(255, 255, 255, 0.12));
+  box-shadow: var(--tg-shadow-float, 0 8px 28px rgba(0, 0, 0, 0.4));
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 /* Responsive Telegram Mobile Behavior (<= 900px) */
 @media (max-width: 900px) {
   .tg-left-column {
@@ -532,5 +721,8 @@ button.tg-info-row:hover {
   }
   .tg-admin-section {
     padding: 15px;
+  }
+  .tg-modal-card {
+    max-height: 92vh;
   }
 }
