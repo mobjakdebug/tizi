@@ -24,13 +24,14 @@ import {
   X,
 } from 'lucide-react';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
-import { timeHourMinute } from '../utils/time';
+import { formatUserPresenceSubtitle, timeHourMinute } from '../utils/time';
 import { UserProfile } from '../../shared/types';
 import { TelegramAvatar } from './TelegramAvatar';
 import {
   canModerateTarget,
   getModerationStatusForMember,
 } from './telegramModerationHelpers';
+import { resolveDmPartner } from './telegramTheme';
 
 interface TelegramRightColumnProps {
   mode: 'room' | 'profile';
@@ -81,19 +82,10 @@ export function TelegramRightColumn({
     [rooms, selectedRoomId]
   );
 
-  const dmPartner = useMemo(() => {
-    if (!currentRoom?.isDirect) return null;
-    if (currentRoom.directUserId) {
-      return users.find((u) => u.userId === currentRoom.directUserId) || null;
-    }
-    return (
-      users.find(
-        (u) =>
-          u.userId !== currentUser?.userId &&
-          (u.displayName === currentRoom.name || u.username === currentRoom.name)
-      ) || null
-    );
-  }, [currentRoom, users, currentUser]);
+  const dmPartner = useMemo(
+    () => resolveDmPartner(currentRoom, currentUser, users),
+    [currentRoom, currentUser, users]
+  );
 
   const effectiveProfileUser = useMemo(() => {
     if (profileUser) {
@@ -294,7 +286,7 @@ export function TelegramRightColumn({
                   marginTop: '2px',
                 }}
               >
-                {effectiveProfileUser.statusText || (isOnline ? 'online' : 'last seen recently')}
+                {effectiveProfileUser.statusText || formatUserPresenceSubtitle(effectiveProfileUser)}
               </div>
             </div>
 
@@ -764,7 +756,7 @@ export function TelegramRightColumn({
           />
           <div>
             <div style={{ fontSize: '18px', fontWeight: 700 }}>
-              {currentRoom.isDirect ? currentRoom.name : `#${currentRoom.name}`}
+              {currentRoom.isDirect ? dmPartner?.displayName || currentRoom.name : `#${currentRoom.name}`}
             </div>
             <div
               style={{

@@ -12,6 +12,7 @@ import type {
   StickerItem,
   TimelineEvent,
   UserProfile,
+  WebRtcSignalPacket,
 } from '../shared/types.js';
 import { computeEffectivePermissions } from '../shared/mediaCatalog.js';
 import { isServerlessEnvironment, TiziDatabase } from './db.js';
@@ -53,8 +54,6 @@ function extractToken(req: express.Request): string | undefined {
 export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziAppResult {
   const db = options.db || new TiziDatabase();
   const broadcast = options.broadcast || (() => {});
-  const callsByRoom: Record<string, CallParticipantState[]> = {};
-  const webrtcSignalsByRoom: Record<string, Array<Record<string, unknown>>> = {};
 
   // Sliding-window rate limiter per IP + endpoint bucket
   const rateBuckets = new Map<string, number[]>();
@@ -85,7 +84,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       stickers: db.getStickers(),
       gifs: db.getGifs(),
       eventsByRoom: currentUser ? db.getEventsByRoom(currentUser) : {},
-      callsByRoom,
+      readWatermarks: currentUser ? db.getReadWatermarksForUser(currentUser) : {},
+      typingByRoom: currentUser ? db.getTypingByRoomForUser(currentUser) : {},
+      callsByRoom: db.getCallsByRoom(),
       verificationLogs: db.getVerificationLogs(),
       dbStatus: db.getStatus(),
       securityPolicy: db.getSecurityPolicy(isAdmin),
@@ -115,24 +116,25 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       } catch {
         // Continue with in-memory state if remote check transiently fails
       }
-      if (db.hasExternalSqlPool()) {
-        const origEnd = res.end.bind(res) as (...args: unknown[]) => express.Response;
-        let flushed = false;
-        (res as unknown as { end: (...args: unknown[]) => express.Response }).end = (
-          ...args: unknown[]
-        ) => {
-          if (flushed) {
-            return origEnd(...args);
-          }
-          flushed = true;
+      const origEnd = res.end.bind(res) as (...args: unknown[]) => express.Response;
+      let flushed = false;
+      (res as unknown as { end: (...args: unknown[]) => express.Response }).end = (
+        ...args: unknown[]
+      ) => {
+        if (flushed) {
+          return origEnd(...args);
+        }
+        flushed = true;
+        if (db.hasExternalSqlPool()) {
           db.flushExternalSqlAsync()
             .catch(() => {})
             .finally(() => {
               origEnd(...args);
             });
           return res;
-        };
-      }
+        }
+        return origEnd(...args);
+      };
       next();
     });
   }
@@ -174,32 +176,23 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       return;
     }
 
-    const list = callsByRoom[roomId] || [];
-    if (action === 'leave') {
-      callsByRoom[roomId] = list.filter((p) => p.userId !== targetUserId);
-    } else {
-      const existing = list.find((p) => p.userId === targetUserId);
-      const nextParticipant: CallParticipantState = {
-        userId: targetUserId,
-        muted: muted !== undefined ? Boolean(muted) : existing?.muted ?? false,
-        deafened: deafened !== undefined ? Boolean(deafened) : existing?.deafened ?? false,
-        cameraOn: cameraOn !== undefined ? Boolean(cameraOn) : existing?.cameraOn ?? false,
-        screenSharing:
-          screenSharing !== undefined ? Boolean(screenSharing) : existing?.screenSharing ?? false,
-        speaking: speaking !== undefined ? Boolean(speaking) : existing?.speaking ?? false,
-        joinedAt: existing?.joinedAt || Date.now(),
-      };
-      callsByRoom[roomId] = existing
-        ? list.map((p) => (p.userId === targetUserId ? nextParticipant : p))
-        : [...list, nextParticipant];
-    }
+    const participants = db.updateCallParticipant({
+      roomId,
+      userId: targetUserId,
+      action,
+      muted,
+      deafened,
+      cameraOn,
+      screenSharing,
+      speaking,
+    });
 
     broadcast({
       type: 'call_updated',
       roomId,
-      participants: callsByRoom[roomId],
+      participants,
     });
-    res.json({ roomId, participants: callsByRoom[roomId] });
+    res.json({ roomId, participants });
   });
 
   app.post('/api/rooms/call', (req, res) => {
@@ -229,32 +222,131 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       return;
     }
 
-    const list = callsByRoom[roomId] || [];
-    if (action === 'leave') {
-      callsByRoom[roomId] = list.filter((p) => p.userId !== targetUserId);
-    } else {
-      const existing = list.find((p) => p.userId === targetUserId);
-      const nextParticipant: CallParticipantState = {
-        userId: targetUserId,
-        muted: muted !== undefined ? Boolean(muted) : existing?.muted ?? false,
-        deafened: deafened !== undefined ? Boolean(deafened) : existing?.deafened ?? false,
-        cameraOn: cameraOn !== undefined ? Boolean(cameraOn) : existing?.cameraOn ?? false,
-        screenSharing:
-          screenSharing !== undefined ? Boolean(screenSharing) : existing?.screenSharing ?? false,
-        speaking: speaking !== undefined ? Boolean(speaking) : existing?.speaking ?? false,
-        joinedAt: existing?.joinedAt || Date.now(),
-      };
-      callsByRoom[roomId] = existing
-        ? list.map((p) => (p.userId === targetUserId ? nextParticipant : p))
-        : [...list, nextParticipant];
-    }
+    const participants = db.updateCallParticipant({
+      roomId,
+      userId: targetUserId,
+      action,
+      muted,
+      deafened,
+      cameraOn,
+      screenSharing,
+      speaking,
+    });
 
     broadcast({
       type: 'call_updated',
       roomId,
-      participants: callsByRoom[roomId],
+      participants,
     });
-    res.json({ roomId, participants: callsByRoom[roomId] });
+    res.json({ roomId, participants });
+  });
+
+  app.post('/api/rooms/:roomId/read', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { roomId } = req.params;
+    const allowedRooms = db.getRoomsForUser(actor);
+    if (!allowedRooms.some((r) => r.roomId === roomId)) {
+      res.status(403).json({ error: 'Access denied for this room' });
+      return;
+    }
+    const { timestamp } = (req.body || {}) as { timestamp?: number };
+    const result = db.markRoomRead({
+      roomId,
+      userId: actor.userId,
+      upToTimestamp: timestamp,
+    });
+    if (result.changed) {
+      broadcast({
+        type: 'room_read',
+        roomId,
+        userId: actor.userId,
+        lastReadAt: result.lastReadAt,
+        updatedEventIds: result.updatedEvents.map((e) => e.eventId),
+      });
+    }
+    res.json({ ok: true, roomId, userId: actor.userId, lastReadAt: result.lastReadAt, unreadCount: 0 });
+  });
+
+  app.post('/api/rooms/read', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { roomId, timestamp } = (req.body || {}) as { roomId?: string; timestamp?: number };
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const allowedRooms = db.getRoomsForUser(actor);
+    if (!allowedRooms.some((r) => r.roomId === roomId)) {
+      res.status(403).json({ error: 'Access denied for this room' });
+      return;
+    }
+    const result = db.markRoomRead({
+      roomId,
+      userId: actor.userId,
+      upToTimestamp: timestamp,
+    });
+    if (result.changed) {
+      broadcast({
+        type: 'room_read',
+        roomId,
+        userId: actor.userId,
+        lastReadAt: result.lastReadAt,
+        updatedEventIds: result.updatedEvents.map((e) => e.eventId),
+      });
+    }
+    res.json({ ok: true, roomId, userId: actor.userId, lastReadAt: result.lastReadAt, unreadCount: 0 });
+  });
+
+  app.post('/api/rooms/typing', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { roomId, isTyping } = (req.body || {}) as { roomId?: string; isTyping?: boolean };
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const allowedRooms = db.getRoomsForUser(actor);
+    if (!allowedRooms.some((r) => r.roomId === roomId)) {
+      res.status(403).json({ error: 'Access denied for this room' });
+      return;
+    }
+    const typingUsers = db.setTypingState({
+      roomId,
+      userId: actor.userId,
+      displayName: actor.displayName,
+      isTyping: Boolean(isTyping),
+    });
+    broadcast({
+      type: 'typing',
+      roomId,
+      userId: actor.userId,
+      displayName: actor.displayName,
+      isTyping: Boolean(isTyping),
+    });
+    res.json({ ok: true, roomId, typingUsers });
+  });
+
+  app.post('/api/users/heartbeat', (req, res) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    const { presence } = (req.body || {}) as { presence?: UserProfile['presence'] };
+    const updated = db.touchUserActivity(actor.userId, presence);
+    const users = db.getPublicUsers();
+    broadcast({ type: 'user_updated', user: updated, users });
+    res.json({ ok: true, user: updated, users });
   });
 
   app.get('/api/auth/policy', (_req, res) => {
@@ -2177,9 +2269,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     });
 
     broadcast({
-      type: 'db_status_updated',
-      dbStatus: migResult.status,
+      type: 'users_updated',
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      joinRequests: db.getJoinRequests(),
       verificationLogs: db.getVerificationLogs(),
+      dbStatus: migResult.status,
     });
     res.status(migResult.ok ? 200 : 400).json({
       ok: migResult.ok,
@@ -2257,9 +2353,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       switchActiveToTarget,
     });
     broadcast({
-      type: 'db_status_updated',
-      dbStatus: result.status,
+      type: 'users_updated',
+      users: db.getPublicUsers(),
+      spaces: db.getSpaces(),
+      rooms: db.getRooms(),
+      joinRequests: db.getJoinRequests(),
       verificationLogs: db.getVerificationLogs(),
+      dbStatus: result.status,
     });
     res.status(result.ok ? 200 : 400).json({
       ...result,
@@ -2422,7 +2522,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       return;
     }
 
-    const packet = {
+    const packet: WebRtcSignalPacket = {
       signalId: `sig_${crypto.randomBytes(5).toString('hex')}`,
       roomId,
       fromUserId: senderId,
@@ -2434,13 +2534,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       timestamp: Date.now(),
     };
 
-    if (!webrtcSignalsByRoom[roomId]) {
-      webrtcSignalsByRoom[roomId] = [];
-    }
-    webrtcSignalsByRoom[roomId].push(packet);
-    if (webrtcSignalsByRoom[roomId].length > 100) {
-      webrtcSignalsByRoom[roomId] = webrtcSignalsByRoom[roomId].slice(-100);
-    }
+    db.addWebRtcSignal(packet);
 
     broadcast({
       type: 'webrtc_signal',
@@ -2453,9 +2547,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   app.get('/api/webrtc/signals', (req, res) => {
     const roomId = String(req.query.roomId || '');
     const since = Number(req.query.since || 0);
-    const list = (webrtcSignalsByRoom[roomId] || []).filter(
-      (s) => Number(s.timestamp || 0) > since
-    );
+    const list = db.getWebRtcSignals(roomId, since);
     res.json({ roomId, signals: list });
   });
 
@@ -2484,5 +2576,5 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     }
   );
 
-  return { app, db, callsByRoom, broadcast };
+  return { app, db, callsByRoom: db.getCallsByRoom(), broadcast };
 }

@@ -428,8 +428,22 @@ export function TelegramAuthScreen() {
                   disabled={resumingId === acc.userId}
                   onClick={async () => {
                     setResumingId(acc.userId);
+                    setError('');
                     try {
                       await switchAccount(acc.token);
+                    } catch (err: unknown) {
+                      removeSavedAccount(acc.userId);
+                      setMode(publicPolicy.isFirstUser ? 'register' : 'login');
+                      setUsername(acc.username);
+                      const msg =
+                        err instanceof Error
+                          ? err.message
+                          : 'Session expired or invalid token.';
+                      setError(
+                        publicPolicy.isFirstUser
+                          ? `${msg} No accounts exist on this database yet — create a new account or connect Neon Postgres in Vercel.`
+                          : `${msg} Enter your password to sign in.`
+                      );
                     } finally {
                       setResumingId(null);
                     }

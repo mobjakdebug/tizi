@@ -63,6 +63,7 @@ export interface UserProfile {
   customAccentColor?: string;
   banned?: boolean;
   approvalStatus?: 'approved' | 'pending' | 'rejected';
+  lastSeenAt?: number;
   createdAt: number;
 }
 
@@ -158,6 +159,7 @@ export interface RoomItem {
   pinnedEventIds: string[];
   unreadCount: number;
   highlightCount: number;
+  lastReadTimestamp?: number;
   createdAt: number;
 }
 
@@ -330,6 +332,7 @@ export interface DatabaseStatusInfo {
   isNeon?: boolean;
   isServerless?: boolean;
   postgresEnvConfigured?: boolean;
+  ephemeralWarning?: boolean;
   postgresLatencyMs?: number;
   postgresVersion?: string;
   sqliteSizeBytes?: number;
@@ -393,6 +396,8 @@ export interface BootstrapResponse {
   stickers: StickerItem[];
   gifs: GifItem[];
   eventsByRoom: Record<string, TimelineEvent[]>;
+  readWatermarks?: Record<string, Record<string, number>>;
+  typingByRoom?: Record<string, string[]>;
   callsByRoom?: Record<string, CallParticipantState[]>;
   verificationLogs: VerificationLog[];
   dbStatus: DatabaseStatusInfo;

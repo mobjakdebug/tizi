@@ -880,12 +880,11 @@ export function RoomCallStageBar({
 }) {
   const selfState = participants.find((p) => p.userId === currentUser?.userId);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const localAudioStreamRef = useRef<MediaStream | null>(null);
   const webrtcMeshRef = useRef<TiziWebRtcMesh | null>(null);
-  const synthAnimRef = useRef<number | null>(null);
   const [hasHardwareVideo, setHasHardwareVideo] = useState(false);
+  const [videoError, setVideoError] = useState<string | null>(null);
 
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [micLevel, setMicLevel] = useState(0);
@@ -1040,13 +1039,12 @@ export function RoomCallStageBar({
         : null;
 
     const stopCurrentStream = () => {
-      if (synthAnimRef.current) {
-        cancelAnimationFrame(synthAnimRef.current);
-        synthAnimRef.current = null;
-      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
+      }
+      if (videoRef.current) {
+        videoRef.current.srcObject = null;
       }
       setHasHardwareVideo(false);
     };
@@ -1060,111 +1058,59 @@ export function RoomCallStageBar({
 
     const attachVideoStream = async () => {
       stopCurrentStream();
-
-      const canvas = canvasRef.current;
-      if (canvas && !cancelled) {
-        const ctx = canvas.getContext('2d');
-        const start = performance.now();
-        const displayName = currentUser?.displayName || 'User';
-
-        const drawFrame = (now: number) => {
-          if (cancelled || !ctx) return;
-          const t = (now - start) / 1000;
-
-          const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
-          if (mode === 'screen') {
-            grad.addColorStop(0, '#0F172A');
-            grad.addColorStop(0.5, '#172554');
-            grad.addColorStop(1, '#0B1324');
-          } else {
-            grad.addColorStop(0, '#141428');
-            grad.addColorStop(0.5, '#251E4A');
-            grad.addColorStop(1, '#0F0F1C');
-          }
-          ctx.fillStyle = grad;
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-          ctx.strokeStyle = 'rgba(135, 116, 225, 0.14)';
-          ctx.lineWidth = 1;
-          const offset = (t * 24) % 40;
-          for (let x = -40 + offset; x < canvas.width; x += 40) {
-            ctx.beginPath();
-            ctx.moveTo(x, 0);
-            ctx.lineTo(x, canvas.height);
-            ctx.stroke();
-          }
-          for (let y = -40 + offset; y < canvas.height; y += 40) {
-            ctx.beginPath();
-            ctx.moveTo(0, y);
-            ctx.lineTo(canvas.width, y);
-            ctx.stroke();
-          }
-
-          const cx = canvas.width / 2;
-          const cy = canvas.height / 2 - 18;
-          const pulse = 44 + Math.sin(t * 3.2) * 7;
-
-          ctx.beginPath();
-          ctx.arc(cx, cy, pulse + 14, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(135, 116, 225, 0.45)';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-          ctx.fillStyle = currentUser?.avatarColor || '#8774E1';
-          ctx.fill();
-
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = '700 24px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(displayName.slice(0, 2).toUpperCase(), cx, cy);
-
-          ctx.fillStyle = '#F2F4F8';
-          ctx.font = '600 15px sans-serif';
-          ctx.fillText(
-            mode === 'screen'
-              ? `${displayName} · Live Screen Share (#${roomName})`
-              : `${displayName} · Live Camera Stream`,
-            cx,
-            cy + 72
-          );
-
-          ctx.fillStyle = '#A78BFA';
-          ctx.font = '500 12px monospace';
-          ctx.fillText(`60 FPS · SRTP STREAM · ${new Date().toLocaleTimeString()}`, cx, cy + 96);
-
-          synthAnimRef.current = requestAnimationFrame(drawFrame);
-        };
-
-        synthAnimRef.current = requestAnimationFrame(drawFrame);
-      }
+      setVideoError(null);
 
       try {
         let mediaStream: MediaStream | null = null;
-        if (mode === 'camera' && navigator.mediaDevices?.getUserMedia) {
+        if (mode === 'camera') {
+          if (!navigator.mediaDevices?.getUserMedia) {
+            throw new Error('Camera access is not supported in this browser.');
+          }
           mediaStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        } else if (mode === 'screen' && navigator.mediaDevices?.getDisplayMedia) {
+        } else if (mode === 'screen') {
+          if (!navigator.mediaDevices?.getDisplayMedia) {
+            throw new Error('Screen sharing is not supported in this browser.');
+          }
           mediaStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
         }
+
         if (cancelled) {
           if (mediaStream) mediaStream.getTracks().forEach((t) => t.stop());
           return;
         }
-        if (mediaStream) {
-          const track = mediaStream.getVideoTracks()[0];
-          const label = (track?.label || '').toLowerCase();
-          const isFakeHeadless = label.includes('fake') || label.includes(' vivid ');
-          streamRef.current = mediaStream;
-          if (videoRef.current && !isFakeHeadless) {
-            videoRef.current.srcObject = mediaStream;
-            await videoRef.current.play().catch(() => {});
-            setHasHardwareVideo(true);
-          }
+
+        const track = mediaStream?.getVideoTracks()[0];
+        if (!mediaStream || !track) {
+          throw new Error(
+            mode === 'screen'
+              ? 'Screen share ended without a video track.'
+              : 'No camera video track detected.'
+          );
         }
-      } catch {
-        // Fallback canvas continues smoothly
+
+        track.onended = () => {
+          if (!cancelled) {
+            onUpdateState({ cameraOn: false, screenSharing: false });
+          }
+        };
+
+        streamRef.current = mediaStream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = mediaStream;
+          await videoRef.current.play().catch(() => {});
+          setHasHardwareVideo(true);
+        }
+      } catch (err: unknown) {
+        if (cancelled) return;
+        stopCurrentStream();
+        setVideoError(
+          err instanceof Error
+            ? err.message
+            : mode === 'screen'
+              ? 'Screen share was canceled or denied.'
+              : 'Camera unavailable or permission denied.'
+        );
+        onUpdateState({ cameraOn: false, screenSharing: false });
       }
     };
 
@@ -1174,13 +1120,7 @@ export function RoomCallStageBar({
       cancelled = true;
       stopCurrentStream();
     };
-  }, [
-    selfState?.cameraOn,
-    selfState?.screenSharing,
-    currentUser?.displayName,
-    currentUser?.avatarColor,
-    roomName,
-  ]);
+  }, [selfState?.cameraOn, selfState?.screenSharing]);
 
   const toggleCamera = () => {
     const nextCamera = !selfState?.cameraOn;
@@ -1288,6 +1228,37 @@ export function RoomCallStageBar({
         </div>
       </div>
 
+      {videoError && (
+        <div
+          data-testid="call-video-error"
+          role="alert"
+          style={{
+            padding: '8px 12px',
+            borderRadius: '10px',
+            backgroundColor: 'rgba(239, 83, 80, 0.12)',
+            border: '1px solid rgba(239, 83, 80, 0.35)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            fontSize: '12.5px',
+            color: 'var(--tg-text-primary)',
+          }}
+        >
+          <span>
+            <strong style={{ color: '#EF5350' }}>Video Unavailable:</strong> {videoError}
+          </span>
+          <button
+            type="button"
+            className="tg-btn tg-btn-ghost"
+            style={{ height: 26, padding: '0 8px', fontSize: '11.5px' }}
+            onClick={() => setVideoError(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Loopback Diagnostic Feedback */}
       {loopbackDiagnostics && (
         <div
@@ -1381,14 +1352,8 @@ export function RoomCallStageBar({
                 transition: 'border-color 140ms ease',
               }}
             >
-              {isSelf && (p.cameraOn || p.screenSharing) ? (
+              {isSelf && (p.cameraOn || p.screenSharing) && hasHardwareVideo ? (
                 <div style={{ position: 'absolute', inset: 0, backgroundColor: '#090C10' }}>
-                  <canvas
-                    ref={canvasRef}
-                    width={640}
-                    height={360}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                  />
                   <video
                     ref={videoRef}
                     autoPlay
@@ -1401,18 +1366,29 @@ export function RoomCallStageBar({
                       width: '100%',
                       height: '100%',
                       objectFit: 'cover',
-                      display: hasHardwareVideo ? 'block' : 'none',
+                      display: 'block',
                     }}
                   />
                 </div>
               ) : (
-                <TelegramAvatar
-                  name={name}
-                  seed={p.userId}
-                  avatarUrl={usr?.avatarUrl}
-                  avatarColor={usr?.avatarColor}
-                  size={64}
-                />
+                <>
+                  {isSelf && (p.cameraOn || p.screenSharing) && (
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      style={{ display: 'none' }}
+                    />
+                  )}
+                  <TelegramAvatar
+                    name={name}
+                    seed={p.userId}
+                    avatarUrl={usr?.avatarUrl}
+                    avatarColor={usr?.avatarColor}
+                    size={64}
+                  />
+                </>
               )}
 
               <div

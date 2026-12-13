@@ -69,6 +69,9 @@ interface InternalPeerEntry {
   pc: RTCPeerConnection;
   audioEl: HTMLAudioElement | null;
   remoteStream: MediaStream | null;
+  audioCtx: AudioContext | null;
+  audioMonitorTimer: ReturnType<typeof setInterval> | null;
+  measuredAudioLevel: number;
   pendingCandidates: RTCIceCandidateInit[];
   makingOffer: boolean;
 }
@@ -173,6 +176,9 @@ export class TiziWebRtcMesh {
       pc,
       audioEl: null,
       remoteStream: null,
+      audioCtx: null,
+      audioMonitorTimer: null,
+      measuredAudioLevel: 0,
       pendingCandidates: [],
       makingOffer: false,
     };
@@ -224,6 +230,45 @@ export class TiziWebRtcMesh {
         entry.audioEl.srcObject = stream;
         entry.audioEl.play().catch(() => {});
       }
+
+      if (entry.audioMonitorTimer) {
+        clearInterval(entry.audioMonitorTimer);
+        entry.audioMonitorTimer = null;
+      }
+      if (entry.audioCtx) {
+        entry.audioCtx.close().catch(() => {});
+        entry.audioCtx = null;
+      }
+      entry.measuredAudioLevel = 0;
+
+      if (typeof window !== 'undefined' && stream.getAudioTracks().length > 0) {
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            const source = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 128;
+            analyser.smoothingTimeConstant = 0.65;
+            source.connect(analyser);
+            const samples = new Uint8Array(analyser.frequencyBinCount);
+            entry.audioCtx = ctx;
+            entry.audioMonitorTimer = setInterval(() => {
+              analyser.getByteTimeDomainData(samples);
+              let sumSq = 0;
+              for (let i = 0; i < samples.length; i += 1) {
+                const norm = (samples[i] - 128) / 128;
+                sumSq += norm * norm;
+              }
+              const rms = samples.length > 0 ? Math.sqrt(sumSq / samples.length) : 0;
+              entry.measuredAudioLevel = Number(Math.min(1, rms * 2.5).toFixed(3));
+            }, 200);
+          }
+        } catch {}
+      }
+
       this.emitTelemetry();
     };
 
@@ -344,6 +389,14 @@ export class TiziWebRtcMesh {
     const entry = this.peers.get(peerUserId);
     if (!entry) return;
     try {
+      if (entry.audioMonitorTimer) {
+        clearInterval(entry.audioMonitorTimer);
+        entry.audioMonitorTimer = null;
+      }
+      if (entry.audioCtx) {
+        entry.audioCtx.close().catch(() => {});
+        entry.audioCtx = null;
+      }
       if (entry.audioEl) {
         entry.audioEl.pause();
         entry.audioEl.srcObject = null;
@@ -376,7 +429,7 @@ export class TiziWebRtcMesh {
         connectionState: entry.pc.connectionState || 'connecting',
         iceConnectionState: entry.pc.iceConnectionState || 'new',
         hasRemoteAudio: Boolean(entry.remoteStream && entry.remoteStream.getAudioTracks().length > 0),
-        audioLevel: entry.remoteStream ? 0.35 : 0,
+        audioLevel: entry.remoteStream ? entry.measuredAudioLevel : 0,
       };
     }
     this.onTelemetryChange(next);

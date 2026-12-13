@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowLeft,
   AtSign,
   BarChart2,
   Bookmark,
+  Check,
   CheckCheck,
   Code,
   CornerUpLeft,
@@ -39,7 +41,7 @@ import {
   RoomCallStageBar,
   VoiceNotePlayer,
 } from './TelegramRichMedia';
-import { timeHourMinute } from '../utils/time';
+import { formatUserPresenceSubtitle, timeHourMinute } from '../utils/time';
 import { TimelineEvent, UserProfile } from '../../shared/types';
 import { TelegramAvatar } from './TelegramAvatar';
 import {
@@ -47,6 +49,7 @@ import {
   formatTelegramDateLabel,
   getTelegramSenderColor,
   groupTimelineMessages,
+  resolveDmPartner,
 } from './telegramTheme';
 
 const QUICK_EMOJIS = [
@@ -117,6 +120,7 @@ export function TelegramChatColumn({
     createCustomGif,
     deleteCustomGif,
     typingByRoom,
+    readWatermarks,
     sendTypingIndicator,
     sendWebRtcSignal,
     subscribeWebRtcSignals,
@@ -129,19 +133,10 @@ export function TelegramChatColumn({
     [rooms, selectedRoomId]
   );
 
-  const dmPartner = useMemo(() => {
-    if (!currentRoom?.isDirect) return null;
-    if (currentRoom.directUserId) {
-      return users.find((u) => u.userId === currentRoom.directUserId) || null;
-    }
-    return (
-      users.find(
-        (u) =>
-          u.userId !== currentUser?.userId &&
-          (u.displayName === currentRoom.name || u.username === currentRoom.name)
-      ) || null
-    );
-  }, [currentRoom, users, currentUser]);
+  const dmPartner = useMemo(
+    () => resolveDmPartner(currentRoom, currentUser, users),
+    [currentRoom, currentUser, users]
+  );
 
   const rawEvents = useMemo(
     () => (currentRoom ? eventsByRoom[currentRoom.roomId] || [] : []),
@@ -175,6 +170,7 @@ export function TelegramChatColumn({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
   const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceAudioCtxRef = useRef<AudioContext | null>(null);
   const voiceTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const voiceWaveTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -243,6 +239,9 @@ export function TelegramChatColumn({
     return () => {
       if (voiceTimerRef.current) clearInterval(voiceTimerRef.current);
       if (voiceWaveTimerRef.current) clearInterval(voiceWaveTimerRef.current);
+      if (voiceAudioCtxRef.current) {
+        voiceAudioCtxRef.current.close().catch(() => {});
+      }
       if (voiceStreamRef.current) {
         voiceStreamRef.current.getTracks().forEach((t) => t.stop());
       }
@@ -422,10 +421,15 @@ export function TelegramChatColumn({
       clearInterval(voiceWaveTimerRef.current);
       voiceWaveTimerRef.current = null;
     }
+    if (voiceAudioCtxRef.current) {
+      voiceAudioCtxRef.current.close().catch(() => {});
+      voiceAudioCtxRef.current = null;
+    }
     if (voiceStreamRef.current) {
       voiceStreamRef.current.getTracks().forEach((t) => t.stop());
       voiceStreamRef.current = null;
     }
+    mediaRecorderRef.current = null;
     setIsRecordingVoice(false);
     setVoiceSeconds(0);
   };
@@ -433,32 +437,68 @@ export function TelegramChatColumn({
   const startVoiceRecording = async () => {
     if (!canSendMessages) return;
     setVoiceError(null);
+
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setVoiceError('Microphone recording is unavailable in this browser.');
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setVoiceError('Microphone permission denied or no microphone available.');
+      return;
+    }
+
+    voiceStreamRef.current = stream;
+    recordedChunksRef.current = [];
+    setVoiceWave(Array.from({ length: 24 }, () => 14));
     setIsRecordingVoice(true);
     setVoiceSeconds(0);
-    recordedChunksRef.current = [];
 
     voiceTimerRef.current = setInterval(() => {
       setVoiceSeconds((s) => s + 1);
     }, 1000);
-    voiceWaveTimerRef.current = setInterval(() => {
-      setVoiceWave((prev) => [...prev.slice(1), Math.floor(14 + Math.random() * 76)]);
-    }, 120);
 
     try {
-      if (navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        voiceStreamRef.current = stream;
-        if (typeof MediaRecorder !== 'undefined') {
-          const recorder = new MediaRecorder(stream);
-          mediaRecorderRef.current = recorder;
-          recorder.ondataavailable = (ev) => {
-            if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
-          };
-          recorder.start();
-        }
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (AudioCtx) {
+        const audioCtx = new AudioCtx();
+        voiceAudioCtxRef.current = audioCtx;
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 128;
+        analyser.smoothingTimeConstant = 0.7;
+        source.connect(analyser);
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        voiceWaveTimerRef.current = setInterval(() => {
+          analyser.getByteFrequencyData(freqData);
+          let sum = 0;
+          for (let i = 0; i < freqData.length; i += 1) {
+            sum += freqData[i];
+          }
+          const avg = freqData.length > 0 ? sum / freqData.length : 0;
+          const level = Math.max(14, Math.min(96, Math.round((avg / 128) * 100)));
+          setVoiceWave((prev) => [...prev.slice(1), level]);
+        }, 120);
       }
     } catch {
-      setVoiceError('Microphone unavailable in browser');
+      // Waveform meter optional if AudioContext is restricted
+    }
+
+    try {
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) recordedChunksRef.current.push(ev.data);
+      };
+      recorder.start();
+    } catch {
+      stopVoiceCleanup();
+      setVoiceError('Unable to start audio recorder.');
     }
   };
 
@@ -475,21 +515,27 @@ export function TelegramChatColumn({
     }
 
     const chunks = [...recordedChunksRef.current];
+    const recordedMime = recorder?.mimeType || 'audio/webm';
     stopVoiceCleanup();
 
-    if (chunks.length > 0) {
-      const blob = new Blob(chunks, { type: 'audio/webm' });
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          sendVoiceMessage(reader.result, duration, wave, 'audio/webm');
-        }
-      };
-      reader.readAsDataURL(blob);
-    } else {
-      // Fallback silent WAV voice note if mic permission wasn't granted
-      await sendVoiceMessage('', duration, wave, 'audio/wav');
+    if (chunks.length === 0) {
+      setVoiceError('No audio captured from microphone.');
+      return;
     }
+
+    const blob = new Blob(chunks, { type: recordedMime });
+    if (blob.size === 0) {
+      setVoiceError('Recorded audio clip was empty.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        sendVoiceMessage(reader.result, duration, wave, recordedMime);
+      }
+    };
+    reader.readAsDataURL(blob);
   };
 
   const handleUploadCustomSticker = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -549,7 +595,7 @@ export function TelegramChatColumn({
   const headerSubtitle = typingUsers.length > 0
     ? `${typingUsers.join(', ')} typing...`
     : dmPartner
-    ? dmPartner.statusText || (dmPartner.presence !== 'offline' ? 'online' : 'last seen recently')
+    ? dmPartner.statusText || formatUserPresenceSubtitle(dmPartner)
     : `${currentRoom.memberIds.length} ${currentRoom.memberIds.length === 1 ? 'member' : 'members'}${
         activeCallParticipants.length > 0 ? ` · ${activeCallParticipants.length} in voice` : ''
       }`;
@@ -631,7 +677,7 @@ export function TelegramChatColumn({
           <button
             type="button"
             onClick={onOpenChatInfo}
-            aria-label={`Open info for ${currentRoom.name}`}
+            aria-label={`Open info for ${dmPartner?.displayName || currentRoom.name}`}
             style={{
               flex: 1,
               minWidth: 0,
@@ -667,7 +713,7 @@ export function TelegramChatColumn({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {currentRoom.isDirect ? currentRoom.name : currentRoom.name}
+                  {currentRoom.isDirect ? dmPartner?.displayName || currentRoom.name : currentRoom.name}
                 </span>
                 {currentRoom.isEncrypted && (
                   <Lock
@@ -1065,7 +1111,7 @@ export function TelegramChatColumn({
                 size={68}
               />
               <div style={{ fontSize: '17px', fontWeight: 700 }}>
-                {currentRoom.isDirect ? currentRoom.name : `#${currentRoom.name}`}
+                {currentRoom.isDirect ? dmPartner?.displayName || currentRoom.name : `#${currentRoom.name}`}
               </div>
               <div style={{ fontSize: '13.5px', opacity: 0.85, lineHeight: 1.45 }}>
                 {currentRoom.topic || 'Messages here are end-to-end encrypted with AES-256-GCM.'}
@@ -1172,10 +1218,13 @@ export function TelegramChatColumn({
                     </div>
                   )}
 
-                  {/* Message Row */}
-                  <div
+                    {/* Message Row */}
+                  <motion.div
                     id={`tg-msg-${ev.eventId}`}
                     className="tg-msg-row-wrap"
+                    initial={{ opacity: 0, y: 6, scale: 0.985 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     style={{
                       justifyContent: isOwn ? 'flex-end' : 'flex-start',
                       marginTop: isFirstInGroup ? '8px' : '2px',
@@ -1183,7 +1232,7 @@ export function TelegramChatColumn({
                       transition: 'background-color 350ms ease',
                       borderRadius: '10px',
                     }}
-                    onContextMenu={(e) => {
+                    onContextMenu={(e: React.MouseEvent<HTMLDivElement>) => {
                       e.preventDefault();
                       e.stopPropagation();
                       openContextMenu({
@@ -1223,37 +1272,42 @@ export function TelegramChatColumn({
                       </div>
                     )}
 
-                    {/* Message Bubble */}
+                    {/* Message Bubble (tap/click opens Telegram message + Seen-by menu) */}
                     <div
+                      data-testid={`tg-msg-bubble-${ev.eventId}`}
                       className={`tg-msg-bubble tg-selectable ${
                         isOwn ? 'tg-msg-bubble-out' : 'tg-msg-bubble-in'
                       }`}
-                      data-tail={isLastInGroup ? 'true' : 'false'}
+                      data-tail={isLastInGroup && !ev.stickerData ? 'true' : 'false'}
+                      onClick={(e) => {
+                        const selText =
+                          typeof window !== 'undefined'
+                            ? window.getSelection()?.toString()?.trim()
+                            : '';
+                        if (selText) return;
+                        const targetEl = e.target as HTMLElement | null;
+                        if (
+                          targetEl?.closest(
+                            'a, button, input, textarea, audio, video, [role="button"], .tg-no-bubble-menu'
+                          )
+                        ) {
+                          return;
+                        }
+                        e.stopPropagation();
+                        openContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          kind: 'message',
+                          room: currentRoom,
+                          event: ev,
+                        });
+                      }}
                       style={{
                         opacity: ev.redacted ? 0.65 : 1,
                         fontStyle: ev.redacted ? 'italic' : 'normal',
+                        cursor: 'pointer',
                       }}
                     >
-                      {/* Authentic Telegram Curved Bottom Tail SVG */}
-                      {isLastInGroup && !ev.stickerData && (
-                        <svg
-                          width="11"
-                          height="18"
-                          viewBox="0 0 11 18"
-                          aria-hidden="true"
-                          style={{
-                            position: 'absolute',
-                            bottom: 0,
-                            ...(isOwn
-                              ? { right: -7, transform: 'scaleX(-1)' }
-                              : { left: -7 }),
-                            fill: isOwn ? 'var(--tg-bubble-out)' : 'var(--tg-bubble-in)',
-                            pointerEvents: 'none',
-                          }}
-                        >
-                          <path d="M11 0v18H0c4.8-1.3 8.1-5.8 8.9-11.2L11 0z" />
-                        </svg>
-                      )}
 
                       {/* Forwarded Header */}
                       {ev.forwardedFrom && !ev.redacted && (
@@ -1543,7 +1597,7 @@ export function TelegramChatColumn({
                         </div>
                       )}
 
-                      {/* Timestamp + Edited + Pinned + Delivered CheckCheck */}
+                      {/* Timestamp + Edited + Pinned + Real Sent/Seen Status */}
                       <div
                         style={{
                           display: 'flex',
@@ -1561,9 +1615,52 @@ export function TelegramChatColumn({
                         {isBookmarked && <Bookmark size={10} />}
                         {ev.editedAt && <span>edited</span>}
                         <span>{timeHourMinute(ev.timestamp)}</span>
-                        {isOwn && !ev.redacted && (
-                          <CheckCheck size={14} style={{ flexShrink: 0 }} />
-                        )}
+                        {isOwn && !ev.redacted && (() => {
+                          const roomWatermarks = readWatermarks[currentRoom.roomId] || {};
+                          const seenByIds = new Set<string>(
+                            (ev.readBy || []).filter((uid) => uid !== ev.senderId)
+                          );
+                          for (const [uid, readTs] of Object.entries(roomWatermarks)) {
+                            if (
+                              uid !== ev.senderId &&
+                              typeof readTs === 'number' &&
+                              readTs >= ev.timestamp
+                            ) {
+                              seenByIds.add(uid);
+                            }
+                          }
+                          const isSeen = seenByIds.size > 0;
+                          const tooltip = isSeen
+                            ? `Seen by ${Array.from(seenByIds)
+                                .map(
+                                  (uid) =>
+                                    users.find((u) => u.userId === uid)?.displayName ||
+                                    uid.split(':')[0].replace(/^@/, '')
+                                )
+                                .join(', ')}`
+                            : 'Sent';
+                          return (
+                            <span
+                              title={tooltip}
+                              aria-label={tooltip}
+                              data-testid={isSeen ? 'msg-status-seen' : 'msg-status-sent'}
+                              data-seen={isSeen ? 'true' : 'false'}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                color: isSeen ? 'inherit' : 'var(--tg-text-meta-out)',
+                                opacity: isSeen ? 1 : 0.72,
+                                flexShrink: 0,
+                              }}
+                            >
+                              {isSeen ? (
+                                <CheckCheck size={14} style={{ flexShrink: 0 }} />
+                              ) : (
+                                <Check size={14} style={{ flexShrink: 0 }} />
+                              )}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </div>
 
@@ -1672,7 +1769,7 @@ export function TelegramChatColumn({
                         )}
                       </div>
                     )}
-                  </div>
+                  </motion.div>
                 </React.Fragment>
               );
             })
@@ -1680,40 +1777,68 @@ export function TelegramChatColumn({
         </div>
       </div>
 
-      {/* Scroll to Bottom Floating Button */}
-      {showScrollDown && (
-        <button
-          type="button"
-          aria-label="Scroll to bottom"
-          onClick={() => {
-            if (scrollRef.current) {
-              scrollRef.current.scrollTo({
-                top: scrollRef.current.scrollHeight,
-                behavior: 'smooth',
-              });
-            }
-          }}
-          style={{
-            position: 'absolute',
-            right: 20,
-            bottom: 88,
-            zIndex: 22,
-            width: 44,
-            height: 44,
-            borderRadius: '50%',
-            border: '1px solid var(--tg-border)',
-            backgroundColor: 'var(--tg-bg-primary)',
-            color: 'var(--tg-text-primary)',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            boxShadow: 'var(--tg-shadow-float)',
-            cursor: 'pointer',
-          }}
-        >
-          <ArrowDown size={20} />
-        </button>
-      )}
+      {/* Scroll to Bottom Floating Button (Telegram Web K style with unread badge) */}
+      <AnimatePresence>
+        {showScrollDown && (
+          <motion.button
+            type="button"
+            aria-label="Scroll to bottom"
+            initial={{ opacity: 0, y: 12, scale: 0.85 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.85 }}
+            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+            whileTap={{ scale: 0.92 }}
+            onClick={() => {
+              if (scrollRef.current) {
+                scrollRef.current.scrollTo({
+                  top: scrollRef.current.scrollHeight,
+                  behavior: 'smooth',
+                });
+              }
+            }}
+            style={{
+              position: 'absolute',
+              right: isMobile ? 14 : 20,
+              bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))',
+              zIndex: 22,
+              width: 44,
+              height: 44,
+              borderRadius: '50%',
+              border: '1px solid var(--tg-border)',
+              backgroundColor: 'var(--tg-bg-primary)',
+              color: 'var(--tg-text-primary)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: 'var(--tg-shadow-float)',
+              cursor: 'pointer',
+            }}
+          >
+            <ArrowDown size={20} />
+            {currentRoom.unreadCount > 0 && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -7,
+                  minWidth: 20,
+                  height: 20,
+                  padding: '0 6px',
+                  borderRadius: '999px',
+                  backgroundColor: 'var(--tg-accent)',
+                  color: '#FFFFFF',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  lineHeight: '20px',
+                  textAlign: 'center',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {currentRoom.unreadCount > 99 ? '99+' : currentRoom.unreadCount}
+              </span>
+            )}
+          </motion.button>
+        )}
+      </AnimatePresence>
 
       {/* Drag & Drop File Overlay */}
       {isDraggingFile && (
@@ -1747,7 +1872,7 @@ export function TelegramChatColumn({
         style={{
           position: 'relative',
           zIndex: 25,
-          padding: '6px 12px 14px',
+          padding: '6px 12px max(14px, env(safe-area-inset-bottom))',
           display: 'flex',
           justifyContent: 'center',
           flexShrink: 0,
@@ -2066,6 +2191,38 @@ export function TelegramChatColumn({
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {voiceError && !isRecordingVoice && (
+            <div
+              role="alert"
+              data-testid="voice-recording-error"
+              style={{
+                marginBottom: '8px',
+                padding: '8px 12px',
+                borderRadius: '12px',
+                backgroundColor: 'rgba(239, 83, 80, 0.14)',
+                border: '1px solid rgba(239, 83, 80, 0.35)',
+                color: '#EF5350',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <span>{voiceError}</span>
+              <button
+                type="button"
+                className="tg-icon-btn"
+                style={{ width: 24, height: 24 }}
+                aria-label="Dismiss microphone error"
+                onClick={() => setVoiceError(null)}
+              >
+                <X size={14} />
+              </button>
             </div>
           )}
 

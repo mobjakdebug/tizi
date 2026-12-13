@@ -84,3 +84,36 @@ export const getYesterday = () => {
   const date = dayjs(nowTs);
   return dateFor(date.year(), date.month() + 1, date.date());
 };
+
+export function formatUserPresenceSubtitle(
+  user: { presence?: string; lastSeenAt?: number } | null | undefined,
+  nowTs: number = Date.now()
+): string {
+  if (!user) return 'offline';
+  if (user.presence === 'online') return 'online';
+  if (user.presence === 'dnd') return 'do not disturb';
+  if (user.presence === 'idle' || user.presence === 'away') {
+    if (typeof user.lastSeenAt === 'number' && user.lastSeenAt > 0) {
+      const diffMs = Math.max(0, nowTs - user.lastSeenAt);
+      if (diffMs < 60_000) return 'away · active just now';
+      if (diffMs < 3_600_000) return `away · ${Math.floor(diffMs / 60_000)}m ago`;
+    }
+    return 'away';
+  }
+
+  if (typeof user.lastSeenAt === 'number' && user.lastSeenAt > 0) {
+    const diffMs = Math.max(0, nowTs - user.lastSeenAt);
+    if (diffMs < 60_000) return 'last seen just now';
+    if (diffMs < 3_600_000) return `last seen ${Math.floor(diffMs / 60_000)}m ago`;
+    if (dayjs(user.lastSeenAt).isSame(dayjs(nowTs), 'day')) {
+      return `last seen today at ${timeHourMinute(user.lastSeenAt)}`;
+    }
+    if (dayjs(user.lastSeenAt).isSame(dayjs(nowTs - 86_400_000), 'day')) {
+      return `last seen yesterday at ${timeHourMinute(user.lastSeenAt)}`;
+    }
+    return `last seen ${dayjs(user.lastSeenAt).format('MMM D')}`;
+  }
+
+  return 'offline';
+}
+

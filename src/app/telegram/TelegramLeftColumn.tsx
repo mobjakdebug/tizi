@@ -4,6 +4,7 @@ import {
   Bookmark,
   Camera,
   Check,
+  CheckCheck,
   FolderPlus,
   Hash,
   KeyRound,
@@ -26,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
-import { timeHourMinute } from '../utils/time';
+import { formatUserPresenceSubtitle, timeHourMinute } from '../utils/time';
 import { UserProfile } from '../../shared/types';
 import { TelegramAvatar } from './TelegramAvatar';
 import {
@@ -36,6 +37,7 @@ import {
   TelegramThemeKey,
   TelegramWallpaperStyle,
   filterChatsByFolder,
+  resolveDmPartner,
 } from './telegramTheme';
 
 export type LeftScreen = 'chats' | 'contacts' | 'settings' | 'saved';
@@ -73,8 +75,10 @@ export function TelegramLeftColumn({
     rooms,
     eventsByRoom,
     decryptedMap,
+    readWatermarks,
     callsByRoom,
     selectedRoomId,
+    isChatPaneActive,
     themeId,
     setThemeId,
     accentColor,
@@ -316,10 +320,12 @@ export function TelegramLeftColumn({
     reader.readAsDataURL(file);
   };
 
-  const handleStartDmWithMember = (member: UserProfile) => {
-    startDirectMessage(member);
+  const handleStartDmWithMember = async (member: UserProfile) => {
+    const created = await startDirectMessage(member);
     setLeftScreen('chats');
-    onSelectRoom(selectedRoomId, undefined, true);
+    if (created?.roomId) {
+      onSelectRoom(created.roomId, undefined, true);
+    }
   };
 
   // =========================================================================
@@ -460,6 +466,7 @@ export function TelegramLeftColumn({
                 >
                   <button
                     type="button"
+                    data-testid={`tg-contact-dm-btn-${member.username}`}
                     onClick={() => {
                       if (isSelf) {
                         onOpenUserProfile(member);
@@ -544,7 +551,7 @@ export function TelegramLeftColumn({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        @{member.username} · {member.statusText || (isOnline ? 'online' : 'offline')}
+                        @{member.username} · {member.statusText || formatUserPresenceSubtitle(member)}
                       </div>
                     </div>
                   </button>
@@ -1591,16 +1598,7 @@ export function TelegramLeftColumn({
             const isSelected = !isAdminOpen && room.roomId === selectedRoomId;
             const evs = eventsByRoom[room.roomId] || [];
             const lastEv = evs[evs.length - 1];
-            const dmPartner =
-              room.isDirect && room.directUserId
-                ? users.find((u) => u.userId === room.directUserId)
-                : room.isDirect
-                ? users.find(
-                    (u) =>
-                      u.userId !== currentUser?.userId &&
-                      (u.displayName === room.name || u.username === room.name)
-                  )
-                : null;
+            const dmPartner = resolveDmPartner(room, currentUser, users);
             const parentSpace =
               !room.isDirect && activeFolderId === 'all'
                 ? spaces.find(
@@ -1648,6 +1646,7 @@ export function TelegramLeftColumn({
                 key={room.roomId}
                 type="button"
                 data-active={isSelected}
+                data-is-direct={room.isDirect ? 'true' : 'false'}
                 data-testid={`tg-chat-row-${room.roomId}`}
                 className="tg-chat-row"
                 onClick={() => onSelectRoom(room.roomId, room.spaceId, room.isDirect)}
@@ -1704,7 +1703,7 @@ export function TelegramLeftColumn({
                           textOverflow: 'ellipsis',
                         }}
                       >
-                        {room.name}
+                        {dmPartner?.displayName || room.name}
                       </span>
                       {room.isEncrypted && (
                         <Lock
@@ -1718,16 +1717,44 @@ export function TelegramLeftColumn({
                       )}
                     </div>
 
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        color: isSelected ? 'rgba(255,255,255,0.86)' : 'var(--tg-text-muted)',
-                        fontVariantNumeric: 'tabular-nums',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {lastEv ? timeHourMinute(lastEv.timestamp) : ''}
-                    </span>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
+                      {lastEv && !lastEv.redacted && lastEv.senderId === currentUser?.userId && (() => {
+                        const isSeenLast =
+                          (lastEv.readBy || []).some((uid) => uid !== lastEv.senderId) ||
+                          Object.entries(readWatermarks[room.roomId] || {}).some(
+                            ([uid, ts]) => uid !== lastEv.senderId && ts >= lastEv.timestamp
+                          );
+                        return isSeenLast ? (
+                          <CheckCheck
+                            size={14}
+                            aria-label="Seen"
+                            style={{
+                              color: isSelected ? 'rgba(255,255,255,0.9)' : 'var(--tg-accent)',
+                              flexShrink: 0,
+                            }}
+                          />
+                        ) : (
+                          <Check
+                            size={14}
+                            aria-label="Sent"
+                            style={{
+                              color: isSelected ? 'rgba(255,255,255,0.75)' : 'var(--tg-text-muted)',
+                              flexShrink: 0,
+                            }}
+                          />
+                        );
+                      })()}
+                      <span
+                        style={{
+                          fontSize: '12px',
+                          color: isSelected ? 'rgba(255,255,255,0.86)' : 'var(--tg-text-muted)',
+                          fontVariantNumeric: 'tabular-nums',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {lastEv ? timeHourMinute(lastEv.timestamp) : ''}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Row 2: Last message preview + Pin/Voice indicator */}
@@ -1780,6 +1807,26 @@ export function TelegramLeftColumn({
                           }}
                         />
                       )}
+                      {room.unreadCount > 0 && (!isSelected || !isChatPaneActive) && (
+                        <span
+                          data-testid={`tg-unread-badge-${room.roomId}`}
+                          style={{
+                            minWidth: 20,
+                            height: 20,
+                            padding: '0 6px',
+                            borderRadius: '999px',
+                            backgroundColor: 'var(--tg-accent)',
+                            color: '#FFFFFF',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            lineHeight: '20px',
+                            textAlign: 'center',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {room.unreadCount > 99 ? '99+' : room.unreadCount}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1795,7 +1842,7 @@ export function TelegramLeftColumn({
         style={{
           position: 'absolute',
           right: 18,
-          bottom: 18,
+          bottom: 'max(18px, env(safe-area-inset-bottom))',
           zIndex: 25,
         }}
       >

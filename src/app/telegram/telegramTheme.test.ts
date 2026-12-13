@@ -6,6 +6,7 @@ import {
   getTelegramAvatarGradient,
   getTelegramSenderColor,
   groupTimelineMessages,
+  resolveDmPartner,
   resolveTelegramTheme,
 } from './telegramTheme';
 import { RoomItem, SpaceItem, TimelineEvent } from '../../shared/types';
@@ -191,4 +192,55 @@ test('formatTelegramDateLabel and deterministic color helpers return stable valu
   assert.equal(formatTelegramDateLabel(now - 24 * 60 * 60 * 1000, now), 'Yesterday');
   assert.equal(getTelegramAvatarGradient('mobjak'), getTelegramAvatarGradient('mobjak'));
   assert.equal(getTelegramSenderColor('maya', true), getTelegramSenderColor('maya', true));
+});
+
+test('resolveDmPartner resolves the peer user for both DM initiator and recipient', () => {
+  const alice = {
+    userId: '@alice:tizi.local',
+    username: 'alice',
+    displayName: 'Alice Founder',
+    avatarColor: '#8774E1',
+    statusText: 'Online',
+    presence: 'online' as const,
+    deviceId: 'D1',
+    fingerprint: 'fp1',
+    verified: true,
+    powerLevel: 100,
+    roleIds: ['role_admin'],
+    createdAt: 1,
+  };
+  const bob = {
+    userId: '@bob:tizi.local',
+    username: 'bob',
+    displayName: 'Bob Member',
+    avatarColor: '#3390EC',
+    statusText: 'Online',
+    presence: 'online' as const,
+    deviceId: 'D2',
+    fingerprint: 'fp2',
+    verified: true,
+    powerLevel: 0,
+    roleIds: ['role_member'],
+    createdAt: 2,
+  };
+  const dmRoom = {
+    roomId: '!alice-founder-ab12:tizi.local',
+    name: 'Alice Founder',
+    alias: '#alice:local',
+    topic: 'Direct message with Alice Founder',
+    category: 'Direct Messages',
+    isDirect: true,
+    directUserId: '@alice:tizi.local',
+    isEncrypted: true,
+    joinRule: 'invite' as const,
+    sessionId: 'sess',
+    ratchetGeneration: 1,
+    memberIds: ['@bob:tizi.local', '@alice:tizi.local'],
+    pinnedEventIds: [],
+    unreadCount: 0,
+    highlightCount: 0,
+    createdAt: 3,
+  };
+  assert.equal(resolveDmPartner(dmRoom, bob, [alice, bob])?.userId, '@alice:tizi.local');
+  assert.equal(resolveDmPartner(dmRoom, alice, [alice, bob])?.userId, '@bob:tizi.local');
 });

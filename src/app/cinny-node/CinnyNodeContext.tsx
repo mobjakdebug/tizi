@@ -73,6 +73,26 @@ async function sha256File(file: File): Promise<string> {
     .join('');
 }
 
+async function sha256DataUrl(dataUrl: string): Promise<string> {
+  const commaIdx = dataUrl.indexOf(',');
+  let bytes: Uint8Array;
+  if (commaIdx !== -1 && dataUrl.slice(0, commaIdx).includes(';base64')) {
+    const bin = atob(dataUrl.slice(commaIdx + 1));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+  } else {
+    bytes = new TextEncoder().encode(dataUrl);
+  }
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
 interface CinnyNodeContextValue {
   loading: boolean;
   authenticated: boolean;
@@ -117,6 +137,7 @@ interface CinnyNodeContextValue {
   isSessionSecurityOpen: boolean;
   isQuickSwitcherOpen: boolean;
   typingByRoom: Record<string, string[]>;
+  readWatermarks: Record<string, Record<string, number>>;
   callsByRoom: Record<string, CallParticipantState[]>;
   contextMenu: CustomContextMenuTarget | null;
 
@@ -235,7 +256,7 @@ interface CinnyNodeContextValue {
     sortOrder?: number;
     categoryOrder?: number;
   }) => Promise<RoomItem | null>;
-  startDirectMessage: (targetUser: UserProfile) => Promise<void>;
+  startDirectMessage: (targetUser: UserProfile) => Promise<RoomItem | null>;
   joinRoom: (roomId: string) => Promise<void>;
   createSpace: (params: {
     name: string;
@@ -280,6 +301,9 @@ interface CinnyNodeContextValue {
   }) => Promise<{ ok: boolean; message: string; receipt?: DatabaseMigrationReceipt }>;
   verifyUserDevice: (userId: string) => Promise<void>;
   sendTypingIndicator: (isTyping: boolean) => void;
+  markRoomAsRead: (roomId: string, upToTimestamp?: number) => Promise<void>;
+  isChatPaneActive: boolean;
+  setIsChatPaneActive: (active: boolean) => void;
   updateCurrentUserProfile: (patch: Partial<UserProfile> & { userId?: string }) => Promise<void>;
   updateProfile: (patch: Partial<UserProfile> & { userId?: string }) => Promise<void>;
   adminCreateUser: (params: {
@@ -460,7 +484,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>('space_general');
   const [selectedRoomId, setSelectedRoomId] = useState<string>('!general:tizi.local');
-  const [activeTab, setActiveTab] = useState<NavTab>('space');
+  const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [showMembersDrawer, setShowMembersDrawer] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth > 960 : true
   );
@@ -557,8 +581,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   const [isSessionSecurityOpen, setIsSessionSecurityOpen] = useState(false);
   const [isQuickSwitcherOpen, setIsQuickSwitcherOpen] = useState(false);
   const [typingByRoom, setTypingByRoom] = useState<Record<string, string[]>>({});
+  const [readWatermarks, setReadWatermarks] = useState<Record<string, Record<string, number>>>({});
   const [callsByRoom, setCallsByRoom] = useState<Record<string, CallParticipantState[]>>({});
   const [contextMenu, setContextMenu] = useState<CustomContextMenuTarget | null>(null);
+  const [isChatPaneActive, setIsChatPaneActive] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 900 : true
+  );
 
   // Persisted Appearance, Accessibility & Voice Preferences
   const [chatFontScale, setChatFontScale] = useState<number>(() => {
@@ -667,6 +695,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   const authTransitionInFlightRef = useRef<boolean>(false);
   const bootstrapGenerationRef = useRef<number>(0);
   const wsConnectedRef = useRef<boolean>(false);
+  const isServerlessRuntimeRef = useRef<boolean>(false);
+  const selectedRoomIdRef = useRef<string>(selectedRoomId);
+  const currentUserRef = useRef<UserProfile | null>(currentUser);
+  const lastSentReadRef = useRef<Record<string, number>>({});
+  const lastTypingSentRef = useRef<{ roomId: string; isTyping: boolean; ts: number }>({
+    roomId: '',
+    isTyping: false,
+    ts: 0,
+  });
+  const seenSignalIdsRef = useRef<Set<string>>(new Set());
+  const lastSignalTsRef = useRef<number>(0);
   const bootstrapInFlightRef = useRef<Promise<void> | null>(null);
   const decryptedCacheRef = useRef<Record<string, DecryptedEventResult>>({});
   const decryptedSigRef = useRef<Record<string, string>>({});
@@ -986,6 +1025,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         return merged;
       });
 
+      if (data.dbStatus?.isServerless) {
+        isServerlessRuntimeRef.current = true;
+      }
+      if (data.readWatermarks) {
+        setReadWatermarks(data.readWatermarks);
+      }
+      if (data.typingByRoom) {
+        setTypingByRoom(data.typingByRoom);
+      }
       if (data.callsByRoom) {
         setCallsByRoom(data.callsByRoom);
       }
@@ -1077,6 +1125,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   }, [wsConnected]);
 
   useEffect(() => {
+    selectedRoomIdRef.current = selectedRoomId;
+  }, [selectedRoomId]);
+
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  useEffect(() => {
     if (authToken && skipNextTokenFetchRef.current === authToken) {
       setLoading(false);
       return;
@@ -1160,7 +1216,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
     function connectWs() {
       if (!active) return;
-      if (shouldDisableRealtimeWebSocket(window.location.hostname, failedWithoutOpenCount)) {
+      if (
+        shouldDisableRealtimeWebSocket(
+          window.location.hostname,
+          failedWithoutOpenCount,
+          isServerlessRuntimeRef.current
+        )
+      ) {
         wsConnectedRef.current = false;
         setWsConnected(false);
         return;
@@ -1193,7 +1255,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         if (!openedOnce) {
           failedWithoutOpenCount += 1;
         }
-        if (shouldDisableRealtimeWebSocket(window.location.hostname, failedWithoutOpenCount)) {
+        if (
+          shouldDisableRealtimeWebSocket(
+            window.location.hostname,
+            failedWithoutOpenCount,
+            isServerlessRuntimeRef.current
+          )
+        ) {
           return;
         }
         reconnectTimer = setTimeout(connectWs, openedOnce ? 900 : 1800);
@@ -1326,11 +1394,52 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             }));
           } else if (data.type === 'webrtc_signal' && data.signal) {
             const sig = data.signal as WebRtcSignalPacket;
+            seenSignalIdsRef.current.add(sig.signalId);
+            if (sig.timestamp > lastSignalTsRef.current) {
+              lastSignalTsRef.current = sig.timestamp;
+            }
             webrtcListenersRef.current.forEach((fn) => {
               try {
                 fn(sig);
               } catch {}
             });
+          } else if (data.type === 'room_read' && data.roomId && data.userId) {
+            const rId = String(data.roomId);
+            const readerId = String(data.userId);
+            const lastReadAt = Number(data.lastReadAt || Date.now());
+            const updatedIds = new Set<string>(
+              Array.isArray(data.updatedEventIds) ? data.updatedEventIds : []
+            );
+            setReadWatermarks((prev) => ({
+              ...prev,
+              [rId]: {
+                ...(prev[rId] || {}),
+                [readerId]: Math.max(prev[rId]?.[readerId] || 0, lastReadAt),
+              },
+            }));
+            setEventsByRoom((prev) => {
+              const list = prev[rId];
+              if (!list || list.length === 0) return prev;
+              return {
+                ...prev,
+                [rId]: list.map((ev) => {
+                  if (ev.timestamp <= lastReadAt || updatedIds.has(ev.eventId)) {
+                    const existing = ev.readBy || [];
+                    if (!existing.includes(readerId)) {
+                      return { ...ev, readBy: [...existing, readerId] };
+                    }
+                  }
+                  return ev;
+                }),
+              };
+            });
+            if (readerId === currentUserRef.current?.userId) {
+              setRooms((prev) =>
+                prev.map((r) =>
+                  r.roomId === rId ? { ...r, unreadCount: 0, lastReadTimestamp: lastReadAt } : r
+                )
+              );
+            }
           } else if (data.type === 'typing') {
             const { roomId, userId, isTyping } = data;
             setTypingByRoom((prev) => {
@@ -1347,7 +1456,20 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    connectWs();
+    (async () => {
+      try {
+        const res = await fetch('/api/health');
+        if (res.ok) {
+          const health = (await res.json()) as { serverless?: boolean };
+          if (typeof health.serverless === 'boolean') {
+            isServerlessRuntimeRef.current = health.serverless;
+          }
+        }
+      } catch {}
+      if (active) {
+        connectWs();
+      }
+    })();
 
     // Adaptive background sync: skip while logged out, every 12s when WS active, every 4s on serverless/no-WS
     const syncTimer = setInterval(() => {
@@ -2116,12 +2238,13 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       if (!room || !currentUser || !dataUrl) return;
 
       const label = `Voice Message (${Math.max(1, Math.round(durationSeconds))}s)`;
+      const encryptedSha256 = await sha256DataUrl(dataUrl);
       const attachment: AttachmentMetadata = {
         name: `voice-note-${Date.now()}.webm`,
         mimeType,
         size: Math.round(dataUrl.length * 0.75),
         dataUrl,
-        encryptedSha256: `sha256_voice_${Date.now()}`,
+        encryptedSha256,
         durationSeconds: Math.max(1, Math.round(durationSeconds)),
         waveform,
       };
@@ -2579,8 +2702,20 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const startDirectMessage = useCallback(
-    async (targetUser: UserProfile) => {
-      await createRoom({
+    async (targetUser: UserProfile): Promise<RoomItem | null> => {
+      const existing = rooms.find(
+        (r) =>
+          r.isDirect &&
+          currentUser &&
+          r.memberIds.includes(currentUser.userId) &&
+          r.memberIds.includes(targetUser.userId)
+      );
+      if (existing) {
+        setSelectedRoomId(existing.roomId);
+        setActiveTab('direct');
+        return existing;
+      }
+      return createRoom({
         name: targetUser.displayName,
         topic: `Direct message with ${targetUser.displayName}`,
         category: 'Direct Messages',
@@ -2588,7 +2723,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         directUserId: targetUser.userId,
       });
     },
-    [createRoom]
+    [createRoom, currentUser, rooms]
   );
 
   const joinRoom = useCallback(
@@ -2711,19 +2846,233 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     [authHeaders, rooms, safeApiCall, selectedRoomId, spaces]
   );
 
+  const markRoomAsRead = useCallback(
+    async (roomId: string, upToTimestamp?: number) => {
+      if (!authenticatedRef.current || !currentUserRef.current || !roomId) return;
+      const roomEvents = eventsByRoom[roomId] || [];
+      const latestEventTs =
+        roomEvents.length > 0 ? Math.max(...roomEvents.map((e) => e.timestamp)) : 0;
+      const targetTs = Math.max(upToTimestamp || 0, latestEventTs);
+      if (targetTs <= 0) return;
+
+      const prevSent = lastSentReadRef.current[roomId] || 0;
+      const currentWatermark = readWatermarks[roomId]?.[currentUserRef.current.userId] || 0;
+      const targetRoomObj = rooms.find((r) => r.roomId === roomId);
+      if (
+        targetTs <= prevSent &&
+        targetTs <= currentWatermark &&
+        (!targetRoomObj || targetRoomObj.unreadCount === 0)
+      ) {
+        return;
+      }
+
+      lastSentReadRef.current[roomId] = targetTs;
+      const uid = currentUserRef.current.userId;
+
+      setReadWatermarks((prev) => ({
+        ...prev,
+        [roomId]: {
+          ...(prev[roomId] || {}),
+          [uid]: Math.max(prev[roomId]?.[uid] || 0, targetTs),
+        },
+      }));
+      setRooms((prev) =>
+        prev.map((r) =>
+          r.roomId === roomId ? { ...r, unreadCount: 0, lastReadTimestamp: targetTs } : r
+        )
+      );
+      setEventsByRoom((prev) => {
+        const list = prev[roomId];
+        if (!list || list.length === 0) return prev;
+        let touched = false;
+        const nextList = list.map((ev) => {
+          if (ev.timestamp <= targetTs) {
+            const existing = ev.readBy || [];
+            if (!existing.includes(uid)) {
+              touched = true;
+              return { ...ev, readBy: [...existing, uid] };
+            }
+          }
+          return ev;
+        });
+        return touched ? { ...prev, [roomId]: nextList } : prev;
+      });
+
+      await safeApiCall<{ ok?: boolean; lastReadAt?: number }>('/api/rooms/read', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId, timestamp: targetTs }),
+      });
+    },
+    [authHeaders, eventsByRoom, readWatermarks, rooms, safeApiCall]
+  );
+
+  // Auto-mark active visible room as read whenever room changes or new events arrive while visible
+  const activeRoomEvents = selectedRoomId ? eventsByRoom[selectedRoomId] || [] : [];
+  const activeRoomLatestTs =
+    activeRoomEvents.length > 0 ? activeRoomEvents[activeRoomEvents.length - 1].timestamp : 0;
+  const activeRoomObj = rooms.find((r) => r.roomId === selectedRoomId);
+  const activeRoomMyWatermark =
+    selectedRoomId && currentUser ? readWatermarks[selectedRoomId]?.[currentUser.userId] || 0 : 0;
+
+  useEffect(() => {
+    if (!authenticated || !currentUser || !selectedRoomId || !isChatPaneActive) return;
+    const syncRead = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (
+        (activeRoomObj && activeRoomObj.unreadCount > 0) ||
+        activeRoomLatestTs > activeRoomMyWatermark
+      ) {
+        markRoomAsRead(selectedRoomId, activeRoomLatestTs).catch(() => {});
+      }
+    };
+    syncRead();
+    document.addEventListener('visibilitychange', syncRead);
+    return () => document.removeEventListener('visibilitychange', syncRead);
+  }, [
+    authenticated,
+    currentUser?.userId,
+    selectedRoomId,
+    isChatPaneActive,
+    activeRoomLatestTs,
+    activeRoomMyWatermark,
+    activeRoomObj?.unreadCount,
+    markRoomAsRead,
+  ]);
+
+  // Real visibility-aware presence heartbeat every 45 seconds
+  useEffect(() => {
+    if (!authenticated || !currentUser) return;
+    let cancelled = false;
+    const sendHeartbeat = async (presence: UserProfile['presence']) => {
+      if (cancelled) return;
+      const { ok, data } = await safeApiCall<{ users?: UserProfile[]; user?: UserProfile }>(
+        '/api/users/heartbeat',
+        {
+          method: 'POST',
+          headers: authHeaders(),
+          body: JSON.stringify({ presence }),
+        }
+      );
+      if (!cancelled && ok && data) {
+        if (Array.isArray(data.users)) {
+          setUsers(data.users);
+        }
+        if (data.user) {
+          setCurrentUser((prev) => (prev && prev.userId === data.user!.userId ? data.user! : prev));
+        }
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online').catch(() => {});
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      sendHeartbeat('online').catch(() => {});
+    }
+
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat('online').catch(() => {});
+      }
+    }, 45000);
+
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authenticated, currentUser?.userId, authHeaders, safeApiCall]);
+
+  // Poll WebRTC signals over HTTP when WebSockets are unavailable (Vercel serverless)
+  const joinedCallRoomIdsKey = useMemo(() => {
+    if (!currentUser) return '';
+    return Object.entries(callsByRoom)
+      .filter(([, list]) => list.some((p) => p.userId === currentUser.userId))
+      .map(([rId]) => rId)
+      .sort()
+      .join(',');
+  }, [callsByRoom, currentUser]);
+
+  useEffect(() => {
+    if (!authenticated || !currentUser || wsConnected || !joinedCallRoomIdsKey) {
+      return;
+    }
+    const activeCallRooms = joinedCallRoomIdsKey.split(',').filter(Boolean);
+    if (activeCallRooms.length === 0) return;
+
+    let stopped = false;
+    const pollSignals = async () => {
+      if (stopped || document.visibilityState !== 'visible') return;
+      for (const rId of activeCallRooms) {
+        try {
+          const since = lastSignalTsRef.current;
+          const res = await fetch(
+            `/api/webrtc/signals?roomId=${encodeURIComponent(rId)}&since=${since}`,
+            { headers: authHeaders() }
+          );
+          if (!res.ok) continue;
+          const data = (await res.json()) as { signals?: WebRtcSignalPacket[] };
+          const list = Array.isArray(data.signals) ? data.signals : [];
+          for (const sig of list) {
+            if (seenSignalIdsRef.current.has(sig.signalId)) continue;
+            seenSignalIdsRef.current.add(sig.signalId);
+            if (sig.timestamp > lastSignalTsRef.current) {
+              lastSignalTsRef.current = sig.timestamp;
+            }
+            webrtcListenersRef.current.forEach((fn) => {
+              try {
+                fn(sig);
+              } catch {}
+            });
+          }
+        } catch {}
+      }
+    };
+
+    pollSignals();
+    const id = setInterval(pollSignals, 1200);
+    return () => {
+      stopped = true;
+      clearInterval(id);
+    };
+  }, [authenticated, currentUser, wsConnected, joinedCallRoomIdsKey, authHeaders]);
+
   const sendTypingIndicator = useCallback(
     (isTyping: boolean) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || !currentUser) return;
-      wsRef.current.send(
-        JSON.stringify({
-          type: 'typing',
-          roomId: selectedRoomId,
-          userId: currentUser.userId,
-          isTyping,
-        })
-      );
+      if (!currentUser || !selectedRoomId) return;
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(
+          JSON.stringify({
+            type: 'typing',
+            roomId: selectedRoomId,
+            userId: currentUser.userId,
+            isTyping,
+          })
+        );
+        return;
+      }
+      const now = Date.now();
+      const prev = lastTypingSentRef.current;
+      if (
+        prev.roomId === selectedRoomId &&
+        prev.isTyping === isTyping &&
+        (!isTyping || now - prev.ts < 1800)
+      ) {
+        return;
+      }
+      lastTypingSentRef.current = { roomId: selectedRoomId, isTyping, ts: now };
+      fetch('/api/rooms/typing', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ roomId: selectedRoomId, isTyping }),
+      }).catch(() => {});
     },
-    [selectedRoomId, currentUser]
+    [selectedRoomId, currentUser, authHeaders]
   );
 
   const updateCurrentUserProfile = useCallback(
@@ -3438,6 +3787,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       isSessionSecurityOpen,
       isQuickSwitcherOpen,
       typingByRoom,
+      readWatermarks,
       callsByRoom,
       contextMenu,
       registerAccount,
@@ -3523,6 +3873,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       importDatabaseSnapshot,
       verifyUserDevice,
       sendTypingIndicator,
+      markRoomAsRead,
+      isChatPaneActive,
+      setIsChatPaneActive,
       updateCurrentUserProfile,
       updateProfile: updateCurrentUserProfile,
       adminCreateUser,
@@ -3590,6 +3943,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       isSessionSecurityOpen,
       isQuickSwitcherOpen,
       typingByRoom,
+      readWatermarks,
       callsByRoom,
       contextMenu,
       chatFontScale,
@@ -3646,6 +4000,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       importDatabaseSnapshot,
       verifyUserDevice,
       sendTypingIndicator,
+      markRoomAsRead,
+      isChatPaneActive,
       updateCurrentUserProfile,
       adminCreateUser,
       deleteUserById,

@@ -6,6 +6,7 @@ import { createRequire } from 'module';
 import pg from 'pg';
 import mysql from 'mysql2/promise';
 import type {
+  CallParticipantState,
   DatabaseDriverType,
   DatabaseMigrationReceipt,
   DatabaseStatusInfo,
@@ -14,6 +15,7 @@ import type {
   GifItem,
   JoinRequestItem,
   PaginatedEventsResponse,
+  PresenceState,
   RoomItem,
   ServerRole,
   ServerSecurityPolicy,
@@ -22,6 +24,7 @@ import type {
   TimelineEvent,
   UserProfile,
   VerificationLog,
+  WebRtcSignalPacket,
   WrappedRoomKeyEnvelope,
 } from '../shared/types.js';
 import { BUILTIN_GIFS, BUILTIN_STICKERS, DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog.js';
@@ -131,6 +134,12 @@ export interface StoredSessionRecord {
   expiresAt?: number;
 }
 
+export interface TypingRecordEntry {
+  userId: string;
+  displayName: string;
+  expiresAt: number;
+}
+
 export interface TiziDatabaseSnapshot {
   activeDriver: DatabaseDriverType;
   postgresUrl?: string;
@@ -148,6 +157,10 @@ export interface TiziDatabaseSnapshot {
   joinRequests: JoinRequestItem[];
   securityPolicy: ServerSecurityPolicy;
   wrappedRoomKeys?: WrappedRoomKeyEnvelope[];
+  readWatermarks?: Record<string, Record<string, number>>;
+  callsByRoom?: Record<string, CallParticipantState[]>;
+  typingByRoom?: Record<string, Record<string, TypingRecordEntry>>;
+  webrtcSignalsByRoom?: Record<string, WebRtcSignalPacket[]>;
   lastMigration?: DatabaseMigrationReceipt;
 }
 
@@ -303,6 +316,11 @@ export class TiziDatabase {
       verificationLogs: [],
       joinRequests: [],
       securityPolicy: { ...DEFAULT_SECURITY_POLICY },
+      wrappedRoomKeys: [],
+      readWatermarks: {},
+      callsByRoom: {},
+      typingByRoom: {},
+      webrtcSignalsByRoom: {},
     };
 
     this.initSqlite();
@@ -364,13 +382,17 @@ export class TiziDatabase {
       );
     }
 
-    if (initTasks.length > 0) {
-      this.readyPromise = Promise.all(initTasks).then(() => undefined);
-    }
-
     this.activeDriver = savedDriver;
     this.state.activeDriver = savedDriver;
-    this.syncAllSync();
+    if (initTasks.length > 0) {
+      this.readyPromise = Promise.all(initTasks).then(() => {
+        this.activeDriver = savedDriver;
+        this.state.activeDriver = savedDriver;
+        this.syncAllSync();
+      });
+    } else {
+      this.syncAllSync();
+    }
   }
 
   public async ready(): Promise<void> {
@@ -407,41 +429,443 @@ export class TiziDatabase {
       if (existing.redacted || remoteEv.redacted) {
         chosen.redacted = true;
       }
+      const mergedReadBy = Array.from(
+        new Set([...(existing.readBy || []), ...(remoteEv.readBy || [])])
+      );
+      if (mergedReadBy.length > 0) {
+        chosen.readBy = mergedReadBy;
+      }
       byId.set(remoteEv.eventId, chosen);
     }
     return Array.from(byId.values()).sort((a, b) => a.timestamp - b.timestamp);
   }
 
+  private mergeRecordsByKey<T>(
+    primary: T[],
+    secondary: T[],
+    getKey: (item: T) => string,
+    preferSecondary?: (existing: T, incoming: T) => T
+  ): T[] {
+    const map = new Map<string, T>();
+    for (const item of primary) {
+      const k = getKey(item);
+      if (k) map.set(k, item);
+    }
+    for (const item of secondary) {
+      const k = getKey(item);
+      if (!k) continue;
+      const existing = map.get(k);
+      if (!existing) {
+        map.set(k, item);
+      } else if (preferSecondary) {
+        map.set(k, preferSecondary(existing, item));
+      } else {
+        map.set(k, { ...existing, ...item });
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  private async readPostgresRelationalState(pool: pg.Pool): Promise<{
+    hasData: boolean;
+    updatedAt: number;
+    snapshot: Partial<TiziDatabaseSnapshot>;
+    missingFromSnapshot: boolean;
+  }> {
+    const [
+      snapRes,
+      usersRes,
+      sessionsRes,
+      spacesRes,
+      roomsRes,
+      rolesRes,
+      stickersRes,
+      eventsRes,
+      logsRes,
+      joinReqRes,
+      kvRes,
+    ] = await Promise.all([
+      pool
+        .query(`SELECT updated_at, payload_json FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`)
+        .catch(() => ({ rows: [] as Array<{ updated_at?: string | number; payload_json?: string }> })),
+      pool
+        .query(
+          `SELECT user_id, username, display_name, power_level, verified, device_id, fingerprint, banned, created_at, payload_json
+           FROM users ORDER BY created_at ASC`
+        )
+        .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
+      pool
+        .query(`SELECT token, user_id, created_at, expires_at FROM sessions`)
+        .catch(() => ({ rows: [] as Array<Record<string, unknown>> })),
+      pool
+        .query(`SELECT space_id, payload_json FROM spaces ORDER BY created_at ASC`)
+        .catch(() => ({ rows: [] as Array<{ space_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT room_id, payload_json FROM rooms ORDER BY created_at ASC`)
+        .catch(() => ({ rows: [] as Array<{ room_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT role_id, payload_json FROM roles`)
+        .catch(() => ({ rows: [] as Array<{ role_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT sticker_id, payload_json FROM stickers ORDER BY created_at ASC`)
+        .catch(() => ({ rows: [] as Array<{ sticker_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT event_id, payload_json FROM events ORDER BY timestamp ASC`)
+        .catch(() => ({ rows: [] as Array<{ event_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT id, payload_json FROM audit_logs ORDER BY timestamp DESC LIMIT 300`)
+        .catch(() => ({ rows: [] as Array<{ id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT request_id, payload_json FROM join_requests ORDER BY created_at DESC`)
+        .catch(() => ({ rows: [] as Array<{ request_id?: string; payload_json?: string }> })),
+      pool
+        .query(`SELECT k, v FROM kv_config`)
+        .catch(() => ({ rows: [] as Array<{ k?: string; v?: string }> })),
+    ]);
+
+    const snapRow = snapRes.rows?.[0] as
+      | { updated_at?: string | number; payload_json?: string }
+      | undefined;
+    let snap: Partial<TiziDatabaseSnapshot> = {};
+    if (snapRow?.payload_json) {
+      try {
+        snap = JSON.parse(snapRow.payload_json) as Partial<TiziDatabaseSnapshot>;
+      } catch {}
+    }
+
+    const parseJsonRows = <T>(rows: Array<{ payload_json?: string }>): T[] => {
+      const out: T[] = [];
+      for (const r of rows) {
+        if (!r?.payload_json) continue;
+        try {
+          out.push(JSON.parse(r.payload_json) as T);
+        } catch {}
+      }
+      return out;
+    };
+
+    const relUsers: StoredUserRecord[] = [];
+    for (const r of usersRes.rows) {
+      let parsedUser: Partial<StoredUserRecord> = {};
+      if (typeof r.payload_json === 'string' && r.payload_json) {
+        try {
+          parsedUser = JSON.parse(r.payload_json) as Partial<StoredUserRecord>;
+        } catch {}
+      }
+      const userId = String(parsedUser.userId || r.user_id || '').trim();
+      const username = String(parsedUser.username || r.username || '').trim();
+      if (!userId || !username) continue;
+      const createdAt = Number(r.created_at || parsedUser.createdAt || Date.now());
+      relUsers.push({
+        ...(parsedUser as StoredUserRecord),
+        userId,
+        username,
+        displayName: String(parsedUser.displayName || r.display_name || username),
+        powerLevel:
+          typeof parsedUser.powerLevel === 'number'
+            ? parsedUser.powerLevel
+            : Number(r.power_level || 0),
+        verified:
+          typeof parsedUser.verified === 'boolean' ? parsedUser.verified : Boolean(r.verified ?? 1),
+        deviceId: String(parsedUser.deviceId || r.device_id || ''),
+        fingerprint: String(parsedUser.fingerprint || r.fingerprint || ''),
+        banned:
+          typeof parsedUser.banned === 'boolean' ? parsedUser.banned : Boolean(r.banned || 0),
+        createdAt,
+        roleIds: Array.isArray(parsedUser.roleIds) ? parsedUser.roleIds : ['role_member'],
+        presence: parsedUser.presence || 'offline',
+        statusText: String(parsedUser.statusText || ''),
+        avatarColor: parsedUser.avatarColor || '#5865F2',
+        passwordHash: parsedUser.passwordHash || '',
+        passwordSalt: parsedUser.passwordSalt || '',
+      });
+    }
+
+    const relSessions: StoredSessionRecord[] = [];
+    for (const r of sessionsRes.rows) {
+      const token = String(r.token || '').trim();
+      const userId = String(r.user_id || '').trim();
+      if (!token || !userId) continue;
+      relSessions.push({
+        token,
+        userId,
+        createdAt: Number(r.created_at || Date.now()),
+        expiresAt: r.expires_at != null ? Number(r.expires_at) : undefined,
+      });
+    }
+
+    const relSpaces = parseJsonRows<SpaceItem>(spacesRes.rows);
+    const relRooms = parseJsonRows<RoomItem>(roomsRes.rows);
+    const relRoles = parseJsonRows<ServerRole>(rolesRes.rows);
+    const relStickers = parseJsonRows<StickerItem>(stickersRes.rows);
+    const relEvents = parseJsonRows<TimelineEvent>(eventsRes.rows);
+    const relLogs = parseJsonRows<VerificationLog>(logsRes.rows);
+    const relJoinReqs = parseJsonRows<JoinRequestItem>(joinReqRes.rows);
+
+    const kvMap = new Map<string, string>();
+    for (const r of kvRes.rows) {
+      if (r?.k && typeof r.v === 'string') kvMap.set(r.k, r.v);
+    }
+
+    // Reconcile relational rows with tizi_snapshots (relational rows recover anything lost in stale snapshots)
+    const snapUsers = Array.isArray(snap.users) ? snap.users : [];
+    const users = this.mergeRecordsByKey(
+      snapUsers,
+      relUsers,
+      (u) => u.userId,
+      (snapU, relU) => ({
+        ...snapU,
+        ...relU,
+        createdAt: Math.min(snapU.createdAt || relU.createdAt, relU.createdAt || snapU.createdAt),
+        passwordHash: relU.passwordHash || snapU.passwordHash,
+        passwordSalt: relU.passwordSalt || snapU.passwordSalt,
+        lastSeenAt: Math.max(snapU.lastSeenAt || 0, relU.lastSeenAt || 0) || relU.lastSeenAt || snapU.lastSeenAt,
+      })
+    ).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+
+    const snapSessions = Array.isArray(snap.sessions) ? snap.sessions : [];
+    const sessions = this.mergeRecordsByKey(relSessions, snapSessions, (s) => s.token);
+
+    const snapSpaces = Array.isArray(snap.spaces) ? snap.spaces : [];
+    const spaces = this.mergeRecordsByKey(
+      snapSpaces,
+      relSpaces,
+      (sp) => sp.spaceId,
+      (s1, s2) => ({
+        ...s1,
+        ...s2,
+        roomIds: Array.from(new Set([...(s1.roomIds || []), ...(s2.roomIds || [])])),
+        memberIds: Array.from(new Set([...(s1.memberIds || []), ...(s2.memberIds || [])])),
+        bannedUserIds: Array.from(new Set([...(s1.bannedUserIds || []), ...(s2.bannedUserIds || [])])),
+      })
+    );
+
+    const snapRooms = Array.isArray(snap.rooms) ? snap.rooms : [];
+    const rooms = this.mergeRecordsByKey(
+      snapRooms,
+      relRooms,
+      (rm) => rm.roomId,
+      (r1, r2) => ({
+        ...r1,
+        ...r2,
+        memberIds: Array.from(new Set([...(r1.memberIds || []), ...(r2.memberIds || [])])),
+        bannedUserIds: Array.from(new Set([...(r1.bannedUserIds || []), ...(r2.bannedUserIds || [])])),
+        pinnedEventIds: Array.from(new Set([...(r1.pinnedEventIds || []), ...(r2.pinnedEventIds || [])])),
+      })
+    );
+
+    const snapRoles = Array.isArray(snap.roles) ? snap.roles : [];
+    const roles =
+      relRoles.length > 0 || snapRoles.length > 0
+        ? this.mergeRecordsByKey(snapRoles, relRoles, (rl) => rl.roleId)
+        : undefined;
+
+    const snapStickers = Array.isArray(snap.stickers) ? snap.stickers : [];
+    const stickers =
+      relStickers.length > 0 || snapStickers.length > 0
+        ? this.mergeRecordsByKey(snapStickers, relStickers, (st) => st.stickerId)
+        : undefined;
+
+    const snapEvents = Array.isArray(snap.events) ? snap.events : [];
+    const events = this.mergeEventsLossless(snapEvents, relEvents);
+
+    const snapLogs = Array.isArray(snap.verificationLogs) ? snap.verificationLogs : [];
+    const verificationLogs = this.mergeRecordsByKey(snapLogs, relLogs, (lg) => lg.id).sort(
+      (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
+    );
+
+    const snapJoinReqs = Array.isArray(snap.joinRequests) ? snap.joinRequests : [];
+    const joinRequests = this.mergeRecordsByKey(snapJoinReqs, relJoinReqs, (jr) => jr.requestId);
+
+    const tryParseKv = <T>(key: string): T | undefined => {
+      const raw = kvMap.get(key);
+      if (!raw) return undefined;
+      try {
+        return JSON.parse(raw) as T;
+      } catch {
+        return undefined;
+      }
+    };
+
+    const gifs = tryParseKv<GifItem[]>('gifs_json') || snap.gifs;
+    const kvPolicy = tryParseKv<ServerSecurityPolicy>('security_policy_json');
+    const securityPolicy = kvPolicy
+      ? snap.securityPolicy && (snap.securityPolicy.updatedAt || 0) > (kvPolicy.updatedAt || 0)
+        ? snap.securityPolicy
+        : kvPolicy
+      : snap.securityPolicy;
+    const kvWatermarks = tryParseKv<Record<string, Record<string, number>>>('read_watermarks_json');
+    const readWatermarks: Record<string, Record<string, number>> = { ...(snap.readWatermarks || {}) };
+    if (kvWatermarks) {
+      for (const [rId, map] of Object.entries(kvWatermarks)) {
+        readWatermarks[rId] = { ...(readWatermarks[rId] || {}) };
+        for (const [uid, ts] of Object.entries(map || {})) {
+          readWatermarks[rId][uid] = Math.max(readWatermarks[rId][uid] || 0, Number(ts || 0));
+        }
+      }
+    }
+    const wrappedRoomKeys =
+      tryParseKv<WrappedRoomKeyEnvelope[]>('wrapped_room_keys_json') || snap.wrappedRoomKeys;
+    const callsByRoom =
+      tryParseKv<Record<string, CallParticipantState[]>>('calls_by_room_json') || snap.callsByRoom;
+
+    const missingFromSnapshot =
+      !snapRow?.payload_json ||
+      users.length > snapUsers.length ||
+      events.length > snapEvents.length ||
+      rooms.length > snapRooms.length ||
+      spaces.length > snapSpaces.length ||
+      sessions.length > snapSessions.length;
+
+    const hasData =
+      users.length > 0 ||
+      events.length > 0 ||
+      rooms.length > 0 ||
+      spaces.length > 0 ||
+      sessions.length > 0 ||
+      Boolean(snapRow?.payload_json);
+
+    return {
+      hasData,
+      updatedAt: Number(snapRow?.updated_at || Date.now()),
+      missingFromSnapshot,
+      snapshot: {
+        ...snap,
+        workspaceInitialized:
+          typeof snap.workspaceInitialized === 'boolean'
+            ? snap.workspaceInitialized || users.length > 0 || spaces.length > 0
+            : kvMap.get('workspace_initialized') === '1' || users.length > 0 || spaces.length > 0,
+        users,
+        sessions,
+        spaces,
+        rooms,
+        roles,
+        stickers,
+        gifs,
+        events,
+        verificationLogs,
+        joinRequests,
+        securityPolicy,
+        wrappedRoomKeys,
+        readWatermarks,
+        callsByRoom,
+      },
+    };
+  }
+
   private applyRemoteSnapshot(
     parsed: Partial<TiziDatabaseSnapshot>,
     updatedAt?: number,
-    options?: { replaceEvents?: boolean }
+    options?: { replaceEvents?: boolean; mergeState?: boolean }
   ) {
+    const mergeState = options?.mergeState === true;
     if (typeof parsed.workspaceInitialized === 'boolean') {
-      this.state.workspaceInitialized = parsed.workspaceInitialized;
+      this.state.workspaceInitialized = mergeState
+        ? this.state.workspaceInitialized || parsed.workspaceInitialized
+        : parsed.workspaceInitialized;
     }
-    if (Array.isArray(parsed.users)) this.state.users = parsed.users;
-    if (Array.isArray(parsed.sessions)) this.state.sessions = parsed.sessions;
-    if (Array.isArray(parsed.spaces)) this.state.spaces = parsed.spaces;
-    if (Array.isArray(parsed.rooms)) this.state.rooms = parsed.rooms;
-    if (Array.isArray(parsed.roles) && parsed.roles.length > 0) this.state.roles = parsed.roles;
-    if (Array.isArray(parsed.stickers)) this.state.stickers = parsed.stickers;
-    if (Array.isArray(parsed.gifs)) this.state.gifs = parsed.gifs;
+
+    if (Array.isArray(parsed.users)) {
+      if (mergeState && this.state.users.length > 0) {
+        this.state.users = this.mergeRecordsByKey(
+          parsed.users,
+          this.state.users,
+          (u) => u.userId,
+          (remoteU, localU) => ({
+            ...localU,
+            ...remoteU,
+            createdAt: Math.min(remoteU.createdAt || localU.createdAt, localU.createdAt || remoteU.createdAt),
+            powerLevel: Math.max(remoteU.powerLevel ?? 0, localU.powerLevel ?? 0),
+            passwordHash: remoteU.passwordHash || localU.passwordHash,
+            passwordSalt: remoteU.passwordSalt || localU.passwordSalt,
+            lastSeenAt:
+              Math.max(remoteU.lastSeenAt || 0, localU.lastSeenAt || 0) ||
+              remoteU.lastSeenAt ||
+              localU.lastSeenAt,
+          })
+        ).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      } else {
+        this.state.users = [...parsed.users].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      }
+    }
+
+    if (Array.isArray(parsed.sessions)) {
+      this.state.sessions = mergeState
+        ? this.mergeRecordsByKey(parsed.sessions, this.state.sessions, (s) => s.token)
+        : parsed.sessions;
+    }
+
+    if (Array.isArray(parsed.spaces)) {
+      this.state.spaces =
+        mergeState && this.state.spaces.length > 0
+          ? this.mergeRecordsByKey(this.state.spaces, parsed.spaces, (sp) => sp.spaceId, (l, r) => ({
+              ...l,
+              ...r,
+              roomIds: Array.from(new Set([...(l.roomIds || []), ...(r.roomIds || [])])),
+              memberIds: Array.from(new Set([...(l.memberIds || []), ...(r.memberIds || [])])),
+              bannedUserIds: Array.from(
+                new Set([...(l.bannedUserIds || []), ...(r.bannedUserIds || [])])
+              ),
+            }))
+          : parsed.spaces;
+    }
+
+    if (Array.isArray(parsed.rooms)) {
+      this.state.rooms =
+        mergeState && this.state.rooms.length > 0
+          ? this.mergeRecordsByKey(this.state.rooms, parsed.rooms, (rm) => rm.roomId, (l, r) => ({
+              ...l,
+              ...r,
+              memberIds: Array.from(new Set([...(l.memberIds || []), ...(r.memberIds || [])])),
+              bannedUserIds: Array.from(
+                new Set([...(l.bannedUserIds || []), ...(r.bannedUserIds || [])])
+              ),
+              pinnedEventIds: Array.from(
+                new Set([...(l.pinnedEventIds || []), ...(r.pinnedEventIds || [])])
+              ),
+            }))
+          : parsed.rooms;
+    }
+
+    if (Array.isArray(parsed.roles) && parsed.roles.length > 0) {
+      this.state.roles = mergeState
+        ? this.mergeRecordsByKey(this.state.roles, parsed.roles, (rl) => rl.roleId)
+        : parsed.roles;
+    }
+    if (Array.isArray(parsed.stickers)) {
+      this.state.stickers = mergeState
+        ? this.mergeRecordsByKey(this.state.stickers, parsed.stickers, (st) => st.stickerId)
+        : parsed.stickers;
+    }
+    if (Array.isArray(parsed.gifs)) {
+      this.state.gifs = mergeState
+        ? this.mergeRecordsByKey(this.state.gifs, parsed.gifs, (g) => g.gifId)
+        : parsed.gifs;
+    }
     if (Array.isArray(parsed.events)) {
       if (options?.replaceEvents) {
-        this.state.events = parsed.events;
+        this.state.events = [...parsed.events].sort((a, b) => a.timestamp - b.timestamp);
       } else {
-        const roomSet =
-          Array.isArray(parsed.rooms) && parsed.rooms.length > 0
-            ? new Set(parsed.rooms.map((r) => r.roomId))
-            : undefined;
+        const validRooms =
+          this.state.rooms.length > 0 ? this.state.rooms : parsed.rooms || [];
+        const roomSet = validRooms.length > 0 ? new Set(validRooms.map((r) => r.roomId)) : undefined;
         this.state.events = this.mergeEventsLossless(this.state.events, parsed.events, roomSet);
       }
     }
     if (Array.isArray(parsed.verificationLogs)) {
-      this.state.verificationLogs = parsed.verificationLogs;
+      this.state.verificationLogs = mergeState
+        ? this.mergeRecordsByKey(
+            parsed.verificationLogs,
+            this.state.verificationLogs,
+            (lg) => lg.id
+          ).sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+        : parsed.verificationLogs;
     }
-    if (Array.isArray(parsed.joinRequests)) this.state.joinRequests = parsed.joinRequests;
+    if (Array.isArray(parsed.joinRequests)) {
+      this.state.joinRequests = mergeState
+        ? this.mergeRecordsByKey(parsed.joinRequests, this.state.joinRequests, (jr) => jr.requestId)
+        : parsed.joinRequests;
+    }
     if (parsed.securityPolicy) {
       this.state.securityPolicy = {
         ...DEFAULT_SECURITY_POLICY,
@@ -449,14 +873,43 @@ export class TiziDatabase {
       };
     }
     if (Array.isArray(parsed.wrappedRoomKeys)) {
-      this.state.wrappedRoomKeys = parsed.wrappedRoomKeys;
+      this.state.wrappedRoomKeys = mergeState
+        ? this.mergeRecordsByKey(
+            this.state.wrappedRoomKeys || [],
+            parsed.wrappedRoomKeys,
+            (wk) =>
+              `${wk.roomId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
+          )
+        : parsed.wrappedRoomKeys;
+    }
+    if (parsed.readWatermarks && typeof parsed.readWatermarks === 'object') {
+      const merged: Record<string, Record<string, number>> = {
+        ...(this.state.readWatermarks || {}),
+      };
+      for (const [roomId, userMap] of Object.entries(parsed.readWatermarks)) {
+        if (!userMap || typeof userMap !== 'object') continue;
+        merged[roomId] = { ...(merged[roomId] || {}) };
+        for (const [uid, ts] of Object.entries(userMap)) {
+          merged[roomId][uid] = Math.max(merged[roomId][uid] || 0, Number(ts || 0));
+        }
+      }
+      this.state.readWatermarks = merged;
+    }
+    if (parsed.callsByRoom && typeof parsed.callsByRoom === 'object') {
+      this.state.callsByRoom = parsed.callsByRoom;
+    }
+    if (parsed.typingByRoom && typeof parsed.typingByRoom === 'object') {
+      this.state.typingByRoom = parsed.typingByRoom;
+    }
+    if (parsed.webrtcSignalsByRoom && typeof parsed.webrtcSignalsByRoom === 'object') {
+      this.state.webrtcSignalsByRoom = parsed.webrtcSignalsByRoom;
     }
     if (parsed.lastMigration) {
       this.state.lastMigration = parsed.lastMigration;
     }
     if (updatedAt && Number.isFinite(updatedAt)) {
-      this.remoteSyncedAt = updatedAt;
-      this.lastSyncAt = updatedAt;
+      this.remoteSyncedAt = Math.max(this.remoteSyncedAt, updatedAt);
+      this.lastSyncAt = Math.max(this.lastSyncAt, updatedAt);
     }
     this.ensureDefaultWorkspaceStructure();
   }
@@ -467,16 +920,23 @@ export class TiziDatabase {
     if (this.serverlessSyncInFlight) {
       return this.serverlessSyncInFlight;
     }
+    const envPg = normalizePostgresConnectionString(this.postgresUrl || resolveEnvPostgresUrl());
+    const needsPgReconnect = Boolean(
+      envPg && !envPg.includes('local-embedded') && (!this.pgPool || !this.pgConnected)
+    );
     const now = Date.now();
-    if (now - this.lastServerlessCheckAt < 250) {
+    if (!needsPgReconnect && now - this.lastServerlessCheckAt < 250) {
       return;
     }
 
     this.serverlessSyncInFlight = (async () => {
+      if (needsPgReconnect) {
+        await this.connectPostgres(envPg, { hydrateFirst: true }).catch(() => {});
+      }
       if (this.pgPool && this.pgConnected) {
         try {
           const sinceTs = Math.max(0, this.remoteSyncedAt - 15000);
-          const [snapRes, evRes] = await Promise.all([
+          const [snapRes, evRes, countsRes] = await Promise.all([
             this.pgPool.query(
               `SELECT updated_at, CASE WHEN updated_at > $1 THEN payload_json ELSE NULL END AS payload_json
                FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`,
@@ -488,16 +948,52 @@ export class TiziDatabase {
                 [sinceTs]
               )
               .catch(() => ({ rows: [] as Array<{ payload_json?: string }> })),
+            this.pgPool
+              .query(
+                `SELECT
+                   (SELECT COUNT(*)::int FROM users) AS user_count,
+                   (SELECT COUNT(*)::int FROM sessions) AS session_count,
+                   (SELECT COUNT(*)::int FROM rooms) AS room_count,
+                   (SELECT COUNT(*)::int FROM events) AS event_count`
+              )
+              .catch(() => ({
+                rows: [] as Array<{
+                  user_count?: number;
+                  session_count?: number;
+                  room_count?: number;
+                  event_count?: number;
+                }>,
+              })),
           ]);
           const row = snapRes.rows?.[0] as
             | { updated_at?: string | number; payload_json?: string | null }
             | undefined;
-          if (row?.payload_json) {
+          const counts = countsRes.rows?.[0];
+          const needsRelationalFullHydrate =
+            this.remoteSyncedAt === 0 ||
+            (counts &&
+              (Number(counts.user_count || 0) > this.state.users.length ||
+                Number(counts.session_count || 0) > this.state.sessions.length ||
+                Number(counts.room_count || 0) > this.state.rooms.length ||
+                Number(counts.event_count || 0) > this.state.events.length));
+
+          if (needsRelationalFullHydrate) {
+            const relState = await this.readPostgresRelationalState(this.pgPool);
+            if (relState.hasData) {
+              this.applyRemoteSnapshot(relState.snapshot, relState.updatedAt, {
+                replaceEvents: false,
+                mergeState: true,
+              });
+            }
+          } else if (row?.payload_json) {
             const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
-            this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+            this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()), {
+              mergeState: false,
+            });
           } else if (row?.updated_at) {
             this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
           }
+
           if (evRes.rows && evRes.rows.length > 0) {
             const extraEvents: TimelineEvent[] = [];
             for (const r of evRes.rows as Array<{ payload_json?: string }>) {
@@ -512,7 +1008,9 @@ export class TiziDatabase {
             }
           }
           this.lastServerlessCheckAt = Date.now();
-        } catch {}
+        } catch {
+          this.pgConnected = false;
+        }
       } else if (this.mysqlPool && this.mysqlConnected) {
         try {
           const [rows] = await this.mysqlPool.query(
@@ -530,7 +1028,9 @@ export class TiziDatabase {
             this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
           }
           this.lastServerlessCheckAt = Date.now();
-        } catch {}
+        } catch {
+          this.mysqlConnected = false;
+        }
       }
     })().finally(() => {
       this.serverlessSyncInFlight = null;
@@ -562,7 +1062,8 @@ export class TiziDatabase {
         CREATE TABLE IF NOT EXISTS sessions (
           token TEXT PRIMARY KEY,
           user_id TEXT NOT NULL,
-          created_at INTEGER NOT NULL
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER
         );
         CREATE TABLE IF NOT EXISTS spaces (
           space_id TEXT PRIMARY KEY,
@@ -630,12 +1131,20 @@ export class TiziDatabase {
     let loaded = false;
     if (this.sqliteDb) {
       try {
+        try {
+          this.sqliteDb.exec('ALTER TABLE sessions ADD COLUMN expires_at INTEGER;');
+        } catch {}
         const userRows = this.sqliteDb
           .prepare('SELECT payload_json FROM users ORDER BY created_at ASC')
           .all() as Array<{ payload_json: string }>;
         const sessionRows = this.sqliteDb
-          .prepare('SELECT token, user_id, created_at FROM sessions')
-          .all() as Array<{ token: string; user_id: string; created_at: number }>;
+          .prepare('SELECT token, user_id, created_at, expires_at FROM sessions')
+          .all() as Array<{
+            token: string;
+            user_id: string;
+            created_at: number;
+            expires_at?: number | null;
+          }>;
         const spaceRows = this.sqliteDb
           .prepare('SELECT payload_json FROM spaces ORDER BY created_at ASC')
           .all() as Array<{ payload_json: string }>;
@@ -669,6 +1178,7 @@ export class TiziDatabase {
             token: s.token,
             userId: s.user_id,
             createdAt: s.created_at,
+            expiresAt: typeof s.expires_at === 'number' ? s.expires_at : undefined,
           }));
           this.state.spaces = spaceRows.map((r) => JSON.parse(r.payload_json));
           this.state.rooms = roomRows.map((r) => JSON.parse(r.payload_json));
@@ -704,6 +1214,31 @@ export class TiziDatabase {
           const initKv = this.sqliteDb
             .prepare("SELECT v FROM kv_config WHERE k = 'workspace_initialized'")
             .get() as { v: string } | undefined;
+          const wrappedKeysKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'wrapped_room_keys_json'")
+            .get() as { v: string } | undefined;
+          const readWatermarksKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'read_watermarks_json'")
+            .get() as { v: string } | undefined;
+          const callsKv = this.sqliteDb
+            .prepare("SELECT v FROM kv_config WHERE k = 'calls_by_room_json'")
+            .get() as { v: string } | undefined;
+
+          if (wrappedKeysKv?.v) {
+            try {
+              this.state.wrappedRoomKeys = JSON.parse(wrappedKeysKv.v);
+            } catch {}
+          }
+          if (readWatermarksKv?.v) {
+            try {
+              this.state.readWatermarks = JSON.parse(readWatermarksKv.v);
+            } catch {}
+          }
+          if (callsKv?.v) {
+            try {
+              this.state.callsByRoom = JSON.parse(callsKv.v);
+            } catch {}
+          }
 
           if (joinReqsKv?.v) {
             try {
@@ -770,6 +1305,11 @@ export class TiziDatabase {
           if (typeof parsed.workspaceInitialized === 'boolean') {
             this.state.workspaceInitialized = parsed.workspaceInitialized;
           }
+          if (Array.isArray(parsed.wrappedRoomKeys)) {
+            this.state.wrappedRoomKeys = parsed.wrappedRoomKeys;
+          }
+          if (parsed.readWatermarks) this.state.readWatermarks = parsed.readWatermarks;
+          if (parsed.callsByRoom) this.state.callsByRoom = parsed.callsByRoom;
         }
         if (parsed.joinRequests) this.state.joinRequests = parsed.joinRequests;
         if (parsed.securityPolicy) {
@@ -987,18 +1527,25 @@ export class TiziDatabase {
         }
         if (params.sessionOp === 'upsert' && params.session) {
           dbInst
-            .prepare('INSERT OR REPLACE INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)')
-            .run(params.session.token, params.session.userId, params.session.createdAt);
+            .prepare(
+              'INSERT OR REPLACE INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
+            )
+            .run(
+              params.session.token,
+              params.session.userId,
+              params.session.createdAt,
+              params.session.expiresAt ?? null
+            );
         } else if (params.sessionOp === 'delete' && params.token) {
           dbInst.prepare('DELETE FROM sessions WHERE token = ?').run(params.token);
         } else if (params.sessionOp === 'replace-all') {
           dbInst.exec('BEGIN TRANSACTION;');
           dbInst.exec('DELETE FROM sessions;');
           const insSess = dbInst.prepare(
-            'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)'
+            'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
           );
           for (const s of this.state.sessions) {
-            insSess.run(s.token, s.userId, s.createdAt);
+            insSess.run(s.token, s.userId, s.createdAt, s.expiresAt ?? null);
           }
           dbInst.exec('COMMIT;');
         }
@@ -1041,10 +1588,10 @@ export class TiziDatabase {
 
         this.sqliteDb.exec('DELETE FROM sessions;');
         const insSess = this.sqliteDb.prepare(
-          'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)'
+          'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
         );
         for (const s of this.state.sessions) {
-          insSess.run(s.token, s.userId, s.createdAt);
+          insSess.run(s.token, s.userId, s.createdAt, s.expiresAt ?? null);
         }
 
         this.sqliteDb.exec('DELETE FROM spaces;');
@@ -1144,6 +1691,9 @@ export class TiziDatabase {
         insKv.run('postgres_url', this.postgresUrl || '');
         insKv.run('mysql_url', this.mysqlUrl || '');
         insKv.run('workspace_initialized', this.state.workspaceInitialized ? '1' : '0');
+        insKv.run('wrapped_room_keys_json', JSON.stringify(this.state.wrappedRoomKeys || []));
+        insKv.run('read_watermarks_json', JSON.stringify(this.state.readWatermarks || {}));
+        insKv.run('calls_by_room_json', JSON.stringify(this.state.callsByRoom || {}));
         if (this.state.lastMigration) {
           insKv.run('last_migration_json', JSON.stringify(this.state.lastMigration));
         }
@@ -1299,12 +1849,15 @@ export class TiziDatabase {
         );
       }
 
+      try {
+        dbInstance.exec('ALTER TABLE sessions ADD COLUMN expires_at INTEGER;');
+      } catch {}
       dbInstance.exec('DELETE FROM sessions;');
       const insSess = dbInstance.prepare(
-        'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)'
+        'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)'
       );
       for (const s of this.state.sessions) {
-        insSess.run(s.token, s.userId, s.createdAt);
+        insSess.run(s.token, s.userId, s.createdAt, s.expiresAt ?? null);
       }
 
       dbInstance.exec('DELETE FROM spaces;');
@@ -1539,7 +2092,23 @@ export class TiziDatabase {
       const logs = this.state.verificationLogs.slice(0, 200);
       const joinReqs = this.state.joinRequests;
 
+      const kvEntries: Array<[string, string]> = [
+        ['gifs_json', JSON.stringify(this.state.gifs || [])],
+        ['security_policy_json', JSON.stringify(this.state.securityPolicy || DEFAULT_SECURITY_POLICY)],
+        ['read_watermarks_json', JSON.stringify(this.state.readWatermarks || {})],
+        ['wrapped_room_keys_json', JSON.stringify(this.state.wrappedRoomKeys || [])],
+        ['calls_by_room_json', JSON.stringify(this.state.callsByRoom || {})],
+        ['active_driver', this.activeDriver],
+        ['workspace_initialized', this.state.workspaceInitialized ? '1' : '0'],
+      ];
+
       await Promise.all([
+        this.pgPool.query(
+          `INSERT INTO kv_config (k, v)
+           SELECT * FROM UNNEST($1::text[], $2::text[])
+           ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`,
+          [kvEntries.map((e) => e[0]), kvEntries.map((e) => e[1])]
+        ),
         users.length > 0
           ? this.pgPool.query(
               `INSERT INTO users (user_id, username, display_name, power_level, verified, device_id, fingerprint, banned, created_at, payload_json)
@@ -1816,24 +2385,38 @@ export class TiziDatabase {
     try {
       await this.ensurePostgresSchema(this.pgPool);
       if (direction === 'pull') {
-        const snapRes = await this.pgPool.query(
-          `SELECT updated_at, payload_json FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`
-        );
-        const row = snapRes.rows?.[0] as { updated_at?: string | number; payload_json?: string } | undefined;
-        if (!row?.payload_json) {
+        const relState = await this.readPostgresRelationalState(this.pgPool);
+        if (!relState.hasData) {
           return {
             ok: false,
             message: 'No existing Tizi snapshot found in Neon yet. Click "Push Local → Neon" to initialize it.',
             status: this.getStatus(),
           };
         }
-        const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
-        this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()), { replaceEvents: true });
+        const recoveredUsersCount = relState.snapshot.users?.length || 0;
+        const recoveredEventsCount = relState.snapshot.events?.length || 0;
+        // Preserve any still-valid active local session tokens whose users exist in recovered set
+        const recoveredUserIds = new Set((relState.snapshot.users || []).map((u) => u.userId));
+        const localValidSessions = this.state.sessions.filter((s) => recoveredUserIds.has(s.userId));
+        this.applyRemoteSnapshot(relState.snapshot, relState.updatedAt, {
+          replaceEvents: true,
+          mergeState: false,
+        });
+        if (localValidSessions.length > 0) {
+          this.state.sessions = this.mergeRecordsByKey(
+            this.state.sessions,
+            localValidSessions,
+            (s) => s.token
+          );
+        }
         this.syncAllSync();
+        if (relState.missingFromSnapshot || localValidSessions.length > 0) {
+          await this.syncExternalSqlAsync().catch(() => {});
+        }
         this.postgresLatencyMs = Math.max(1, Date.now() - t0);
         return {
           ok: true,
-          message: `Pulled snapshot from ${isNeonConnectionString(this.postgresUrl) ? 'Neon' : 'PostgreSQL'} (${this.postgresLatencyMs}ms): ${this.state.users.length} users, ${this.state.rooms.length} channels, ${this.state.events.length} messages.`,
+          message: `Pulled snapshot from ${isNeonConnectionString(this.postgresUrl) ? 'Neon' : 'PostgreSQL'} (${this.postgresLatencyMs}ms): ${recoveredUsersCount} users, ${this.state.rooms.length} channels, ${recoveredEventsCount} messages.`,
           status: this.getStatus(),
         };
       }
@@ -1921,37 +2504,39 @@ export class TiziDatabase {
       this.state.postgresUrl = cleanUrl;
 
       let hydratedFromRemote = false;
-      if (options?.hydrateFirst) {
+      let shouldPushMergedBack = false;
+      if (options?.hydrateFirst !== false) {
         try {
-          const snapRes = await pool.query(
-            `SELECT updated_at, payload_json FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`
-          );
-          const row = snapRes.rows?.[0] as
-            | { updated_at?: string | number; payload_json?: string }
-            | undefined;
-          if (row?.payload_json) {
-            const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
-            const remoteHasData =
-              (Array.isArray(parsed.users) && parsed.users.length > 0) ||
-              (Array.isArray(parsed.events) && parsed.events.length > 0);
-            if (
-              this.state.users.length === 0 ||
-              (remoteHasData && Number(row.updated_at || 0) > this.lastSyncAt)
-            ) {
-              this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
-              hydratedFromRemote = true;
-            }
+          const relState = await this.readPostgresRelationalState(pool);
+          if (relState.hasData) {
+            const localHadExtra =
+              this.state.users.some(
+                (lu) => !(relState.snapshot.users || []).some((ru) => ru.userId === lu.userId)
+              ) ||
+              this.state.sessions.some(
+                (ls) => !(relState.snapshot.sessions || []).some((rs) => rs.token === ls.token)
+              ) ||
+              this.state.events.some(
+                (le) => !(relState.snapshot.events || []).some((re) => re.eventId === le.eventId)
+              );
+
+            this.applyRemoteSnapshot(relState.snapshot, relState.updatedAt, {
+              replaceEvents: false,
+              mergeState: true,
+            });
+            hydratedFromRemote = true;
+            shouldPushMergedBack = localHadExtra || relState.missingFromSnapshot;
           }
         } catch {}
       }
 
-      if (!hydratedFromRemote) {
+      if (!hydratedFromRemote || shouldPushMergedBack) {
         await this.syncExternalSqlAsync();
       }
       this.syncAllSync();
       return {
         ok: true,
-        message: `Connected to ${isNeon ? 'Neon Serverless PostgreSQL' : 'External PostgreSQL'} (${this.postgresLatencyMs}ms) and synced all 11 tables.`,
+        message: `Connected to ${isNeon ? 'Neon Serverless PostgreSQL' : 'External PostgreSQL'} (${this.postgresLatencyMs}ms) — ${this.state.users.length} users, ${this.state.rooms.length} channels, ${this.state.events.length} messages synced across all 11 tables.`,
       };
     } catch (err) {
       await pool.end().catch(() => {});
@@ -2042,9 +2627,16 @@ export class TiziDatabase {
             const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
             const remoteHasData =
               (Array.isArray(parsed.users) && parsed.users.length > 0) ||
+              (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) ||
+              (Array.isArray(parsed.spaces) && parsed.spaces.length > 0) ||
+              (Array.isArray(parsed.rooms) && parsed.rooms.length > 0) ||
               (Array.isArray(parsed.events) && parsed.events.length > 0);
-            if (this.state.users.length === 0 || (remoteHasData && Number(row.updated_at || 0) > this.lastSyncAt)) {
-              this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+            const remoteTs = Number(row.updated_at || 0);
+            if (
+              remoteHasData &&
+              (this.state.users.length === 0 || remoteTs > this.remoteSyncedAt)
+            ) {
+              this.applyRemoteSnapshot(parsed, remoteTs || Date.now(), { replaceEvents: false });
               hydratedFromRemote = true;
             }
           }
@@ -2137,12 +2729,13 @@ export class TiziDatabase {
     if (targetDriver === 'postgres') {
       const targetPgUrl =
         params.postgresUrl || this.postgresUrl || resolveEnvPostgresUrl() || 'postgresql://local-embedded:5432/tizi_pg';
-      const res = await this.connectPostgres(targetPgUrl);
+      const res = await this.connectPostgres(targetPgUrl, { hydrateFirst: true });
       engineOk = res.ok;
       engineMessage = res.message;
     } else if (targetDriver === 'mysql') {
       const res = await this.connectMysql(
-        params.mysqlUrl || this.mysqlUrl || 'mysql://local-embedded:3306/tizi_mysql'
+        params.mysqlUrl || this.mysqlUrl || 'mysql://local-embedded:3306/tizi_mysql',
+        { hydrateFirst: true }
       );
       engineOk = res.ok;
       engineMessage = res.message;
@@ -2342,16 +2935,23 @@ export class TiziDatabase {
         };
       }
       if (/^SELECT\s+version\(\)/i.test(trimmed)) {
+        let sqliteVer = '3.x';
+        try {
+          const verRow = dbConn.prepare('SELECT sqlite_version() AS v').get() as
+            | { v?: string }
+            | undefined;
+          if (verRow?.v) sqliteVer = verRow.v;
+        } catch {}
         return {
           columns: ['version'],
           rows: [
             {
               version:
                 this.activeDriver === 'postgres'
-                  ? 'PostgreSQL 16.4 (Tizi Embedded Relational Engine on x86_64-pc-linux-gnu)'
+                  ? `SQLite ${sqliteVer} (Local Embedded Mirror — connect a Neon/PostgreSQL URI for live PostgreSQL)`
                   : this.activeDriver === 'mysql'
-                  ? 'MySQL 8.4.0 (Tizi Embedded Relational Engine)'
-                  : 'SQLite 3.46.0 (WAL Relational Engine)',
+                  ? `SQLite ${sqliteVer} (Local Embedded Mirror — connect a MySQL URI for live MySQL)`
+                  : `SQLite ${sqliteVer} (WAL Relational Engine)`,
             },
           ],
         };
@@ -2542,6 +3142,8 @@ export class TiziDatabase {
       isNeon,
       isServerless: this.isServerless,
       postgresEnvConfigured: Boolean(resolveEnvPostgresUrl()),
+      ephemeralWarning:
+        this.isServerless && !resolveEnvPostgresUrl() && !(Boolean(this.pgPool) && this.pgConnected),
       postgresLatencyMs: this.postgresLatencyMs,
       postgresVersion: this.postgresVersion,
       sqliteSizeBytes,
@@ -2571,7 +3173,35 @@ export class TiziDatabase {
   // --- Auth & Users ---
   public sanitizeUser(u: StoredUserRecord): UserProfile {
     const { passwordHash: _h, passwordSalt: _s, ...profile } = u;
-    return profile;
+    const now = Date.now();
+    const lastSeen = typeof u.lastSeenAt === 'number' ? u.lastSeenAt : undefined;
+    let derivedPresence: PresenceState = u.presence;
+    if (lastSeen && u.presence !== 'offline' && u.presence !== 'dnd') {
+      const idleMs = now - lastSeen;
+      if (idleMs > 5 * 60 * 1000) {
+        derivedPresence = 'offline';
+      } else if (idleMs > 2 * 60 * 1000 && u.presence === 'online') {
+        derivedPresence = 'away';
+      }
+    }
+    return {
+      ...profile,
+      presence: derivedPresence,
+      lastSeenAt: lastSeen || u.createdAt,
+    };
+  }
+
+  public touchUserActivity(userId: string, presence?: PresenceState): UserProfile | null {
+    const u = this.state.users.find((item) => item.userId === userId);
+    if (!u) return null;
+    u.lastSeenAt = Date.now();
+    if (presence) {
+      u.presence = presence;
+    } else if (u.presence === 'offline') {
+      u.presence = 'online';
+    }
+    this.syncSessionMutation({ user: u });
+    return this.sanitizeUser(u);
   }
 
   public getPublicUsers(): UserProfile[] {
@@ -2872,6 +3502,7 @@ export class TiziDatabase {
       roleIds,
       banned: false,
       approvalStatus,
+      lastSeenAt: Date.now(),
       createdAt: Date.now(),
       passwordHash: hash,
       passwordSalt: salt,
@@ -3052,6 +3683,7 @@ export class TiziDatabase {
     }
 
     user.presence = 'online';
+    user.lastSeenAt = Date.now();
     const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
     const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
     const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
@@ -3077,39 +3709,15 @@ export class TiziDatabase {
       const existingByToken = this.getUserByToken(params.token);
       if (existingByToken) {
         const record = this.state.users.find((u) => u.userId === existingByToken.userId);
-        if (record && record.presence !== 'online') {
-          record.presence = 'online';
+        if (record) {
+          record.lastSeenAt = Date.now();
+          if (record.presence === 'offline') {
+            record.presence = 'online';
+          }
           this.syncSessionMutation({ user: record });
+          return { user: this.sanitizeUser(record), token: params.token };
         }
         return { user: existingByToken, token: params.token };
-      }
-
-      // If a legitimate device session was previously logged out on this browser,
-      // allow reactivating it for the matching non-banned account while rejecting forged tokens.
-      if (!/forged|invalid|fake/i.test(params.token) && (params.userId || params.username)) {
-        const cleanUser = (params.username || '').trim().toLowerCase();
-        const record = this.state.users.find(
-          (u) =>
-            (params.userId && u.userId === params.userId) ||
-            (cleanUser && u.username === cleanUser)
-        );
-        if (record && !record.banned) {
-          record.presence = 'online';
-          const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
-          const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
-          const activeTok = params.token.startsWith('tizi_tok_')
-            ? params.token
-            : `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
-          const sessionRecord: StoredSessionRecord = {
-            token: activeTok,
-            userId: record.userId,
-            createdAt: Date.now(),
-            expiresAt: Date.now() + ttlMs,
-          };
-          this.state.sessions.push(sessionRecord);
-          this.syncSessionMutation({ sessionOp: 'upsert', session: sessionRecord, user: record });
-          return { user: this.sanitizeUser(record), token: activeTok };
-        }
       }
     }
 
@@ -3142,6 +3750,7 @@ export class TiziDatabase {
     user.passwordHash = hash;
     user.passwordSalt = salt;
     user.presence = 'online';
+    user.lastSeenAt = Date.now();
     const token = `tizi_tok_${crypto.randomBytes(32).toString('hex')}`;
     const sessionRecord: StoredSessionRecord = {
       token,
@@ -3199,7 +3808,12 @@ export class TiziDatabase {
       u.statusText = patch.statusMessage.trim() || 'Online';
     }
     if (typeof patch.bio === 'string') u.bio = patch.bio.trim();
-    if (patch.presence) u.presence = patch.presence;
+    if (patch.presence) {
+      u.presence = patch.presence;
+      if (patch.presence !== 'offline') {
+        u.lastSeenAt = Date.now();
+      }
+    }
     if (patch.avatarColor) u.avatarColor = patch.avatarColor;
     if (patch.avatarUrl !== undefined) u.avatarUrl = patch.avatarUrl;
     if (patch.bannerUrl !== undefined) u.bannerUrl = patch.bannerUrl;
@@ -3257,6 +3871,10 @@ export class TiziDatabase {
     }
     for (const sp of this.state.spaces) {
       sp.memberIds = sp.memberIds.filter((id) => id !== userId);
+    }
+    if (this.pgPool && this.pgConnected) {
+      this.pgPool.query('DELETE FROM sessions WHERE user_id = $1', [userId]).catch(() => {});
+      this.pgPool.query('DELETE FROM users WHERE user_id = $1', [userId]).catch(() => {});
     }
     this.syncAllSync();
     return this.state.users.length < before;
@@ -3320,18 +3938,224 @@ export class TiziDatabase {
     }
     const sorted = this.getRooms();
     const isAdmin = user.powerLevel >= 100 || user.roleIds?.includes('role_admin');
-    if (isAdmin) {
-      return sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId));
-    }
-    const nonBanned = sorted.filter((rm) => {
-      if (rm.bannedUserIds?.includes(user.userId)) return false;
-      if (rm.spaceId) {
-        const sp = this.state.spaces.find((s) => s.spaceId === rm.spaceId);
-        if (sp?.bannedUserIds?.includes(user.userId)) return false;
+    const filtered = isAdmin
+      ? sorted.filter((rm) => !rm.isDirect || rm.memberIds.includes(user.userId))
+      : sorted.filter((rm) => {
+          if (rm.bannedUserIds?.includes(user.userId)) return false;
+          if (rm.spaceId) {
+            const sp = this.state.spaces.find((s) => s.spaceId === rm.spaceId);
+            if (sp?.bannedUserIds?.includes(user.userId)) return false;
+          }
+          return rm.memberIds.includes(user.userId);
+        });
+
+    const watermarks = this.state.readWatermarks || {};
+    return filtered.map((rm) => {
+      const lastRead = watermarks[rm.roomId]?.[user.userId] || 0;
+      let unreadCount = 0;
+      for (const ev of this.state.events) {
+        if (
+          ev.roomId === rm.roomId &&
+          !ev.redacted &&
+          ev.senderId !== user.userId &&
+          ev.timestamp > lastRead
+        ) {
+          unreadCount += 1;
+        }
       }
-      return true;
+      return {
+        ...rm,
+        unreadCount,
+        lastReadTimestamp: lastRead,
+      };
     });
-    return nonBanned.filter((rm) => rm.memberIds.includes(user.userId));
+  }
+
+  public getReadWatermarksForUser(user: UserProfile | null): Record<string, Record<string, number>> {
+    if (!user) return {};
+    const allowedRoomIds = new Set(this.getRoomsForUser(user).map((r) => r.roomId));
+    const result: Record<string, Record<string, number>> = {};
+    const watermarks = this.state.readWatermarks || {};
+    for (const [roomId, map] of Object.entries(watermarks)) {
+      if (allowedRoomIds.has(roomId) && map && typeof map === 'object') {
+        result[roomId] = { ...map };
+      }
+    }
+    return result;
+  }
+
+  public markRoomRead(params: {
+    roomId: string;
+    userId: string;
+    upToTimestamp?: number;
+  }): { changed: boolean; lastReadAt: number; updatedEvents: TimelineEvent[] } {
+    if (!this.state.readWatermarks || typeof this.state.readWatermarks !== 'object') {
+      this.state.readWatermarks = {};
+    }
+    const roomEvents = this.state.events.filter((e) => e.roomId === params.roomId && !e.redacted);
+    const maxEventTs = roomEvents.reduce((acc, ev) => Math.max(acc, ev.timestamp), 0);
+    const targetTs =
+      typeof params.upToTimestamp === 'number' && Number.isFinite(params.upToTimestamp)
+        ? Math.min(params.upToTimestamp, maxEventTs || params.upToTimestamp)
+        : maxEventTs;
+
+    if (!this.state.readWatermarks[params.roomId]) {
+      this.state.readWatermarks[params.roomId] = {};
+    }
+    const prevWatermark = this.state.readWatermarks[params.roomId][params.userId] || 0;
+    const nextWatermark = Math.max(prevWatermark, targetTs);
+
+    const updatedEvents: TimelineEvent[] = [];
+    for (const ev of roomEvents) {
+      if (ev.timestamp <= nextWatermark) {
+        if (!Array.isArray(ev.readBy)) ev.readBy = [];
+        if (!ev.readBy.includes(params.userId)) {
+          ev.readBy.push(params.userId);
+          updatedEvents.push(ev);
+        }
+      }
+    }
+
+    const userRecord = this.state.users.find((u) => u.userId === params.userId);
+    if (userRecord) {
+      userRecord.lastSeenAt = Date.now();
+    }
+
+    const changed = nextWatermark > prevWatermark || updatedEvents.length > 0;
+    if (changed) {
+      this.state.readWatermarks[params.roomId][params.userId] = nextWatermark;
+      for (const ev of updatedEvents) {
+        this.upsertEventRowIncremental(ev);
+      }
+      this.syncAllSync();
+    }
+    return { changed, lastReadAt: nextWatermark, updatedEvents };
+  }
+
+  public setTypingState(params: {
+    roomId: string;
+    userId: string;
+    displayName: string;
+    isTyping: boolean;
+  }): string[] {
+    if (!this.state.typingByRoom || typeof this.state.typingByRoom !== 'object') {
+      this.state.typingByRoom = {};
+    }
+    const now = Date.now();
+    if (!this.state.typingByRoom[params.roomId]) {
+      this.state.typingByRoom[params.roomId] = {};
+    }
+    if (params.isTyping) {
+      this.state.typingByRoom[params.roomId][params.userId] = {
+        userId: params.userId,
+        displayName: params.displayName,
+        expiresAt: now + 6000,
+      };
+    } else {
+      delete this.state.typingByRoom[params.roomId][params.userId];
+    }
+    const userRecord = this.state.users.find((u) => u.userId === params.userId);
+    if (userRecord) userRecord.lastSeenAt = now;
+    return this.getTypingNamesForRoom(params.roomId);
+  }
+
+  public getTypingNamesForRoom(roomId: string): string[] {
+    const now = Date.now();
+    const roomMap = this.state.typingByRoom?.[roomId];
+    if (!roomMap) return [];
+    const activeIds: string[] = [];
+    for (const [uid, entry] of Object.entries(roomMap)) {
+      if (!entry || entry.expiresAt <= now) {
+        delete roomMap[uid];
+      } else {
+        activeIds.push(entry.userId);
+      }
+    }
+    return activeIds;
+  }
+
+  public getTypingByRoomForUser(user: UserProfile | null): Record<string, string[]> {
+    if (!user) return {};
+    const out: Record<string, string[]> = {};
+    for (const rm of this.getRoomsForUser(user)) {
+      const names = this.getTypingNamesForRoom(rm.roomId);
+      if (names.length > 0) {
+        out[rm.roomId] = names;
+      }
+    }
+    return out;
+  }
+
+  public getCallsByRoom(): Record<string, CallParticipantState[]> {
+    if (!this.state.callsByRoom || typeof this.state.callsByRoom !== 'object') {
+      this.state.callsByRoom = {};
+    }
+    return this.state.callsByRoom;
+  }
+
+  public updateCallParticipant(params: {
+    roomId: string;
+    userId: string;
+    action?: 'join_or_update' | 'leave';
+    muted?: boolean;
+    deafened?: boolean;
+    cameraOn?: boolean;
+    screenSharing?: boolean;
+    speaking?: boolean;
+  }): CallParticipantState[] {
+    if (!this.state.callsByRoom || typeof this.state.callsByRoom !== 'object') {
+      this.state.callsByRoom = {};
+    }
+    const list = this.state.callsByRoom[params.roomId] || [];
+    if (params.action === 'leave') {
+      this.state.callsByRoom[params.roomId] = list.filter((p) => p.userId !== params.userId);
+    } else {
+      const existing = list.find((p) => p.userId === params.userId);
+      const nextParticipant: CallParticipantState = {
+        userId: params.userId,
+        muted: params.muted !== undefined ? Boolean(params.muted) : existing?.muted ?? false,
+        deafened:
+          params.deafened !== undefined ? Boolean(params.deafened) : existing?.deafened ?? false,
+        cameraOn:
+          params.cameraOn !== undefined ? Boolean(params.cameraOn) : existing?.cameraOn ?? false,
+        screenSharing:
+          params.screenSharing !== undefined
+            ? Boolean(params.screenSharing)
+            : existing?.screenSharing ?? false,
+        speaking:
+          params.speaking !== undefined ? Boolean(params.speaking) : existing?.speaking ?? false,
+        joinedAt: existing?.joinedAt || Date.now(),
+      };
+      this.state.callsByRoom[params.roomId] = existing
+        ? list.map((p) => (p.userId === params.userId ? nextParticipant : p))
+        : [...list, nextParticipant];
+    }
+    const u = this.state.users.find((item) => item.userId === params.userId);
+    if (u) u.lastSeenAt = Date.now();
+    this.syncAllSync();
+    return this.state.callsByRoom[params.roomId];
+  }
+
+  public addWebRtcSignal(packet: WebRtcSignalPacket): WebRtcSignalPacket {
+    if (!this.state.webrtcSignalsByRoom || typeof this.state.webrtcSignalsByRoom !== 'object') {
+      this.state.webrtcSignalsByRoom = {};
+    }
+    if (!this.state.webrtcSignalsByRoom[packet.roomId]) {
+      this.state.webrtcSignalsByRoom[packet.roomId] = [];
+    }
+    this.state.webrtcSignalsByRoom[packet.roomId].push(packet);
+    if (this.state.webrtcSignalsByRoom[packet.roomId].length > 100) {
+      this.state.webrtcSignalsByRoom[packet.roomId] =
+        this.state.webrtcSignalsByRoom[packet.roomId].slice(-100);
+    }
+    this.writeJsonSnapshotSync();
+    this.enqueueExternalSqlSync();
+    return packet;
+  }
+
+  public getWebRtcSignals(roomId: string, since = 0): WebRtcSignalPacket[] {
+    const list = this.state.webrtcSignalsByRoom?.[roomId] || [];
+    return list.filter((s) => Number(s.timestamp || 0) > since);
   }
 
   public getDiscoverableRoomsForUser(user: UserProfile | null): DiscoverableRoomSummary[] {
@@ -3925,6 +4749,31 @@ export class TiziDatabase {
   }
 
   public addEvent(event: TimelineEvent): TimelineEvent {
+    if (!Array.isArray(event.readBy)) {
+      event.readBy = [event.senderId];
+    } else if (!event.readBy.includes(event.senderId)) {
+      event.readBy.push(event.senderId);
+    }
+    if (!this.state.readWatermarks || typeof this.state.readWatermarks !== 'object') {
+      this.state.readWatermarks = {};
+    }
+    if (!this.state.readWatermarks[event.roomId]) {
+      this.state.readWatermarks[event.roomId] = {};
+    }
+    this.state.readWatermarks[event.roomId][event.senderId] = Math.max(
+      this.state.readWatermarks[event.roomId][event.senderId] || 0,
+      event.timestamp
+    );
+    const senderRecord = this.state.users.find((u) => u.userId === event.senderId);
+    if (senderRecord) {
+      senderRecord.lastSeenAt = Date.now();
+      if (senderRecord.presence === 'offline') {
+        senderRecord.presence = 'online';
+      }
+    }
+    if (this.state.typingByRoom?.[event.roomId]?.[event.senderId]) {
+      delete this.state.typingByRoom[event.roomId][event.senderId];
+    }
     const existingIdx = this.state.events.findIndex((e) => e.eventId === event.eventId);
     if (existingIdx >= 0) {
       this.state.events[existingIdx] = event;
@@ -3932,6 +4781,13 @@ export class TiziDatabase {
       this.state.events.push(event);
     }
     this.upsertEventRowIncremental(event);
+    if (this.sqliteDb) {
+      try {
+        this.sqliteDb
+          .prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)')
+          .run('read_watermarks_json', JSON.stringify(this.state.readWatermarks));
+      } catch {}
+    }
     return event;
   }
 
@@ -4061,10 +4917,7 @@ export class TiziDatabase {
     } else {
       this.state.wrappedRoomKeys.push(envelope);
     }
-    this.enqueueExternalSqlSync();
-    try {
-      fs.writeFileSync(this.jsonPath, JSON.stringify(this.state, null, 2), 'utf8');
-    } catch {}
+    this.syncAllSync();
     return envelope;
   }
 

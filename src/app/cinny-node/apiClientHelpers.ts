@@ -27,8 +27,12 @@ export async function parseJsonResponse<T = Record<string, unknown>>(res: Respon
 
 export function shouldDisableRealtimeWebSocket(
   hostname: string,
-  failedWithoutOpenCount: number
+  failedWithoutOpenCount: number,
+  isServerless?: boolean
 ): boolean {
+  if (isServerless) {
+    return true;
+  }
   const cleanHost = (hostname || '').trim().toLowerCase();
   if (cleanHost.endsWith('.vercel.app')) {
     return true;

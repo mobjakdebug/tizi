@@ -1,4 +1,4 @@
-import { RoomItem, SpaceItem, TimelineEvent } from '../../shared/types';
+import { RoomItem, SpaceItem, TimelineEvent, UserProfile } from '../../shared/types';
 
 export type TelegramThemeKey = 'dark' | 'silver' | 'light' | 'oled';
 export type TelegramWallpaperStyle = 'pattern' | 'gradient' | 'solid';
@@ -368,4 +368,34 @@ export function filterChatsByFolder(
       (r.topic || '').toLowerCase().includes(q) ||
       (r.category || '').toLowerCase().includes(q)
   );
+}
+
+export function resolveDmPartner(
+  room: RoomItem | null | undefined,
+  currentUser: UserProfile | null | undefined,
+  users: UserProfile[]
+): UserProfile | null {
+  if (!room?.isDirect) return null;
+  const selfId = currentUser?.userId;
+  const otherMemberId = Array.isArray(room.memberIds)
+    ? room.memberIds.find((id) => Boolean(id) && id !== selfId)
+    : undefined;
+  if (otherMemberId) {
+    const matchedByMember = users.find((u) => u.userId === otherMemberId);
+    if (matchedByMember) return matchedByMember;
+  }
+  if (room.directUserId && room.directUserId !== selfId) {
+    const matchedDirect = users.find((u) => u.userId === room.directUserId);
+    if (matchedDirect) return matchedDirect;
+  }
+  const matchedByName = users.find(
+    (u) =>
+      u.userId !== selfId &&
+      (u.displayName === room.name || u.username === room.name)
+  );
+  if (matchedByName) return matchedByName;
+  if (room.directUserId && (!selfId || room.directUserId === selfId)) {
+    return users.find((u) => u.userId === room.directUserId) || null;
+  }
+  return null;
 }

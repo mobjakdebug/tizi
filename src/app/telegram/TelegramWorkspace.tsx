@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
 import { UserProfile } from '../../shared/types';
@@ -35,6 +36,7 @@ export function TelegramWorkspace() {
     startDirectMessage,
     isSettingsOpen,
     setIsSettingsOpen,
+    setIsChatPaneActive,
   } = useCinnyNode();
 
   const [tgPrefs, setTgPrefs] = useState<TelegramCustomPrefs>(() => loadTelegramPrefs());
@@ -60,6 +62,11 @@ export function TelegramWorkspace() {
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  // Prevent premature auto-read receipts on mobile while still viewing chat list
+  useEffect(() => {
+    setIsChatPaneActive((!isMobile || mobileView === 'chat') && !isAdminOpen);
+  }, [isMobile, mobileView, isAdminOpen, setIsChatPaneActive]);
 
   // Bridge context's isSettingsOpen -> Telegram Left Column settings screen
   useEffect(() => {
@@ -206,7 +213,7 @@ export function TelegramWorkspace() {
     }
     prevRoomIdRef.current = roomId;
     setSelectedRoomId(roomId);
-    setActiveTab(isDirect ? 'direct' : 'space');
+    setActiveTab(activeFolderId === 'all' ? 'home' : isDirect ? 'direct' : 'space');
     setIsAdminOpen(false);
     setMobileView('chat');
     if (rightMode === 'profile') {
@@ -290,7 +297,7 @@ export function TelegramWorkspace() {
                 aria-label="Back to chats"
                 onClick={() => {
                   setIsAdminOpen(false);
-                  if (activeTab === 'admin') setActiveTab('space');
+                  if (activeTab === 'admin') setActiveTab('home');
                   if (isMobile) setMobileView('list');
                 }}
               >
@@ -332,7 +339,7 @@ export function TelegramWorkspace() {
             <TelegramAdminView
               onCloseAdmin={() => {
                 setIsAdminOpen(false);
-                if (activeTab === 'admin') setActiveTab('space');
+                if (activeTab === 'admin') setActiveTab('home');
                 if (isMobile) setMobileView('list');
               }}
             />
@@ -361,24 +368,36 @@ export function TelegramWorkspace() {
         />
       )}
 
-      {/* 3. RIGHT COLUMN: Group Info / User Profile */}
-      {showRightColumn && !isAdminOpen && (
-        <TelegramRightColumn
-          mode={rightMode}
-          profileUser={inspectedUser}
-          onBackToRoom={() => setRightMode('room')}
-          onInspectUser={(u) => {
-            setInspectedUser(u);
-            setRightMode('profile');
-          }}
-          onStartDirectChat={handleStartDirectFromProfile}
-          onSelectRoom={(roomId, spaceId, isDirect) => {
-            handleSelectRoom(roomId, spaceId, isDirect);
-            if (isMobile) setShowRightColumn(false);
-          }}
-          onClose={() => setShowRightColumn(false)}
-        />
-      )}
+      {/* 3. RIGHT COLUMN: Group Info / User Profile (Animated tweb Drawer) */}
+      <AnimatePresence>
+        {showRightColumn && !isAdminOpen && (
+          <motion.div
+            key="tg-right-drawer"
+            className="tg-right-drawer-wrap"
+            initial={isMobile ? { x: '100%', opacity: 0.9 } : { width: 0, opacity: 0, x: 24 }}
+            animate={isMobile ? { x: 0, opacity: 1 } : { width: 'auto', opacity: 1, x: 0 }}
+            exit={isMobile ? { x: '100%', opacity: 0.9 } : { width: 0, opacity: 0, x: 24 }}
+            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+            style={{ overflow: 'hidden' }}
+          >
+            <TelegramRightColumn
+              mode={rightMode}
+              profileUser={inspectedUser}
+              onBackToRoom={() => setRightMode('room')}
+              onInspectUser={(u) => {
+                setInspectedUser(u);
+                setRightMode('profile');
+              }}
+              onStartDirectChat={handleStartDirectFromProfile}
+              onSelectRoom={(roomId, spaceId, isDirect) => {
+                handleSelectRoom(roomId, spaceId, isDirect);
+                if (isMobile) setShowRightColumn(false);
+              }}
+              onClose={() => setShowRightColumn(false)}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

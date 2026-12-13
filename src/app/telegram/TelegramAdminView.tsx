@@ -653,6 +653,34 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
           {/* ============================================================== */}
           {subTab === 'database' && (
             <>
+              {dbStatus?.ephemeralWarning && (
+                <div
+                  data-testid="ephemeral-storage-warning"
+                  role="alert"
+                  style={{
+                    padding: '12px 16px',
+                    borderRadius: '12px',
+                    backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                    border: '1px solid rgba(245, 158, 11, 0.4)',
+                    color: 'var(--tg-text-primary)',
+                    fontSize: '13px',
+                    lineHeight: 1.5,
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '10px',
+                  }}
+                >
+                  <ShieldAlert size={18} style={{ color: '#F59E0B', flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <strong style={{ color: '#F59E0B' }}>Serverless Ephemeral Storage Warning:</strong>{' '}
+                    <code>DATABASE_URL</code> is not set in your deployment environment variables. Local files in{' '}
+                    <code>/tmp</code> reset across Vercel cold starts — add your Neon PostgreSQL connection string as{' '}
+                    <code>DATABASE_URL</code> in Vercel Project Settings &rarr; Environment Variables and redeploy so users,
+                    sessions, and messages persist permanently.
+                  </div>
+                </div>
+              )}
+
               {/* Clean KPI Summary Strip */}
               <div
                 className="tg-admin-section"

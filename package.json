@@ -76,6 +76,7 @@
     "matrix-js-sdk": "41.7.0",
     "matrix-widget-api": "1.16.1",
     "millify": "6.1.0",
+    "motion": "15.0.2",
     "mysql2": "3.24.6",
     "pdfjs-dist": "4.2.67",
     "pg": "8.23.1",
