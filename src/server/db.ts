@@ -119,7 +119,7 @@ function resolvePostgresSslConfig(
   if (isNeonConnectionString(connectionString)) {
     return { rejectUnauthorized: true };
   }
-  return { rejectUnauthorized: false };
+  return { rejectUnauthorized: true };
 }
 
 export interface StoredUserRecord extends UserProfile {
@@ -166,12 +166,17 @@ export interface TiziDatabaseSnapshot {
 
 export function hashPassword(password: string, salt?: string): { hash: string; salt: string } {
   const actualSalt = salt || crypto.randomBytes(32).toString('hex');
-  const hash = crypto.pbkdf2Sync(password, actualSalt, 60000, 32, 'sha256').toString('hex');
+  const hash = `scrypt$${crypto.scryptSync(password, actualSalt, 32, { N: 16384, r: 8, p: 1 }).toString('hex')}`;
   return { hash, salt: actualSalt };
 }
 
 export function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
   try {
+    if (expectedHash.startsWith('scrypt$')) {
+      const expected = Buffer.from(expectedHash.slice(7), 'hex');
+      const actual = crypto.scryptSync(password, salt, 32, { N: 16384, r: 8, p: 1 });
+      return expected.length === actual.length && crypto.timingSafeEqual(actual, expected);
+    }
     // Support both legacy 31000-iteration and hardened 60000-iteration hashes timing-safely
     const hash60k = crypto.pbkdf2Sync(password, salt, 60000, 32, 'sha256').toString('hex');
     const expBuf = Buffer.from(expectedHash, 'hex');
@@ -212,8 +217,8 @@ function maskUrl(raw?: string): string | undefined {
 const DEFAULT_SECURITY_POLICY: ServerSecurityPolicy = {
   requireRegistrationKey: false,
   registrationKeyHint: 'Enter the server registration key provided by your administrator',
-  registrationKeyConfigured: true,
-  registrationKeyValue: 'TIZI-KEY-2026',
+  registrationKeyConfigured: false,
+  registrationKeyValue: '',
   requireJoinApproval: false,
   autoJoinDefaultRooms: false,
   strictRoomIsolation: true,
@@ -256,6 +261,7 @@ export class TiziDatabase {
     this.isServerless = !customDataDir && isServerlessEnvironment();
     this.dataDir =
       customDataDir ||
+      process.env.TIZI_DATA_DIR ||
       (this.isServerless ? path.join(os.tmpdir(), 'tizi-data') : path.resolve(process.cwd(), 'data'));
     try {
       if (!fs.existsSync(this.dataDir)) {
@@ -3438,8 +3444,8 @@ export class TiziDatabase {
     if (!cleanUsername || cleanUsername.length < 2) {
       throw new Error('Username must be at least 2 alphanumeric characters');
     }
-    if (!params.password || params.password.length < 4) {
-      throw new Error('Password must be at least 4 characters');
+    if (typeof params.password !== 'string' || params.password.length < 10 || params.password.length > 256) {
+      throw new Error('Use a password between 10 and 256 characters.');
     }
 
     const userId = `@${cleanUsername}:tizi.local`;
@@ -3589,7 +3595,10 @@ export class TiziDatabase {
       throw new Error(`Account @${cleanUsername} already exists.`);
     }
 
-    const rawPass = params.password && params.password.length >= 4 ? params.password : 'tizi1234';
+    if (typeof params.password !== 'string' || params.password.length < 10 || params.password.length > 256) {
+      throw new Error('Use a password between 10 and 256 characters.');
+    }
+    const rawPass = params.password;
     const { hash, salt } = hashPassword(rawPass);
     const deviceId = `TIZI_${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
     const pl = typeof params.powerLevel === 'number' ? params.powerLevel : 0;
@@ -3656,6 +3665,7 @@ export class TiziDatabase {
     user: UserProfile;
     token: string;
   } {
+    if (typeof params.username !== 'string' || typeof params.password !== 'string' || params.password.length > 256) throw new Error('Invalid username or password.');
     const raw = params.username.trim().toLowerCase();
     const clean = (raw.startsWith('@') ? raw.split(':')[0].slice(1) : raw).replace(
       /[^a-z0-9_.-]/g,
@@ -3683,6 +3693,11 @@ export class TiziDatabase {
     }
 
     user.presence = 'online';
+    if (!user.passwordHash.startsWith('scrypt$')) {
+      const upgraded = hashPassword(params.password);
+      user.passwordHash = upgraded.hash;
+      user.passwordSalt = upgraded.salt;
+    }
     user.lastSeenAt = Date.now();
     const pol = this.state.securityPolicy || DEFAULT_SECURITY_POLICY;
     const ttlMs = (pol.sessionTtlHours || 168) * 3600 * 1000;
@@ -3724,6 +3739,11 @@ export class TiziDatabase {
     throw new Error('Session expired or invalid token. Please sign in again.');
   }
 
+  public verifyUserPassword(userId: string, password: string): boolean {
+    const user = this.state.users.find((item) => item.userId === userId);
+    return typeof password === 'string' && password.length <= 256 && Boolean(user && verifyPassword(password, user.passwordSalt, user.passwordHash));
+  }
+
   public resetUserPassword(params: {
     username: string;
     newPassword: string;
@@ -3737,8 +3757,8 @@ export class TiziDatabase {
       /[^a-z0-9_.-]/g,
       ''
     );
-    if (!params.newPassword || params.newPassword.length < 4) {
-      throw new Error('Password must be at least 4 characters');
+    if (typeof params.newPassword !== 'string' || params.newPassword.length < 10 || params.newPassword.length > 256) {
+      throw new Error('Use a password between 10 and 256 characters.');
     }
     const user = this.state.users.find(
       (u) => u.username === clean || u.userId.toLowerCase() === raw
@@ -3758,6 +3778,7 @@ export class TiziDatabase {
       createdAt: Date.now(),
       expiresAt: Date.now() + 168 * 3600 * 1000,
     };
+    this.revokeAllSessionsForUser(user.userId);
     this.state.sessions.push(sessionRecord);
     this.syncSessionMutation({ sessionOp: 'upsert', session: sessionRecord, user });
     return { user: this.sanitizeUser(user), token };

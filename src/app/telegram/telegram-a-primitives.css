@@ -1,0 +1,20 @@
+/*
+ * Adapted from Telegram Web A (telegram-tt), GPL-3.0.
+ * Upstream: 37a8b9bbb9e62ca712076eb5a40799ebfd5405e9, src/styles/_composer-primitives.scss
+ * Modified for tizi, 2026-12-16: scoped tokens, 44px accessible controls.
+ * See THIRD_PARTY_NOTICES.md and licenses/telegram-tt-GPL-3.0.txt.
+ */
+.tg-app-shell {
+  --composer-pill-radius: 1.5rem;
+  --composer-control-radius: 1.25rem;
+  --composer-height: 3rem;
+  --composer-embed-radius: 0.5rem;
+  --composer-pill-padding: 0.25rem;
+  --composer-row-gap: 0.25rem;
+  --composer-bottom-gap: 1rem;
+  --composer-bottom-gap-mobile: 0.5rem;
+  --composer-top-gap: 0.5rem;
+  --composer-icon-size: 1.5rem;
+  --messages-container-width: 47.5rem;
+  --border-radius-messages: 0.9375rem;
+}

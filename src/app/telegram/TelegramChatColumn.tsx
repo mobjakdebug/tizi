@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -8,6 +8,7 @@ import {
   Bookmark,
   Check,
   CheckCheck,
+  Clock,
   Code,
   CornerUpLeft,
   Download,
@@ -57,6 +58,7 @@ import {
   groupTimelineMessages,
   resolveDmPartner,
 } from './telegramTheme';
+import { isNearTimelineBottom, shouldSendOnEnter } from './telegramUx';
 
 const QUICK_EMOJIS = [
   '😀', '😂', '🥹', '😍', '🥰', '😎', '🤔', '🫡', '🥳', '😭',
@@ -88,6 +90,7 @@ export function TelegramChatColumn({
   onMobileBack,
   isMobile,
 }: TelegramChatColumnProps) {
+  const reducedMotion = useReducedMotion();
   const {
     rooms,
     selectedRoomId,
@@ -167,6 +170,17 @@ export function TelegramChatColumn({
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  // Drafts are account-scoped in memory, never written to browser storage.
+  const draftsRef = useRef<Record<string, string>>({});
+  const draftRoomRef = useRef(currentRoom?.roomId);
+  const composerValueRef = useRef(composerText);
+  composerValueRef.current = composerText;
+  const nearBottomRef = useRef(true);
+  const scrollRoomRef = useRef<string>();
+  const previousFirstEventRef = useRef<string>();
+  const sendingRef = useRef(false);
 
   // Voice Note recording state
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
@@ -201,6 +215,13 @@ export function TelegramChatColumn({
 
   // Reset per-room transient UI on room change
   useEffect(() => {
+    if (draftRoomRef.current) draftsRef.current[draftRoomRef.current] = composerValueRef.current;
+    const roomId = currentRoom?.roomId;
+    draftRoomRef.current = roomId;
+    setComposerText(roomId ? draftsRef.current[roomId] || '' : '');
+    setEditingEvent(null);
+    setReplyingToEvent(null);
+    setSendError('');
     setInChatSearchOpen(false);
     setInChatSearchQuery('');
     setMoreMenuOpen(false);
@@ -254,14 +275,17 @@ export function TelegramChatColumn({
     };
   }, []);
 
-  // Auto-scroll to bottom when new messages arrive
+  // Follow new messages only when already at the bottom, never while reading history.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 220;
-    if (nearBottom || rawEvents.length <= 25) {
+    const changedRoom = scrollRoomRef.current !== currentRoom?.roomId;
+    const prepended = !changedRoom && previousFirstEventRef.current && rawEvents[0]?.eventId !== previousFirstEventRef.current;
+    if (changedRoom || nearBottomRef.current && !prepended) {
       el.scrollTop = el.scrollHeight;
     }
+    scrollRoomRef.current = currentRoom?.roomId;
+    previousFirstEventRef.current = rawEvents[0]?.eventId;
   }, [rawEvents.length, currentRoom?.roomId]);
 
   // Auto-resize textarea (40px desktop / 36px mobile base)
@@ -341,22 +365,39 @@ export function TelegramChatColumn({
 
   const handleSendText = async () => {
     const text = composerText.trim();
-    if (!text || !currentRoom || !canSendMessages) return;
+    if (!text || !currentRoom || !canSendMessages || sendingRef.current) return;
+    const roomId = currentRoom.roomId;
+    const editId = editingEvent?.eventId;
+    sendingRef.current = true;
+    setSending(true);
+    setSendError('');
     sendTypingIndicator(false);
-    if (editingEvent) {
-      const targetId = editingEvent.eventId;
-      setEditingEvent(null);
-      setComposerText('');
-      await editMessage(targetId, text);
-      return;
-    }
-    setComposerText('');
-    await sendMessage(text);
-    requestAnimationFrame(() => {
-      if (scrollRef.current) {
-        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    try {
+      if (editId) await editMessage(editId, text);
+      else await sendMessage(text);
+      draftsRef.current[roomId] = '';
+      if (draftRoomRef.current === roomId) {
+        setComposerText('');
+        setEditingEvent(null);
+        requestAnimationFrame(() => {
+          if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+        });
       }
-    });
+    } catch (cause) {
+      if (draftRoomRef.current === roomId) setSendError(cause instanceof Error ? cause.message : 'Message not sent. Your draft is still here.');
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+
+  const sendAttachment = async (file: File) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true); setSendError('');
+    try { await sendMessage(composerText.trim(), file); setComposerText(''); }
+    catch (cause) { setSendError(cause instanceof Error ? cause.message : 'Upload failed. Please try again.'); }
+    finally { sendingRef.current = false; setSending(false); }
   };
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -364,8 +405,7 @@ export function TelegramChatColumn({
     e.target.value = '';
     if (!file || !canSendMessages) return;
     setAttachMenuOpen(false);
-    await sendMessage(composerText.trim(), file);
-    setComposerText('');
+    await sendAttachment(file);
   };
 
   const handleDropFile = async (e: React.DragEvent) => {
@@ -373,8 +413,7 @@ export function TelegramChatColumn({
     setIsDraggingFile(false);
     const file = e.dataTransfer.files?.[0];
     if (file && canSendMessages) {
-      await sendMessage(composerText.trim(), file);
-      setComposerText('');
+      await sendAttachment(file);
     }
   };
 
@@ -735,7 +774,7 @@ export function TelegramChatColumn({
                   <Lock
                     size={12}
                     style={{ color: '#31B545', flexShrink: 0 }}
-                    aria-label="End-to-end encrypted"
+                    aria-label="Client-side encryption; see security documentation for limitations"
                   />
                 )}
               </div>
@@ -1066,6 +1105,7 @@ export function TelegramChatColumn({
         className="tg-scroll"
         onScroll={(e) => {
           const el = e.currentTarget;
+          nearBottomRef.current = isNearTimelineBottom(el.scrollHeight, el.scrollTop, el.clientHeight);
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
           setShowScrollDown(distFromBottom > 260);
         }}
@@ -1080,7 +1120,7 @@ export function TelegramChatColumn({
         <div
           style={{
             width: '100%',
-            maxWidth: '728px',
+            maxWidth: 'var(--messages-container-width)',
             margin: '0 auto',
             display: 'flex',
             flexDirection: 'column',
@@ -1158,7 +1198,7 @@ export function TelegramChatColumn({
                   <button
                     type="button"
                     data-testid="tg-say-hello-btn"
-                    onClick={() => sendMessage(getWelcomeGreetingText(currentRoom.isDirect))}
+                    onClick={() => { setComposerText(getWelcomeGreetingText(currentRoom.isDirect)); textareaRef.current?.focus(); }}
                     style={{
                       height: 34,
                       padding: '0 14px',
@@ -1260,7 +1300,7 @@ export function TelegramChatColumn({
                   <motion.div
                     id={`tg-msg-${ev.eventId}`}
                     className="tg-msg-row-wrap"
-                    initial={{ opacity: 0, y: 6, scale: 0.985 }}
+                    initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
                     style={{
@@ -1752,7 +1792,7 @@ export function TelegramChatColumn({
                                     uid.split(':')[0].replace(/^@/, '')
                                 )
                                 .join(', ')}`
-                            : 'Sent';
+                             : ev.eventId.startsWith('temp_') ? 'Sending' : 'Sent';
                           return (
                             <span
                               title={tooltip}
@@ -1767,7 +1807,7 @@ export function TelegramChatColumn({
                                 flexShrink: 0,
                               }}
                             >
-                              {isSeen ? (
+                              {ev.eventId.startsWith('temp_') ? <Clock size={14} /> : isSeen ? (
                                 <CheckCheck size={14} style={{ flexShrink: 0 }} />
                               ) : (
                                 <Check size={14} style={{ flexShrink: 0 }} />
@@ -1975,7 +2015,7 @@ export function TelegramChatColumn({
           }}
         >
           <Upload size={34} style={{ color: 'var(--tg-accent)' }} />
-          <div style={{ fontSize: '16px', fontWeight: 700 }}>Drop file to send encrypted</div>
+          <div style={{ fontSize: '16px', fontWeight: 700 }}>Drop file to send</div>
         </div>
       )}
 
@@ -1997,13 +2037,14 @@ export function TelegramChatColumn({
         <div
           style={{
             width: '100%',
-            maxWidth: '728px',
+            maxWidth: 'var(--messages-container-width)',
             display: 'flex',
             flexDirection: 'column',
             gap: '6px',
             position: 'relative',
           }}
         >
+          {sendError && <div className="tg-send-error" role="alert"><span>{sendError}</span><button type="button" className="tg-btn tg-btn-ghost" disabled={sending} onClick={handleSendText}>Retry</button><button type="button" className="tg-icon-btn" aria-label="Dismiss send error" onClick={() => setSendError('')}><X size={16} /></button></div>}
           {/* @Mention Autocomplete Popover */}
           {mentionCandidates.length > 0 && (
             <div
@@ -2346,11 +2387,12 @@ export function TelegramChatColumn({
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: isMobile ? '6px' : '8px' }}>
             {/* Main Composer Pill */}
             <div
+              className="tg-composer-surface"
               style={{
                 flex: 1,
                 minWidth: 0,
                 backgroundColor: 'var(--tg-bg-primary)',
-                borderRadius: isMobile ? '22px' : '18px',
+                borderRadius: 'var(--composer-pill-radius)',
                 border: '1px solid var(--tg-border)',
                 boxShadow: 'var(--tg-shadow-float)',
                 display: 'flex',
@@ -2580,14 +2622,14 @@ export function TelegramChatColumn({
                     ref={textareaRef}
                     rows={1}
                     dir="auto"
-                    disabled={!canSendMessages}
+                    disabled={!canSendMessages || sending}
                     value={composerText}
                     onChange={(e) => {
                       setComposerText(e.target.value);
                       sendTypingIndicator(e.target.value.length > 0);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (shouldSendOnEnter({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode })) {
                         e.preventDefault();
                         handleSendText();
                       }
@@ -2772,9 +2814,10 @@ export function TelegramChatColumn({
                 className="tg-fab"
                 style={isMobile ? { width: 44, height: 44 } : undefined}
                 aria-label="Send message"
+                disabled={sending}
                 onClick={handleSendText}
               >
-                <SendHorizontal size={isMobile ? 19 : 22} />
+                {sending ? <Clock size={22} /> : <SendHorizontal size={isMobile ? 19 : 22} />}
               </button>
             ) : (
               <button

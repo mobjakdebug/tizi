@@ -16,6 +16,7 @@ import type {
 } from '../shared/types.js';
 import { computeEffectivePermissions } from '../shared/mediaCatalog.js';
 import { isServerlessEnvironment, TiziDatabase } from './db.js';
+import { apiSecurity, extractBearerToken, isAdministrator, canAccessRoom, publicDatabaseStatus, scopeWorkspacePayload } from './security.js';
 
 export interface CreateTiziAppOptions {
   db?: TiziDatabase;
@@ -41,14 +42,7 @@ export function sanitizeTextInput(raw?: string, maxLen = 4000): string {
 }
 
 function extractToken(req: express.Request): string | undefined {
-  const auth = req.headers.authorization;
-  if (auth && auth.startsWith('Bearer ')) {
-    return auth.slice(7).trim();
-  }
-  if (typeof req.query.token === 'string') {
-    return req.query.token;
-  }
-  return undefined;
+  return extractBearerToken(req);
 }
 
 export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziAppResult {
@@ -59,6 +53,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   const rateBuckets = new Map<string, number[]>();
   function checkRateLimit(key: string, maxRequests: number, windowMs = 60000): boolean {
     const now = Date.now();
+    if (rateBuckets.size > 5000) {
+      for (const [bucket, times] of rateBuckets) {
+        if (!times.length || now - times[times.length - 1] >= windowMs) rateBuckets.delete(bucket);
+      }
+      if (rateBuckets.size > 5000 && !rateBuckets.has(key)) return false;
+    }
     const timestamps = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
     if (timestamps.length >= maxRequests) {
       rateBuckets.set(key, timestamps);
@@ -71,26 +71,24 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   function buildBootstrap(token?: string): BootstrapResponse {
     const currentUser = db.getUserByToken(token);
-    const isAdmin = Boolean(
-      currentUser && (currentUser.powerLevel >= 100 || currentUser.roleIds?.includes('role_admin'))
-    );
+    const isAdmin = Boolean(currentUser && isAdministrator(db, currentUser));
     return {
       authenticated: Boolean(currentUser),
       currentUser,
-      users: db.getPublicUsers(),
+      users: currentUser ? db.getPublicUsers() : [],
       spaces: currentUser ? db.getSpacesForUser(currentUser) : [],
       rooms: currentUser ? db.getRoomsForUser(currentUser) : [],
-      roles: db.getRoles(),
-      stickers: db.getStickers(),
-      gifs: db.getGifs(),
+      roles: currentUser ? db.getRoles() : [],
+      stickers: currentUser ? db.getStickers() : [],
+      gifs: currentUser ? db.getGifs() : [],
       eventsByRoom: currentUser ? db.getEventsByRoom(currentUser) : {},
       readWatermarks: currentUser ? db.getReadWatermarksForUser(currentUser) : {},
       typingByRoom: currentUser ? db.getTypingByRoomForUser(currentUser) : {},
-      callsByRoom: db.getCallsByRoom(),
-      verificationLogs: db.getVerificationLogs(),
-      dbStatus: db.getStatus(),
+      callsByRoom: currentUser ? Object.fromEntries(Object.entries(db.getCallsByRoom()).filter(([id]) => canAccessRoom(db, currentUser, id))) : {},
+      verificationLogs: isAdmin ? db.getVerificationLogs() : [],
+      dbStatus: isAdmin ? db.getStatus() : publicDatabaseStatus(db),
       securityPolicy: db.getSecurityPolicy(isAdmin),
-      joinRequests: db.getJoinRequests(),
+      joinRequests: currentUser ? db.getJoinRequests().filter((request) => isAdmin || request.userId === currentUser.userId) : [],
       discoverableSpaces: currentUser ? db.getDiscoverableSpacesForUser(currentUser) : [],
       discoverableRooms: currentUser ? db.getDiscoverableRoomsForUser(currentUser) : [],
     };
@@ -98,14 +96,29 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   const app = express();
   app.disable('x-powered-by');
+  if (process.env.TRUST_PROXY_HOPS && /^\d+$/.test(process.env.TRUST_PROXY_HOPS)) {
+    app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
+  }
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Permissions-Policy', 'microphone=*, camera=*, display-capture=*');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'microphone=(self), camera=(self), display-capture=(self), geolocation=()');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+    if (_req.secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     res.setHeader('X-XSS-Protection', '0');
     next();
   });
   app.use(express.json({ limit: '25mb' }));
+  app.use('/api', (req, res, next) => {
+    const allowedOrigin = process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('origin') && req.get('origin') !== allowedOrigin) {
+      res.status(403).json({ error: 'Cross-origin requests are not allowed.' });
+      return;
+    }
+    if (req.body === undefined) req.body = {};
+    next();
+  });
 
   // In serverless environments (Vercel), sync latest remote snapshot before handling the request
   // and flush any queued Postgres/MySQL snapshot writes before finishing the HTTP response.
@@ -138,6 +151,16 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       next();
     });
   }
+
+  app.use('/api', apiSecurity(db));
+  app.use('/api', (req, res, next) => {
+    const actor = db.getUserByToken(extractToken(req));
+    if (actor && !isAdministrator(db, actor)) {
+      const json = res.json.bind(res);
+      res.json = ((payload: Record<string, unknown>) => json(scopeWorkspacePayload(db, actor, payload) || {})) as typeof res.json;
+    }
+    next();
+  });
 
   // --- Health ---
   app.get('/api/health', (_req, res) => {
@@ -360,7 +383,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   app.post('/api/auth/register', (req, res) => {
     const clientIp = req.ip || 'local';
     const maxRate = db.getSecurityPolicy(false).rateLimitPerMinute || 90;
-    if (!checkRateLimit(`reg:${clientIp}`, Math.max(15, Math.floor(maxRate / 2)))) {
+    if (!checkRateLimit(`reg:${clientIp}`, Math.min(10, Math.floor(maxRate / 2)))) {
+      res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'Too many registration attempts. Please wait a moment.' });
       return;
     }
@@ -415,7 +439,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   app.post('/api/auth/login', (req, res) => {
     const clientIp = req.ip || 'local';
     const maxRate = db.getSecurityPolicy(false).rateLimitPerMinute || 90;
-    if (!checkRateLimit(`login:${clientIp}`, maxRate)) {
+    if (!checkRateLimit(`login:${clientIp}`, Math.min(10, maxRate))) {
+      res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'Too many sign-in attempts. Please wait a minute.' });
       return;
     }
@@ -489,28 +514,43 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   app.post('/api/auth/reset-password', (req, res) => {
     const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Sign in to change your password. Ask the server owner if you cannot sign in.' });
+      return;
+    }
+    if (!checkRateLimit(`password:${actor.userId}`, 5)) {
+      res.setHeader('Retry-After', '60');
+      res.status(429).json({ error: 'Too many password change attempts. Try again in a minute.' });
+      return;
+    }
     try {
-      const { username, newPassword, registrationKey } = req.body as {
+      const { username, newPassword, currentPassword } = req.body as {
         username?: string;
         newPassword?: string;
-        registrationKey?: string;
+        currentPassword?: string;
       };
-      const pol = db.getSecurityPolicy(true);
-      if (!actor && pol.requireRegistrationKey && pol.registrationKeyValue) {
-        if (!registrationKey || registrationKey.trim() !== pol.registrationKeyValue) {
-          res.status(401).json({
-            error: 'Registration Key is required by the administrator to reset passwords.',
-          });
-          return;
-        }
+      const targetUsername = username || actor.username;
+      const target = db.getPublicUsers().find((user) => user.username === targetUsername || user.userId === targetUsername);
+      const changingOwnPassword = target?.userId === actor.userId;
+      if (!changingOwnPassword && !isAdministrator(db, actor)) {
+        res.status(403).json({ error: 'You can only change your own password.' });
+        return;
       }
-      const targetUsername =
-        actor && actor.powerLevel < 100 ? actor.username : username || actor?.username || '';
+      if (changingOwnPassword && !db.verifyUserPassword(actor.userId, currentPassword || '')) {
+        res.status(403).json({ error: 'Enter your current password to confirm this change.' });
+        return;
+      }
       const { user, token } = db.resetUserPassword({
         username: targetUsername,
         newPassword: newPassword || '',
-        actorUserId: actor?.userId || `@${targetUsername}:tizi.local`,
+        actorUserId: actor.userId,
       });
+      if (!changingOwnPassword) {
+        // An administrator resets credentials, but never receives the member's session.
+        db.logoutToken(token);
+        res.json({ ok: true, user });
+        return;
+      }
       res.json({
         user,
         token,
@@ -1002,8 +1042,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       type: 'm.room.encrypted',
       msgtype,
       encryptedPayload,
-      plaintextFallback,
-      replyTo,
+      plaintextFallback: undefined,
+      replyTo: replyTo ? { ...replyTo, previewText: '[Encrypted message]' } : undefined,
       forwardedFrom,
       pollData,
       bookmarkedBy: [],
@@ -1049,9 +1089,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     if (encryptedPayload && encryptedPayload.ciphertext) {
       target.encryptedPayload = encryptedPayload;
-      if (typeof plaintextFallback === 'string') {
-        target.plaintextFallback = plaintextFallback;
-      }
+      target.plaintextFallback = undefined;
       target.editedAt = Date.now();
     }
 
@@ -1384,8 +1422,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       type: 'm.room.encrypted',
       msgtype,
       encryptedPayload,
-      plaintextFallback,
-      replyTo,
+      plaintextFallback: undefined,
+      replyTo: replyTo ? { ...replyTo, previewText: '[Encrypted message]' } : undefined,
       forwardedFrom,
       pollData,
       bookmarkedBy: [],
@@ -1439,9 +1477,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     if (encryptedPayload && encryptedPayload.ciphertext) {
       target.encryptedPayload = encryptedPayload;
-      if (typeof plaintextFallback === 'string') {
-        target.plaintextFallback = plaintextFallback;
-      }
+      target.plaintextFallback = undefined;
       target.editedAt = Date.now();
     }
 
@@ -2035,6 +2071,16 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       delete patch.roleIds;
       delete patch.banned;
       delete patch.approvalStatus;
+      delete patch.verified;
+    }
+    const target = db.getPublicUsers().find((user) => user.userId === targetUserId);
+    const changesPrivilege = ['powerLevel', 'roleIds', 'banned', 'approvalStatus', 'verified'].some((key) => key in patch);
+    if (changesPrivilege && actor.powerLevel < 100) {
+      const assignedRoles = Array.isArray(patch.roleIds) ? db.getRoles().filter((role) => patch.roleIds.includes(role.roleId)) : [];
+      if (targetUserId === actor.userId || (target?.powerLevel || 0) >= actor.powerLevel || Number(patch.powerLevel || 0) >= actor.powerLevel || assignedRoles.some((role) => role.powerLevel >= actor.powerLevel || role.permissions.adminPanel || role.permissions.manageRoles)) {
+        res.status(403).json({ error: 'You cannot grant or modify privileges at or above your own role.' });
+        return;
+      }
     }
     const updated = db.updateUserProfile(targetUserId, patch);
     if (!updated) {
@@ -2067,7 +2113,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       const created = db.adminCreateUser({
         username: sanitizeTextInput(username, 64),
         displayName: sanitizeTextInput(displayName, 80),
-        password: password || 'tizi1234',
+        password: password || '',
         powerLevel: typeof powerLevel === 'number' ? powerLevel : 0,
         roleIds,
         actorUserId: actor.userId,
@@ -2482,13 +2528,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   app.get('/api/e2ee/wrapped-keys', (req, res) => {
     const actor = db.getUserByToken(extractToken(req));
-    const userId = String(req.query.userId || actor?.userId || '');
+    const userId = actor!.userId;
     const roomId = req.query.roomId ? String(req.query.roomId) : undefined;
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
       return;
     }
-    res.json({ envelopes: db.getWrappedRoomKeyEnvelopes(userId, roomId) });
+    res.json({ envelopes: db.getWrappedRoomKeyEnvelopes(userId, roomId).filter((envelope) => canAccessRoom(db, actor!, envelope.roomId)) });
   });
 
   // --- Real-Time WebRTC P2P Audio Signaling (SDP Offer/Answer + ICE Candidates) ---
@@ -2547,7 +2593,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   app.get('/api/webrtc/signals', (req, res) => {
     const roomId = String(req.query.roomId || '');
     const since = Number(req.query.since || 0);
-    const list = db.getWebRtcSignals(roomId, since);
+    const actor = db.getUserByToken(extractToken(req))!;
+    if (!roomId || !canAccessRoom(db, actor, roomId)) {
+      res.status(403).json({ error: 'You do not have access to this call.' });
+      return;
+    }
+    const list = db.getWebRtcSignals(roomId, since).filter((signal) => signal.toUserId === '*' || signal.toUserId === actor.userId || signal.fromUserId === actor.userId);
     res.json({ roomId, signals: list });
   });
 
@@ -2567,9 +2618,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       next: express.NextFunction
     ) => {
       if (req.originalUrl.startsWith('/api')) {
-        res.status(500).json({
-          error: err?.message || 'Internal server error',
-        });
+        const status = (err as Error & { status?: number }).status;
+        const safeStatus = status && status >= 400 && status < 500 ? status : 500;
+        res.status(safeStatus).json({ error: safeStatus === 413 ? 'Upload is too large. The request limit is 25 MB.' : safeStatus === 400 ? 'Invalid request body.' : 'Something went wrong. Please try again.' });
         return;
       }
       next(err);

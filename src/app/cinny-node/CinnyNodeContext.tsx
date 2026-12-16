@@ -152,7 +152,7 @@ interface CinnyNodeContextValue {
     joinReason?: string;
   }) => Promise<void>;
   loginAccount: (params: { username: string; password: string }) => Promise<void>;
-  resetPasswordAccount: (params: { username: string; newPassword: string }) => Promise<void>;
+  resetPasswordAccount: (params: { username: string; newPassword: string; currentPassword?: string }) => Promise<void>;
   switchAccount: (token: string) => Promise<void>;
   removeSavedAccount: (userId: string) => void;
   logoutAccount: () => Promise<void>;
@@ -1215,7 +1215,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     let pollTick = 0;
 
     function connectWs() {
-      if (!active) return;
+      if (!active || !authToken) return;
       if (
         shouldDisableRealtimeWebSocket(
           window.location.hostname,
@@ -1234,6 +1234,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
       ws.onopen = () => {
         if (!active) return;
+        ws.send(JSON.stringify({ type: 'authenticate', token: authToken }));
         openedOnce = true;
         failedWithoutOpenCount = 0;
         wsConnectedRef.current = true;
@@ -1486,7 +1487,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       clearInterval(syncTimer);
       wsRef.current?.close();
     };
-  }, []);
+  }, [authToken]);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1500,12 +1501,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       url: string,
       options?: RequestInit
     ): Promise<{ ok: boolean; status: number; data: T }> => {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // A lost response does not mean a mutation failed. Never replay sends automatically.
+      const attempts = !options?.method || options.method === 'GET' ? 2 : 1;
+      for (let attempt = 0; attempt < attempts; attempt++) {
         try {
           const res = await fetch(url, options);
           const text = await res.text();
           if (text.trim().startsWith('<')) {
-            if (attempt === 0) {
+            if (attempt + 1 < attempts) {
               await new Promise((r) => setTimeout(r, 650));
               continue;
             }
@@ -1518,7 +1521,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           const parsed = text ? (JSON.parse(text) as T) : ({} as T);
           return { ok: res.ok, status: res.status, data: parsed };
         } catch (err) {
-          if (attempt === 0) {
+          if (attempt + 1 < attempts) {
             await new Promise((r) => setTimeout(r, 650));
             continue;
           }
@@ -1601,12 +1604,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resetPasswordAccount = useCallback(
-    async (params: { username: string; newPassword: string }) => {
+    async (params: { username: string; newPassword: string; currentPassword?: string }) => {
       authTransitionInFlightRef.current = true;
       try {
         const res = await fetch('/api/auth/reset-password', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: authHeaders(),
           body: JSON.stringify(params),
         });
         const data = await parseJsonResponse<{
@@ -1625,7 +1628,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         authTransitionInFlightRef.current = false;
       }
     },
-    [persistSavedAccount, applyBootstrap]
+    [persistSavedAccount, applyBootstrap, authHeaders]
   );
 
   const switchAccount = useCallback(
@@ -1903,6 +1906,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
       let attachment: AttachmentMetadata | undefined;
       if (attachmentFile) {
+        if (attachmentFile.size > 12 * 1024 * 1024) throw new Error('Choose a file smaller than 12 MB.');
         const dataUrl = await fileToDataUrl(attachmentFile);
         const encryptedSha256 = await sha256File(attachmentFile);
         attachment = {
@@ -1961,7 +1965,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           aad: '',
           mac: '',
         },
-        plaintextFallback: textToSend,
+             plaintextFallback: textToSend,
         replyTo,
         reactions: {},
         attachment,
@@ -2004,14 +2008,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             senderId: currentUser.userId,
             msgtype,
             encryptedPayload,
-            plaintextFallback: textToSend,
-            replyTo,
+            replyTo: replyTo ? { ...replyTo, previewText: '[Encrypted message]' } : undefined,
             attachment,
             stickerData,
             gifData,
           }),
         });
 
+        if (!ok || !created?.eventId) throw new Error((created as unknown as { error?: string })?.error || 'Your message was not sent. Please try again.');
         if (ok && created && created.eventId) {
           recordConfirmedEvent(created);
           const createdSig = `${created.editedAt || 0}:${created.redacted ? 1 : 0}:${
@@ -2041,7 +2045,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch (err) {
-        console.error('Failed to send message:', err);
+        setEventsByRoom((prev) => ({ ...prev, [room.roomId]: (prev[room.roomId] || []).filter((event) => event.eventId !== tempEventId) }));
+        setDecryptedMap((prev) => { const next = { ...prev }; delete next[tempEventId]; return next; });
+        throw err;
       }
     },
     [
@@ -2068,17 +2074,6 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       if (!room || !currentUser || !newPlaintext.trim()) return;
       const cleanText = newPlaintext.trim();
 
-      setEditingEvent(null);
-      setDecryptedMap((prev) => ({
-        ...prev,
-        [eventId]: {
-          plaintext: cleanText,
-          verified: true,
-          sessionId: room.sessionId,
-          ratchetIndex: room.ratchetGeneration,
-        },
-      }));
-
       const encryptedPayload = await encryptRoomEvent({
         plaintext: cleanText,
         roomId: room.roomId,
@@ -2096,10 +2091,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           roomId: room.roomId,
           eventId,
           encryptedPayload,
-          plaintextFallback: cleanText,
         }),
       });
+      if (!ok || !updated?.eventId) throw new Error((updated as unknown as { error?: string })?.error || 'Your edit was not saved.');
       if (ok && updated && updated.eventId) {
+        setEditingEvent(null);
+        setDecryptedMap((prev) => ({ ...prev, [eventId]: { plaintext: cleanText, verified: true, sessionId: room.sessionId, ratchetIndex: room.ratchetGeneration } }));
         recordConfirmedEvent(updated);
         setEventsByRoom((prev) => {
           const list = prev[room.roomId] || [];
@@ -2267,7 +2264,6 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           senderId: currentUser.userId,
           msgtype: 'm.audio',
           encryptedPayload,
-          plaintextFallback: label,
           attachment,
         }),
       });
@@ -2335,7 +2331,6 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           senderId: currentUser.userId,
           msgtype: 'm.poll',
           encryptedPayload,
-          plaintextFallback: cleanQuestion,
           pollData,
         }),
       });
@@ -2468,7 +2463,6 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           senderId: currentUser.userId,
           msgtype: event.msgtype,
           encryptedPayload,
-          plaintextFallback: textToSend,
           forwardedFrom: {
             senderName: originalSender?.displayName || event.senderId,
             roomName: sourceRoom?.name,

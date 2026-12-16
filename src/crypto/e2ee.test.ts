@@ -367,7 +367,7 @@ test('Polls, Voice Note WAV synthesis, Bookmarks, and Forwarded messages persist
   const { user } = db.registerUser({
     username: 'mobjak',
     displayName: 'mobjak',
-    password: '1265',
+    password: 'test-passphrase-1265',
   });
 
   const wirePayload = await encryptRoomEvent({

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, Shield } from 'lucide-react';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
 import { UserProfile } from '../../shared/types';
@@ -17,6 +17,7 @@ import {
 import './telegram.css';
 
 export function TelegramWorkspace() {
+  const reducedMotion = useReducedMotion();
   const {
     currentUser,
     effectivePermissions,
@@ -51,6 +52,14 @@ export function TelegramWorkspace() {
     typeof window !== 'undefined' ? window.innerWidth <= 900 : false
   );
   const [isResizingLeft, setIsResizingLeft] = useState(false);
+
+  useEffect(() => {
+    const closeDrawer = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowRightColumn(false);
+    };
+    window.addEventListener('keydown', closeDrawer);
+    return () => window.removeEventListener('keydown', closeDrawer);
+  }, []);
 
   const canAccessAdmin = Boolean(
     currentUser && (currentUser.powerLevel >= 100 || effectivePermissions.adminPanel)
@@ -280,9 +289,22 @@ export function TelegramWorkspace() {
       {/* Desktop Column Resizer */}
       {!isMobile && (
         <div
+          role="separator"
+          tabIndex={0}
+          aria-label="Resize chat list"
+          aria-orientation="vertical"
+          aria-valuemin={290}
+          aria-valuemax={440}
+          aria-valuenow={leftPanelWidth || 380}
           className="tizi-resizer-handle"
           data-dragging={isResizingLeft}
           style={{ width: 4, marginLeft: -2, marginRight: -2 }}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault();
+              setLeftPanelWidth(Math.max(290, Math.min(440, (leftPanelWidth || 380) + (event.key === 'ArrowRight' ? 10 : -10))));
+            }
+          }}
           onMouseDown={(e) => {
             dragStartRef.current = { x: e.clientX, w: leftPanelWidth || 380 };
             setIsResizingLeft(true);
@@ -390,10 +412,10 @@ export function TelegramWorkspace() {
           <motion.div
             key="tg-right-drawer"
             className="tg-right-drawer-wrap"
-            initial={isMobile ? { x: '100%', opacity: 0.9 } : { width: 0, opacity: 0, x: 24 }}
+            initial={reducedMotion ? false : isMobile ? { x: '100%', opacity: 0.9 } : { width: 0, opacity: 0, x: 24 }}
             animate={isMobile ? { x: 0, opacity: 1 } : { width: 'auto', opacity: 1, x: 0 }}
             exit={isMobile ? { x: '100%', opacity: 0.9 } : { width: 0, opacity: 0, x: 24 }}
-            transition={{ duration: 0.24, ease: [0.32, 0.72, 0, 1] }}
+            transition={{ duration: reducedMotion ? 0 : 0.24, ease: [0.32, 0.72, 0, 1] }}
             style={{ overflow: 'hidden' }}
           >
             <TelegramRightColumn

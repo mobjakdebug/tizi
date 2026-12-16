@@ -103,6 +103,17 @@ export function TelegramLeftColumn({
   const [menuOpen, setMenuOpen] = useState(false);
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
   const [contactSearch, setContactSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !event.shiftKey) {
+        event.preventDefault(); setLeftScreen('chats'); searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, [setLeftScreen]);
 
   // Settings local editable profile state
   const [editName, setEditName] = useState(currentUser?.displayName || '');
@@ -155,12 +166,12 @@ export function TelegramLeftColumn({
   // Folder list: All, DMs, plus each Server
   const folderTabs = useMemo(() => {
     const base: Array<{ id: string; label: string; count: number }> = [
-      { id: 'all', label: 'All', count: rooms.length },
-      { id: 'dms', label: 'DMs', count: rooms.filter((r) => r.isDirect).length },
+      { id: 'all', label: 'All chats', count: rooms.filter((room) => room.unreadCount > 0).length },
+      { id: 'dms', label: 'Personal', count: rooms.filter((room) => room.isDirect && room.unreadCount > 0).length },
     ];
     for (const sp of spaces) {
       const count = rooms.filter(
-        (r) => !r.isDirect && (r.spaceId === sp.spaceId || sp.roomIds.includes(r.roomId))
+        (r) => !r.isDirect && r.unreadCount > 0 && (r.spaceId === sp.spaceId || sp.roomIds.includes(r.roomId))
       ).length;
       base.push({ id: sp.spaceId, label: sp.name, count });
     }
@@ -303,6 +314,8 @@ export function TelegramLeftColumn({
       });
       setSavedNotice('Profile saved');
       setTimeout(() => setSavedNotice(''), 2200);
+    } catch {
+      setSavedNotice('Could not save. Please try again.');
     } finally {
       setSavingProfile(false);
     }
@@ -311,6 +324,10 @@ export function TelegramLeftColumn({
   const handleAvatarFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!/^image\/(jpeg|png|webp|gif)$/.test(file.type) || file.size > 2 * 1024 * 1024) {
+      setSavedNotice('Choose a JPG, PNG, WebP, or GIF smaller than 2 MB.');
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
@@ -1126,7 +1143,7 @@ export function TelegramLeftColumn({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {currentUser?.deviceId} · ECDH P-256
+                  {currentUser?.deviceId} · Review device keys
                 </div>
               </div>
             </button>
@@ -1378,6 +1395,7 @@ export function TelegramLeftColumn({
 
         {/* Telegram Rounded Search Pill */}
         <div
+          className="tg-search-field"
           style={{
             flex: 1,
             minWidth: 0,
@@ -1393,6 +1411,7 @@ export function TelegramLeftColumn({
         >
           <Search size={18} style={{ color: 'var(--tg-text-muted)', flexShrink: 0 }} />
           <input
+            ref={searchInputRef}
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1482,6 +1501,7 @@ export function TelegramLeftColumn({
                 <span>{folder.label}</span>
                 {folder.count > 0 && (
                   <span
+                    className="tg-folder-count"
                     style={{
                       fontSize: '11.5px',
                       fontWeight: 700,
@@ -1595,7 +1615,7 @@ export function TelegramLeftColumn({
             </div>
             <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
               {activeFolderId === 'dms'
-                ? 'Start a private end-to-end encrypted chat with anyone from Contacts.'
+                ? 'Start a direct message with someone from Contacts.'
                 : 'Create a group or start a direct message using the compose button below.'}
             </div>
           </div>
@@ -1652,6 +1672,7 @@ export function TelegramLeftColumn({
                 key={room.roomId}
                 type="button"
                 data-active={isSelected}
+                aria-current={isSelected ? 'page' : undefined}
                 data-is-direct={room.isDirect ? 'true' : 'false'}
                 data-testid={`tg-chat-row-${room.roomId}`}
                 className="tg-chat-row"
@@ -1701,7 +1722,7 @@ export function TelegramLeftColumn({
                         ))}
                       <span
                         style={{
-                          fontSize: '15px',
+                          fontSize: '16px',
                           fontWeight: 600,
                           color: isSelected ? '#FFFFFF' : 'var(--tg-text-primary)',
                           whiteSpace: 'nowrap',
@@ -1767,7 +1788,7 @@ export function TelegramLeftColumn({
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0 }}>
                     <div
                       style={{
-                        fontSize: '13.5px',
+                        fontSize: '15px',
                         color: isSelected ? 'rgba(255,255,255,0.88)' : 'var(--tg-text-muted)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',

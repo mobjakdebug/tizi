@@ -281,7 +281,7 @@ test('createTiziApp serves bootstrap, auth register/login, lossless events, serv
       const healthJson = await healthRes.json();
       assert.equal(healthJson.ok, true);
 
-      const unknownRes = await fetch(`${baseUrl}/api/nonexistent-endpoint`);
+      const unknownRes = await fetch(`${baseUrl}/api/nonexistent-endpoint`, { headers: authHeaders });
       assert.equal(unknownRes.status, 404);
       const unknownJson = await unknownRes.json();
       assert.match(unknownJson.error, /API endpoint not found/);

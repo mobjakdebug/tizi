@@ -5,3 +5,9 @@ devAssets
 
 .DS_Store
 .idea
+.env
+.env.*
+!.env.example
+data/
+playwright-report/
+test-results/

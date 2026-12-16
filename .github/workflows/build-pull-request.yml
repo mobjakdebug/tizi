@@ -1,13 +1,24 @@
 name: Build pull request
 
 on:
+  push:
+    branches: [main, 'feat/telegram-a-polish']
   pull_request:
-    types: ['opened', 'synchronize']
+    types: ['opened', 'synchronize', 'reopened']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-pull-request:
     name: Build pull request
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       PR_NUMBER: ${{github.event.number}}
     steps:
@@ -16,10 +27,14 @@ jobs:
       - name: Setup node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: ".node-version"
+          node-version: '24'
           package-manager-cache: false
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit and security regression tests
+        run: npm test
       - name: Build app
         env:
           NODE_OPTIONS: '--max_old_space_size=4096'
@@ -31,10 +46,43 @@ jobs:
           path: dist
           retention-days: 1
       - name: Save pr number
+        if: github.event_name == 'pull_request'
         run: echo ${PR_NUMBER} > ./pr.txt
       - name: Upload pr number
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr
           path: ./pr.txt
           retention-days: 1
+
+  browser:
+    name: Browser UX and screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build
+      - name: Install browser tools only on this disposable runner
+        working-directory: tests/browser
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: tests/browser
+        run: npx playwright install --with-deps chromium
+      - name: Exercise desktop and mobile UX
+        working-directory: tests/browser
+        run: npx playwright test
+      - name: Screenshots, traces and browser report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: browser-evidence
+          path: |
+            tests/browser/test-results
+            tests/browser/playwright-report
+          retention-days: 3

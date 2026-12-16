@@ -8,8 +8,9 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "dev": "NODE_NO_WARNINGS=1 tsx server.ts",
-    "start": "NODE_NO_WARNINGS=1 tsx server.ts",
+    "dev": "node --env-file-if-exists=.env --import tsx server.ts",
+    "start": "node --env-file-if-exists=.env --import tsx server.ts",
+    "test": "node scripts/test.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "lint": "npm run typecheck",

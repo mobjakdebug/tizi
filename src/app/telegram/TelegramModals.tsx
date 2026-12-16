@@ -339,8 +339,8 @@ export function TelegramModals() {
       setAccError('Please enter a username.');
       return;
     }
-    if (!accPassword || accPassword.length < 4) {
-      setAccError('Password must be at least 4 characters.');
+    if (!accPassword || (accMode === 'register' && accPassword.length < 10)) {
+      setAccError(accMode === 'register' ? 'Use at least 10 characters.' : 'Enter your password.');
       return;
     }
     setAccBusy(true);
@@ -704,7 +704,7 @@ export function TelegramModals() {
                   <KeyRound size={17} />
                 </div>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: '16px', fontWeight: 700 }}>E2EE Keys &amp; Sessions</div>
+                  <div style={{ fontSize: '16px', fontWeight: 700 }}>Device keys &amp; sessions</div>
                   <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
                     Per-device ECDH P-256 identity &amp; chat ratchet
                   </div>
@@ -2008,7 +2008,7 @@ export function TelegramModals() {
                   className="tg-input"
                   value={accPassword}
                   onChange={(e) => setAccPassword(e.target.value)}
-                  placeholder="Password (min 4 chars)"
+                  placeholder={accMode === 'register' ? 'Password (at least 10 characters)' : 'Password'}
                   aria-label="Account password"
                 />
                 {accMode === 'register' && securityPolicy?.requireRegistrationKey && (
