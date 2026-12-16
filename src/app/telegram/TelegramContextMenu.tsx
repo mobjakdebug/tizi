@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
@@ -9,6 +9,7 @@ import {
   Code,
   Copy,
   CornerUpLeft,
+  Download,
   Folder,
   Forward,
   Hash,
@@ -29,8 +30,9 @@ import { UserProfile } from '../../shared/types';
 import { useCinnyNode } from '../cinny-node/CinnyNodeContext';
 import { TelegramAvatar } from './TelegramAvatar';
 import { clampContextMenuPosition, estimateContextMenuHeight } from './telegramModalHelpers';
+import { getDownloadableMedia, triggerMediaDownload } from './telegramMessageHelpers';
 
-const QUICK_REACTION_EMOJIS = ['👍', '❤️', '🔥', '🚀', '🎉', '👀'];
+const QUICK_REACTION_EMOJIS = ['👍', '❤️', '🔥', '😂', '🎉', '👀'];
 
 export function TelegramContextMenu() {
   const {
@@ -71,6 +73,8 @@ export function TelegramContextMenu() {
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
+  const [measuredSize, setMeasuredSize] = useState<{ w: number; h: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const onResize = () => {
@@ -82,7 +86,16 @@ export function TelegramContextMenu() {
 
   useEffect(() => {
     setSeenExpanded(false);
+    setMeasuredSize(null);
   }, [contextMenu?.event?.eventId, contextMenu?.kind, contextMenu?.x, contextMenu?.y]);
+
+  useLayoutEffect(() => {
+    if (!contextMenu || !wrapRef.current) return;
+    const rect = wrapRef.current.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      setMeasuredSize({ w: rect.width, h: rect.height });
+    }
+  }, [contextMenu, seenExpanded]);
 
   useEffect(() => {
     if (!contextMenu) return undefined;
@@ -138,19 +151,8 @@ export function TelegramContextMenu() {
     });
   }, [ev, readWatermarks, users]);
 
+  const downloadable = useMemo(() => getDownloadableMedia(ev), [ev]);
   const isCompactMobile = viewport.width <= 640;
-  const menuWidth = isCompactMobile ? Math.min(440, viewport.width) : 262;
-  const baseMenuHeight = contextMenu ? estimateContextMenuHeight(contextMenu.kind) + 56 : 360;
-  const { left: clampedX, top: clampedY } = contextMenu
-    ? clampContextMenuPosition(
-        contextMenu.x,
-        contextMenu.y,
-        menuWidth,
-        baseMenuHeight,
-        viewport.width,
-        viewport.height
-      )
-    : { left: 0, top: 0 };
 
   const isOwnEvent = Boolean(ev && currentUser && ev.senderId === currentUser.userId);
   const canDeleteEvent = isOwnEvent || effectivePermissions.deleteOthersMessages;
@@ -161,698 +163,742 @@ export function TelegramContextMenu() {
   const isBookmarked = Boolean(
     ev && currentUser && (ev.bookmarkedBy || []).includes(currentUser.userId)
   );
+  const hasReactionsPill = Boolean(contextMenu?.kind === 'message' && ev && !ev.redacted);
 
-  const dividerStyle: React.CSSProperties = {
-    height: 1,
-    margin: '4px 6px',
-    backgroundColor: 'var(--tg-border)',
-  };
+  const fallbackWidth = isCompactMobile ? Math.min(304, viewport.width - 32) : 232;
+  const fallbackHeight = contextMenu
+    ? estimateContextMenuHeight(contextMenu.kind) + (hasReactionsPill ? 48 : 0)
+    : 340;
+  const effectiveW = measuredSize?.w || fallbackWidth;
+  const effectiveH = measuredSize?.h || fallbackHeight;
 
-  const sectionTitleStyle: React.CSSProperties = {
-    padding: '6px 10px 4px',
-    fontSize: '12px',
-    fontWeight: 700,
-    color: 'var(--tg-text-muted)',
-    whiteSpace: 'nowrap',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-  };
+  const desktopPos = contextMenu
+    ? clampContextMenuPosition(
+        contextMenu.x,
+        contextMenu.y,
+        effectiveW,
+        effectiveH,
+        viewport.width,
+        viewport.height,
+        12
+      )
+    : { left: 0, top: 0 };
+
+  const mobileCenterLeft = Math.max(16, Math.round((viewport.width - effectiveW) / 2));
+  const mobileTop = contextMenu
+    ? Math.max(
+        16,
+        Math.min(
+          Math.round(contextMenu.y - Math.min(effectiveH * 0.45, 160)),
+          Math.max(16, viewport.height - effectiveH - 16)
+        )
+      )
+    : 16;
+
+  const positionedLeft = isCompactMobile ? mobileCenterLeft : desktopPos.left;
+  const positionedTop = isCompactMobile ? mobileTop : desktopPos.top;
+
+  const alignRightEdge = !isCompactMobile && contextMenu ? contextMenu.x > viewport.width * 0.65 : false;
+  const transformOrigin = isCompactMobile
+    ? 'center center'
+    : `${alignRightEdge ? 'right' : 'left'} top`;
 
   return (
     <AnimatePresence>
       {contextMenu && (
         <>
-          {isCompactMobile && (
-            <motion.div
-              key="tg-menu-backdrop"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.18 }}
-              onClick={() => closeContextMenu()}
-              style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 9998,
-                backgroundColor: 'rgba(0, 0, 0, 0.5)',
-                backdropFilter: 'blur(3px)',
-              }}
-            />
-          )}
+          {/* Click-outside / mobile blur overlay matching Telegram Web K */}
+          <motion.div
+            key="tweb-menu-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            className="tweb-contextmenu-overlay"
+            onClick={() => closeContextMenu()}
+            onContextMenu={(e: React.MouseEvent) => {
+              e.preventDefault();
+              closeContextMenu();
+            }}
+          />
 
           <motion.div
-            key="tg-context-menu-panel"
-            role="menu"
-            aria-label="Context Menu"
-            data-testid="tg-context-menu"
-            className="tg-menu-popover tg-scroll"
-            initial={
-              isCompactMobile
-                ? { opacity: 0, y: 44 }
-                : { opacity: 0, scale: 0.92, y: -4 }
-            }
-            animate={
-              isCompactMobile
-                ? { opacity: 1, y: 0 }
-                : { opacity: 1, scale: 1, y: 0 }
-            }
-            exit={
-              isCompactMobile
-                ? { opacity: 0, y: 36 }
-                : { opacity: 0, scale: 0.94, y: -2 }
-            }
-            transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
+            ref={wrapRef}
+            key="tweb-contextmenu-wrap"
+            className="tweb-contextmenu-wrap"
+            initial={{ opacity: 0, scale: 0.86 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.88 }}
+            transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
             onContextMenu={(e: React.MouseEvent) => {
               e.preventDefault();
               e.stopPropagation();
             }}
-            style={
-              isCompactMobile
-                ? {
-                    position: 'fixed',
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    margin: '0 auto',
-                    zIndex: 9999,
-                    width: '100%',
-                    maxWidth: 460,
-                    maxHeight: '78vh',
-                    borderRadius: '18px 18px 0 0',
-                    padding: '8px 10px max(16px, env(safe-area-inset-bottom))',
-                    transformOrigin: 'bottom center',
-                  }
-                : {
-                    position: 'fixed',
-                    top: clampedY,
-                    left: clampedX,
-                    zIndex: 9999,
-                    width: menuWidth,
-                    maxHeight: 'calc(100vh - 24px)',
-                    transformOrigin: 'top left',
-                  }
-            }
+            style={{
+              left: positionedLeft,
+              top: positionedTop,
+              transformOrigin,
+              alignItems: isCompactMobile
+                ? 'center'
+                : alignRightEdge
+                ? 'flex-end'
+                : 'flex-start',
+            }}
           >
-            {isCompactMobile && (
+            {/* Floating Detached Reaction Capsule (tweb .btn-menu-reactions-container) */}
+            {hasReactionsPill && ev && (
               <div
-                aria-hidden="true"
-                style={{
-                  width: 38,
-                  height: 4,
-                  borderRadius: '999px',
-                  backgroundColor: 'var(--tg-border-strong)',
-                  margin: '2px auto 8px',
-                  flexShrink: 0,
-                }}
-              />
-            )}
-
-            {/* MESSAGE CONTEXT MENU */}
-            {contextMenu.kind === 'message' && ev && (
-              <>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '4px',
-                    padding: '4px 6px 6px',
-                  }}
-                >
-                  {QUICK_REACTION_EMOJIS.map((emoji) => (
-                    <motion.button
+                className="tweb-btn-menu-reactions-container"
+                role="group"
+                aria-label="Quick reactions"
+              >
+                {QUICK_REACTION_EMOJIS.map((emoji) => {
+                  const reacted = Boolean(
+                    currentUser && (ev.reactions?.[emoji] || []).includes(currentUser.userId)
+                  );
+                  return (
+                    <button
                       key={emoji}
                       type="button"
-                      whileTap={{ scale: 0.84 }}
+                      className="tweb-btn-menu-reaction"
+                      data-reacted={reacted ? 'true' : 'false'}
                       aria-label={`React with ${emoji}`}
                       onClick={() => {
                         toggleReaction(ev.eventId, emoji);
                         closeContextMenu();
                       }}
-                      style={{
-                        flex: 1,
-                        height: isCompactMobile ? 40 : 34,
-                        borderRadius: '10px',
-                        border: 'none',
-                        backgroundColor: 'var(--tg-bg-hover)',
-                        fontSize: isCompactMobile ? '19px' : '16px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                      }}
                     >
-                      {emoji}
-                    </motion.button>
-                  ))}
-                </div>
+                      <span>{emoji}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-                {/* Real "Seen by" Viewer Status & Expandable List */}
-                {!ev.redacted && (
-                  <>
-                    <div style={dividerStyle} />
-                    {seenUsers.length === 0 ? (
-                      <div
-                        data-testid="tg-seen-by-empty"
-                        style={{
-                          height: 36,
-                          padding: '0 12px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          fontSize: '13px',
-                          color: 'var(--tg-text-muted)',
-                        }}
-                      >
-                        <Check size={16} />
-                        <span>Not seen yet</span>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="tg-seen-by-toggle"
-                          className="tg-menu-item"
-                          onClick={() => setSeenExpanded((v) => !v)}
-                          style={{ justifyContent: 'space-between' }}
+            {/* Main tweb .btn-menu Card */}
+            <div
+              role="menu"
+              aria-label="Context Menu"
+              data-testid="tg-context-menu"
+              className="tweb-btn-menu tg-scroll"
+              style={{
+                maxHeight: isCompactMobile ? 'calc(100dvh - 88px)' : 'calc(100dvh - 76px)',
+              }}
+            >
+              {/* MESSAGE CONTEXT MENU */}
+              {contextMenu.kind === 'message' && ev && (
+                <>
+                  {/* Seen By Row (Top, exact Telegram style) */}
+                  {!ev.redacted && (
+                    <>
+                      {seenUsers.length === 0 ? (
+                        <div
+                          data-testid="tg-seen-by-empty"
+                          className="tweb-btn-menu-item is-static"
                         >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-                            <CheckCheck
-                              size={16}
-                              style={{ color: 'var(--tg-accent)', flexShrink: 0 }}
-                            />
+                          <span className="tweb-btn-menu-item-icon">
+                            <Check size={17} />
+                          </span>
+                          <span style={{ flex: 1, fontSize: '13.5px' }}>Not seen yet</span>
+                        </div>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="tg-seen-by-toggle"
+                            className="tweb-btn-menu-item"
+                            onClick={() => setSeenExpanded((v) => !v)}
+                            style={{ gap: '12px' }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: 'var(--tg-accent)', opacity: 1 }}
+                            >
+                              <CheckCheck size={17} />
+                            </span>
                             <span
                               style={{
-                                whiteSpace: 'nowrap',
+                                flex: 1,
+                                minWidth: 0,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
+                                fontSize: '13.5px',
                               }}
                             >
                               {seenUsers.length === 1
                                 ? `Seen by ${seenUsers[0].displayName}`
                                 : `${seenUsers.length} Seen`}
                             </span>
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-                            <div style={{ display: 'flex', alignItems: 'center' }}>
-                              {seenUsers.slice(0, 3).map((u, idx) => (
-                                <div
-                                  key={u.userId}
-                                  style={{
-                                    marginLeft: idx === 0 ? 0 : -7,
-                                    borderRadius: '50%',
-                                    border: '1.5px solid var(--tg-bg-primary)',
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                                {seenUsers.slice(0, 3).map((u, idx) => (
+                                  <span
+                                    key={u.userId}
+                                    style={{
+                                      marginLeft: idx === 0 ? 0 : -6,
+                                      borderRadius: '50%',
+                                      border: '1.5px solid var(--tg-bg-primary)',
+                                      display: 'inline-flex',
+                                    }}
+                                  >
+                                    <TelegramAvatar
+                                      name={u.displayName}
+                                      seed={u.userId}
+                                      avatarUrl={u.avatarUrl}
+                                      avatarColor={u.avatarColor}
+                                      size={18}
+                                    />
+                                  </span>
+                                ))}
+                              </span>
+                              {seenExpanded ? (
+                                <ChevronUp size={14} style={{ opacity: 0.7 }} />
+                              ) : (
+                                <ChevronDown size={14} style={{ opacity: 0.7 }} />
+                              )}
+                            </span>
+                          </button>
+
+                          {seenExpanded && (
+                            <div data-testid="tg-seen-by-list" className="tweb-seen-inline-list tg-scroll">
+                              {seenUsers.map((viewer) => (
+                                <button
+                                  key={viewer.userId}
+                                  type="button"
+                                  className="tweb-btn-menu-item"
+                                  style={{ gap: '10px', height: isCompactMobile ? 40 : 32 }}
+                                  onClick={() => {
+                                    const matched = users.find((u) => u.userId === viewer.userId);
+                                    if (matched) setViewingProfileUser(matched);
+                                    closeContextMenu();
                                   }}
                                 >
                                   <TelegramAvatar
-                                    name={u.displayName}
-                                    seed={u.userId}
-                                    avatarUrl={u.avatarUrl}
-                                    avatarColor={u.avatarColor}
-                                    size={19}
+                                    name={viewer.displayName}
+                                    seed={viewer.userId}
+                                    avatarUrl={viewer.avatarUrl}
+                                    avatarColor={viewer.avatarColor}
+                                    size={22}
+                                    online={viewer.presence !== 'offline'}
                                   />
-                                </div>
-                              ))}
-                            </div>
-                            {seenExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                          </div>
-                        </button>
-
-                        {seenExpanded && (
-                          <div
-                            data-testid="tg-seen-by-list"
-                            className="tg-scroll"
-                            style={{
-                              maxHeight: 168,
-                              margin: '2px 6px 4px',
-                              padding: '4px',
-                              borderRadius: '10px',
-                              backgroundColor: 'var(--tg-bg-secondary)',
-                              border: '1px solid var(--tg-border)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              gap: '2px',
-                            }}
-                          >
-                            {seenUsers.map((viewer) => (
-                              <button
-                                key={viewer.userId}
-                                type="button"
-                                className="tg-menu-item"
-                                style={{ height: 36, padding: '0 8px', gap: '9px' }}
-                                onClick={() => {
-                                  const matched = users.find((u) => u.userId === viewer.userId);
-                                  if (matched) setViewingProfileUser(matched);
-                                  closeContextMenu();
-                                }}
-                              >
-                                <TelegramAvatar
-                                  name={viewer.displayName}
-                                  seed={viewer.userId}
-                                  avatarUrl={viewer.avatarUrl}
-                                  avatarColor={viewer.avatarColor}
-                                  size={24}
-                                  online={viewer.presence !== 'offline'}
-                                />
-                                <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
-                                  <div
+                                  <span
                                     style={{
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      whiteSpace: 'nowrap',
+                                      flex: 1,
+                                      minWidth: 0,
                                       overflow: 'hidden',
                                       textOverflow: 'ellipsis',
+                                      fontSize: '13px',
                                     }}
                                   >
                                     {viewer.displayName}
-                                  </div>
-                                </div>
-                                <span
-                                  style={{
-                                    fontSize: '11.5px',
-                                    color: 'var(--tg-text-muted)',
-                                    flexShrink: 0,
-                                  }}
-                                >
-                                  @{viewer.username}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '11.5px',
+                                      color: 'var(--tg-text-muted)',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    @{viewer.username}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                      <hr className="tweb-btn-menu-hr" />
+                    </>
+                  )}
 
-                <div style={dividerStyle} />
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setReplyingToEvent(ev);
-                    closeContextMenu();
-                  }}
-                >
-                  <CornerUpLeft size={16} />
-                  <span>Reply</span>
-                </button>
-
-                {isOwnEvent && !ev.redacted && (
                   <button
                     type="button"
                     role="menuitem"
-                    className="tg-menu-item"
+                    className="tweb-btn-menu-item"
                     onClick={() => {
-                      setEditingEvent({ eventId: ev.eventId, text: eventPlaintext });
+                      setReplyingToEvent(ev);
                       closeContextMenu();
                     }}
                   >
-                    <Pencil size={16} />
-                    <span>Edit Message</span>
+                    <span className="tweb-btn-menu-item-icon">
+                      <CornerUpLeft size={17} />
+                    </span>
+                    <span>Reply</span>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setForwardingEvent(ev);
-                    closeContextMenu();
-                  }}
-                >
-                  <Forward size={16} />
-                  <span>Forward Message</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    toggleBookmarkEvent(ev.roomId, ev.eventId);
-                    closeContextMenu();
-                  }}
-                >
-                  <Bookmark size={16} fill={isBookmarked ? 'currentColor' : 'none'} />
-                  <span>{isBookmarked ? 'Remove Bookmark' : 'Bookmark Message'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    togglePinEvent(ev.eventId);
-                    closeContextMenu();
-                  }}
-                >
-                  <Pin size={16} />
-                  <span>Pin / Unpin Message</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(eventPlaintext).catch(() => {});
-                    closeContextMenu();
-                  }}
-                >
-                  <Copy size={16} />
-                  <span>Copy Text</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setInspectedEvent(ev);
-                    closeContextMenu();
-                  }}
-                >
-                  <Code size={16} />
-                  <span>View Event Source</span>
-                </button>
-
-                {canDeleteEvent && !ev.redacted && (
-                  <>
-                    <div style={dividerStyle} />
+                  {isOwnEvent && !ev.redacted && eventPlaintext && (
                     <button
                       type="button"
                       role="menuitem"
-                      className="tg-menu-item tg-menu-item-danger"
+                      className="tweb-btn-menu-item"
                       onClick={() => {
-                        deleteMessage(ev.eventId);
+                        setEditingEvent({ eventId: ev.eventId, text: eventPlaintext });
                         closeContextMenu();
                       }}
                     >
-                      <Trash2 size={16} />
-                      <span>Delete Message</span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-
-            {/* ROOM / CHAT CONTEXT MENU */}
-            {contextMenu.kind === 'room' && rm && (
-              <>
-                <div style={sectionTitleStyle}>{rm.isDirect ? rm.name : `#${rm.name}`}</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setSelectedRoomId(rm.roomId);
-                    setActiveTab(rm.isDirect ? 'direct' : 'home');
-                    closeContextMenu();
-                  }}
-                >
-                  <Hash size={16} />
-                  <span>Open {rm.isDirect ? rm.name : `#${rm.name}`}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setSelectedRoomId(rm.roomId);
-                    setIsRoomSettingsOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Settings size={16} />
-                  <span>Channel Settings</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(rm.alias).catch(() => {});
-                    closeContextMenu();
-                  }}
-                >
-                  <Link2 size={16} />
-                  <span>Copy Address</span>
-                </button>
-
-                {effectivePermissions.manageRooms && (
-                  <>
-                    <div style={dividerStyle} />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tg-menu-item tg-menu-item-danger"
-                      onClick={() => {
-                        deleteRoomById(rm.roomId);
-                        closeContextMenu();
-                      }}
-                    >
-                      <Trash2 size={16} />
-                      <span>Delete Channel</span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-
-            {/* SPACE / SERVER FOLDER CONTEXT MENU */}
-            {contextMenu.kind === 'space' && sp && (
-              <>
-                <div style={sectionTitleStyle}>{sp.name}</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setSelectedSpaceId(sp.spaceId);
-                    setActiveTab('space');
-                    closeContextMenu();
-                  }}
-                >
-                  <Folder size={16} />
-                  <span>Open {sp.name}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setSelectedSpaceId(sp.spaceId);
-                    setIsSpaceSettingsOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Settings size={16} />
-                  <span>Server Settings</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setSelectedSpaceId(sp.spaceId);
-                    setIsCreateRoomOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Plus size={16} />
-                  <span>Create Channel</span>
-                </button>
-
-                {effectivePermissions.manageRooms && (
-                  <>
-                    <div style={dividerStyle} />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tg-menu-item tg-menu-item-danger"
-                      onClick={() => {
-                        deleteSpaceById(sp.spaceId);
-                        closeContextMenu();
-                      }}
-                    >
-                      <Trash2 size={16} />
-                      <span>Delete Server</span>
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-
-            {/* MEMBER CONTEXT MENU */}
-            {contextMenu.kind === 'member' && mem && (
-              <>
-                <div style={sectionTitleStyle}>{mem.displayName}</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setViewingProfileUser(mem);
-                    closeContextMenu();
-                  }}
-                >
-                  <User size={16} />
-                  <span>View Profile</span>
-                </button>
-
-                {mem.userId !== currentUser?.userId && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tg-menu-item"
-                    onClick={() => {
-                      startDirectMessage(mem);
-                      closeContextMenu();
-                    }}
-                  >
-                    <MessageCircle size={16} />
-                    <span>Direct Message</span>
-                  </button>
-                )}
-
-                {effectivePermissions.manageRoles && !isFounderMember && (
-                  <>
-                    <div style={dividerStyle} />
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tg-menu-item"
-                      onClick={() => {
-                        const nextLevel = mem.powerLevel === 50 ? 0 : 50;
-                        const nextRoles =
-                          nextLevel === 50 ? ['role_moderator', 'role_member'] : ['role_member'];
-                        updateCurrentUserProfile({
-                          userId: mem.userId,
-                          powerLevel: nextLevel,
-                          roleIds: nextRoles,
-                        });
-                        closeContextMenu();
-                      }}
-                    >
-                      <Shield size={16} />
-                      <span>
-                        {mem.powerLevel === 50 ? 'Demote to Member' : 'Promote to Moderator'}
+                      <span className="tweb-btn-menu-item-icon">
+                        <Pencil size={17} />
                       </span>
+                      <span>Edit</span>
                     </button>
-                  </>
-                )}
-              </>
-            )}
+                  )}
 
-            {/* GLOBAL WORKSPACE CONTEXT MENU */}
-            {contextMenu.kind === 'global' && (
-              <>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsQuickSwitcherOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Search size={16} />
-                  <span>Quick Switcher (Ctrl+K)</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsCreateRoomOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Plus size={16} />
-                  <span>Create Channel</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsCreateSpaceOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Folder size={16} />
-                  <span>Create Server Folder</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsRoomSettingsOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Sliders size={16} />
-                  <span>Channel Settings</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsAccountSwitcherOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <User size={16} />
-                  <span>Switch Account</span>
-                </button>
-
-                {effectivePermissions.adminPanel && (
                   <button
                     type="button"
                     role="menuitem"
-                    className="tg-menu-item"
+                    className="tweb-btn-menu-item"
                     onClick={() => {
-                      setActiveTab('admin');
+                      setForwardingEvent(ev);
                       closeContextMenu();
                     }}
                   >
-                    <ShieldCheck size={16} />
-                    <span>Admin &amp; Database</span>
+                    <span className="tweb-btn-menu-item-icon">
+                      <Forward size={17} />
+                    </span>
+                    <span>Forward</span>
                   </button>
-                )}
 
-                <div style={dividerStyle} />
+                  {downloadable && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="tg-menu-download"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        triggerMediaDownload(downloadable.url, downloadable.filename);
+                        closeContextMenu();
+                      }}
+                    >
+                      <span className="tweb-btn-menu-item-icon">
+                        <Download size={17} />
+                      </span>
+                      <span>{downloadable.label}</span>
+                    </button>
+                  )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setIsSettingsOpen(true);
-                    closeContextMenu();
-                  }}
-                >
-                  <Settings size={16} />
-                  <span>User Settings</span>
-                </button>
-              </>
-            )}
+                  {eventPlaintext && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(eventPlaintext).catch(() => {});
+                        closeContextMenu();
+                      }}
+                    >
+                      <span className="tweb-btn-menu-item-icon">
+                        <Copy size={17} />
+                      </span>
+                      <span>Copy Text</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      togglePinEvent(ev.eventId);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Pin size={17} />
+                    </span>
+                    <span>Pin / Unpin</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      toggleBookmarkEvent(ev.roomId, ev.eventId);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Bookmark size={17} fill={isBookmarked ? 'currentColor' : 'none'} />
+                    </span>
+                    <span>{isBookmarked ? 'Remove Bookmark' : 'Save Message'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setInspectedEvent(ev);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Code size={17} />
+                    </span>
+                    <span>Message Info</span>
+                  </button>
+
+                  {canDeleteEvent && !ev.redacted && (
+                    <>
+                      <hr className="tweb-btn-menu-hr" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tweb-btn-menu-item danger"
+                        onClick={() => {
+                          deleteMessage(ev.eventId);
+                          closeContextMenu();
+                        }}
+                      >
+                        <span className="tweb-btn-menu-item-icon">
+                          <Trash2 size={17} />
+                        </span>
+                        <span>Delete</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* ROOM / CHAT CONTEXT MENU */}
+              {contextMenu.kind === 'room' && rm && (
+                <>
+                  <div className="tweb-btn-menu-header">
+                    {rm.isDirect ? rm.name : `#${rm.name}`}
+                  </div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setSelectedRoomId(rm.roomId);
+                      setActiveTab(rm.isDirect ? 'direct' : 'home');
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Hash size={17} />
+                    </span>
+                    <span>Open Chat</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setSelectedRoomId(rm.roomId);
+                      setIsRoomSettingsOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Settings size={17} />
+                    </span>
+                    <span>Channel Settings</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(rm.alias).catch(() => {});
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Link2 size={17} />
+                    </span>
+                    <span>Copy Address</span>
+                  </button>
+
+                  {effectivePermissions.manageRooms && (
+                    <>
+                      <hr className="tweb-btn-menu-hr" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tweb-btn-menu-item danger"
+                        onClick={() => {
+                          deleteRoomById(rm.roomId);
+                          closeContextMenu();
+                        }}
+                      >
+                        <span className="tweb-btn-menu-item-icon">
+                          <Trash2 size={17} />
+                        </span>
+                        <span>Delete Channel</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* SPACE / SERVER FOLDER CONTEXT MENU */}
+              {contextMenu.kind === 'space' && sp && (
+                <>
+                  <div className="tweb-btn-menu-header">{sp.name}</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setSelectedSpaceId(sp.spaceId);
+                      setActiveTab('space');
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Folder size={17} />
+                    </span>
+                    <span>Open Server</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setSelectedSpaceId(sp.spaceId);
+                      setIsSpaceSettingsOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Settings size={17} />
+                    </span>
+                    <span>Server Settings</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setSelectedSpaceId(sp.spaceId);
+                      setIsCreateRoomOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Plus size={17} />
+                    </span>
+                    <span>Create Channel</span>
+                  </button>
+
+                  {effectivePermissions.manageRooms && (
+                    <>
+                      <hr className="tweb-btn-menu-hr" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tweb-btn-menu-item danger"
+                        onClick={() => {
+                          deleteSpaceById(sp.spaceId);
+                          closeContextMenu();
+                        }}
+                      >
+                        <span className="tweb-btn-menu-item-icon">
+                          <Trash2 size={17} />
+                        </span>
+                        <span>Delete Server</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* MEMBER CONTEXT MENU */}
+              {contextMenu.kind === 'member' && mem && (
+                <>
+                  <div className="tweb-btn-menu-header">{mem.displayName}</div>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setViewingProfileUser(mem);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <User size={17} />
+                    </span>
+                    <span>View Profile</span>
+                  </button>
+
+                  {mem.userId !== currentUser?.userId && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        startDirectMessage(mem);
+                        closeContextMenu();
+                      }}
+                    >
+                      <span className="tweb-btn-menu-item-icon">
+                        <MessageCircle size={17} />
+                      </span>
+                      <span>Send Message</span>
+                    </button>
+                  )}
+
+                  {effectivePermissions.manageRoles && !isFounderMember && (
+                    <>
+                      <hr className="tweb-btn-menu-hr" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tweb-btn-menu-item"
+                        onClick={() => {
+                          const nextLevel = mem.powerLevel === 50 ? 0 : 50;
+                          const nextRoles =
+                            nextLevel === 50 ? ['role_moderator', 'role_member'] : ['role_member'];
+                          updateCurrentUserProfile({
+                            userId: mem.userId,
+                            powerLevel: nextLevel,
+                            roleIds: nextRoles,
+                          });
+                          closeContextMenu();
+                        }}
+                      >
+                        <span className="tweb-btn-menu-item-icon">
+                          <Shield size={17} />
+                        </span>
+                        <span>
+                          {mem.powerLevel === 50 ? 'Demote to Member' : 'Promote to Moderator'}
+                        </span>
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+
+              {/* GLOBAL WORKSPACE CONTEXT MENU */}
+              {contextMenu.kind === 'global' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsQuickSwitcherOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Search size={17} />
+                    </span>
+                    <span>Quick Switcher</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsCreateRoomOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Plus size={17} />
+                    </span>
+                    <span>Create Channel</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsCreateSpaceOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Folder size={17} />
+                    </span>
+                    <span>Create Server</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsRoomSettingsOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Sliders size={17} />
+                    </span>
+                    <span>Channel Settings</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsAccountSwitcherOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <User size={17} />
+                    </span>
+                    <span>Switch Account</span>
+                  </button>
+
+                  {effectivePermissions.adminPanel && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        setActiveTab('admin');
+                        closeContextMenu();
+                      }}
+                    >
+                      <span className="tweb-btn-menu-item-icon">
+                        <ShieldCheck size={17} />
+                      </span>
+                      <span>Admin &amp; Database</span>
+                    </button>
+                  )}
+
+                  <hr className="tweb-btn-menu-hr" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setIsSettingsOpen(true);
+                      closeContextMenu();
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Settings size={17} />
+                    </span>
+                    <span>Settings</span>
+                  </button>
+                </>
+              )}
+            </div>
           </motion.div>
         </>
       )}

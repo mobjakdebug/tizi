@@ -3,6 +3,7 @@ import {
   BarChart2,
   Check,
   Copy,
+  Download,
   Headphones,
   Link2,
   Mic,
@@ -17,6 +18,7 @@ import {
   VideoOff,
   VolumeX,
 } from 'lucide-react';
+import { getMessageTextDirection, triggerMediaDownload } from './telegramMessageHelpers';
 import {
   AttachmentMetadata,
   CallParticipantState,
@@ -134,7 +136,7 @@ function SpoilerSpan({ text }: { text: string }) {
 function CodeBlockPre({ code, language }: { code: string; language?: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="tg-code-block">
+    <div className="tg-code-block" dir="ltr" style={{ direction: 'ltr', textAlign: 'left' }}>
       <div className="tg-code-header">
         <span>{language || 'Code'}</span>
         <button
@@ -414,9 +416,17 @@ export function RichMarkdownBody({
   const urlMatches = text.match(/https?:\/\/[^\s<>`]+/g) || [];
   const firstUrl = urlMatches[0];
   const highContrastOut = isOwn && isDarkTheme;
+  const textDir = getMessageTextDirection(text);
 
   return (
-    <>
+    <div
+      dir={textDir}
+      style={{
+        direction: textDir,
+        textAlign: textDir === 'rtl' ? 'right' : 'left',
+        unicodeBidi: 'plaintext',
+      }}
+    >
       {blocks.map((block, bIdx) => {
         if (block.startsWith('```') && block.endsWith('```') && block.length >= 6) {
           const innerWithLang = block.slice(3, -3);
@@ -430,10 +440,12 @@ export function RichMarkdownBody({
         return (
           <React.Fragment key={`blk-${bIdx}`}>
             {lines.map((line, lIdx) => {
+              const lineDir = getMessageTextDirection(line);
               if (line.startsWith('> ')) {
                 return (
                   <div
                     key={`q-${lIdx}`}
+                    dir={lineDir}
                     style={{
                       padding: '5px 10px',
                       margin: '4px 0',
@@ -443,6 +455,9 @@ export function RichMarkdownBody({
                         : 'var(--tg-accent-soft)',
                       fontSize: '0.94em',
                       opacity: 0.94,
+                      direction: lineDir,
+                      textAlign: lineDir === 'rtl' ? 'right' : 'left',
+                      unicodeBidi: 'plaintext',
                     }}
                   >
                     {renderInlineTokens(
@@ -459,14 +474,21 @@ export function RichMarkdownBody({
               return (
                 <React.Fragment key={`ln-${lIdx}`}>
                   {lIdx > 0 && <br />}
-                  {renderInlineTokens(
-                    line,
-                    users,
-                    currentUserId,
-                    onMentionClick,
-                    isOwn,
-                    isDarkTheme
-                  )}
+                  <span
+                    dir="auto"
+                    style={{
+                      unicodeBidi: 'plaintext',
+                    }}
+                  >
+                    {renderInlineTokens(
+                      line,
+                      users,
+                      currentUserId,
+                      onMentionClick,
+                      isOwn,
+                      isDarkTheme
+                    )}
+                  </span>
                 </React.Fragment>
               );
             })}
@@ -474,9 +496,11 @@ export function RichMarkdownBody({
         );
       })}
       {firstUrl && (
-        <LinkPreviewCard url={firstUrl} isOwn={isOwn} isDarkTheme={isDarkTheme} />
+        <div dir="ltr" style={{ direction: 'ltr', textAlign: 'left' }}>
+          <LinkPreviewCard url={firstUrl} isOwn={isOwn} isDarkTheme={isDarkTheme} />
+        </div>
       )}
-    </>
+    </div>
   );
 }
 
@@ -641,32 +665,62 @@ export function VoiceNotePlayer({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
+            gap: '6px',
             fontSize: '11.5px',
             fontVariantNumeric: 'tabular-nums',
             opacity: 0.85,
           }}
         >
           <span>{playing ? formatSec(currentTime) : formatSec(duration)}</span>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              cycleRate();
-            }}
-            style={{
-              border: 'none',
-              borderRadius: '6px',
-              padding: '2px 7px',
-              backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
-              color: 'inherit',
-              fontSize: '11px',
-              fontWeight: 700,
-              cursor: 'pointer',
-              fontVariantNumeric: 'tabular-nums',
-            }}
-          >
-            {rate}x
-          </button>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <button
+              type="button"
+              aria-label="Download voice message"
+              title="Download voice message"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerMediaDownload(
+                  attachment.dataUrl,
+                  attachment.name || 'voice-message.wav'
+                );
+              }}
+              style={{
+                border: 'none',
+                borderRadius: '6px',
+                width: 24,
+                height: 22,
+                padding: 0,
+                backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
+                color: 'inherit',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Download size={12} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                cycleRate();
+              }}
+              style={{
+                border: 'none',
+                borderRadius: '6px',
+                padding: '2px 7px',
+                backgroundColor: 'color-mix(in srgb, currentColor 14%, transparent)',
+                color: 'inherit',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
+              {rate}x
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -712,7 +766,7 @@ export function InteractivePollCard({
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontWeight: 700, fontSize: '14px' }}>
           <BarChart2 size={16} style={{ color: highContrastOut ? '#FFFFFF' : 'var(--tg-accent)', flexShrink: 0 }} />
-          <span>{pollData.question}</span>
+          <span dir="auto" style={{ unicodeBidi: 'plaintext' }}>{pollData.question}</span>
         </div>
         {pollData.closed && (
           <span style={{ fontSize: '11.5px', fontWeight: 700, opacity: 0.72, flexShrink: 0 }}>

@@ -10,6 +10,7 @@ import {
   CheckCheck,
   Code,
   CornerUpLeft,
+  Download,
   FileText,
   Film,
   Forward,
@@ -44,6 +45,11 @@ import {
 import { formatUserPresenceSubtitle, timeHourMinute } from '../utils/time';
 import { TimelineEvent, UserProfile } from '../../shared/types';
 import { TelegramAvatar } from './TelegramAvatar';
+import {
+  getMessageTextDirection,
+  getWelcomeGreetingText,
+  triggerMediaDownload,
+} from './telegramMessageHelpers';
 import {
   TelegramCustomPrefs,
   formatTelegramDateLabel,
@@ -258,15 +264,16 @@ export function TelegramChatColumn({
     }
   }, [rawEvents.length, currentRoom?.roomId]);
 
-  // Auto-resize textarea (40px base = 8px top + 24px line + 8px bottom)
+  // Auto-resize textarea (40px desktop / 36px mobile base)
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = '40px';
-    const nextHeight = Math.min(148, Math.max(40, ta.scrollHeight));
+    const baseH = isMobile ? 36 : 40;
+    ta.style.height = `${baseH}px`;
+    const nextHeight = Math.min(136, Math.max(baseH, ta.scrollHeight));
     ta.style.height = `${nextHeight}px`;
-    ta.style.overflowY = ta.scrollHeight > 148 ? 'auto' : 'hidden';
-  }, [composerText]);
+    ta.style.overflowY = ta.scrollHeight > 136 ? 'auto' : 'hidden';
+  }, [composerText, isMobile]);
 
   // Mention autocomplete detection (`@query` at end of input)
   const mentionCandidates = useMemo(() => {
@@ -645,32 +652,41 @@ export function TelegramChatColumn({
       />
 
       {/* ================================================================ */}
-      {/* 1. TELEGRAM TOP CHAT HEADER (56px)                               */}
+      {/* 1. TELEGRAM TOP CHAT HEADER (52px mobile / 56px desktop)         */}
       {/* ================================================================ */}
       <header
         style={{
-          height: 56,
-          padding: '0 10px 0 12px',
+          height: isMobile ? 52 : 56,
+          padding: isMobile ? '0 4px 0 6px' : '0 10px 0 12px',
           backgroundColor: 'var(--tg-bg-primary)',
           borderBottom: '1px solid var(--tg-border)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '8px',
+          gap: isMobile ? '2px' : '8px',
           position: 'relative',
           zIndex: 20,
           flexShrink: 0,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: 0 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: isMobile ? '4px' : '8px',
+            flex: 1,
+            minWidth: 0,
+          }}
+        >
           {isMobile && (
             <button
               type="button"
               className="tg-icon-btn"
+              style={{ width: 38, height: 38 }}
               aria-label="Back to chat list"
               onClick={onMobileBack}
             >
-              <ArrowLeft size={21} />
+              <ArrowLeft size={20} />
             </button>
           )}
 
@@ -683,10 +699,10 @@ export function TelegramChatColumn({
               minWidth: 0,
               display: 'flex',
               alignItems: 'center',
-              gap: '11px',
+              gap: isMobile ? '9px' : '11px',
               background: 'transparent',
               border: 'none',
-              padding: '4px 6px',
+              padding: isMobile ? '4px' : '4px 6px',
               borderRadius: '10px',
               textAlign: 'left',
               color: 'inherit',
@@ -698,14 +714,14 @@ export function TelegramChatColumn({
               seed={dmPartner?.userId || currentRoom.roomId}
               avatarUrl={dmPartner?.avatarUrl || currentRoom.avatarUrl}
               avatarColor={dmPartner?.avatarColor}
-              size={40}
+              size={isMobile ? 36 : 40}
               online={Boolean(dmPartner && dmPartner.presence !== 'offline')}
             />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', minWidth: 0 }}>
                 <span
                   style={{
-                    fontSize: '15.5px',
+                    fontSize: isMobile ? '15px' : '15.5px',
                     fontWeight: 700,
                     color: 'var(--tg-text-primary)',
                     whiteSpace: 'nowrap',
@@ -717,7 +733,7 @@ export function TelegramChatColumn({
                 </span>
                 {currentRoom.isEncrypted && (
                   <Lock
-                    size={13}
+                    size={12}
                     style={{ color: '#31B545', flexShrink: 0 }}
                     aria-label="End-to-end encrypted"
                   />
@@ -725,7 +741,7 @@ export function TelegramChatColumn({
               </div>
               <div
                 style={{
-                  fontSize: '12.5px',
+                  fontSize: isMobile ? '11.5px' : '12.5px',
                   color:
                     typingUsers.length > 0 || (dmPartner && dmPartner.presence !== 'offline')
                       ? 'var(--tg-accent)'
@@ -743,17 +759,19 @@ export function TelegramChatColumn({
         </div>
 
         {/* Right Header Action Icons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 }}>
-          <button
-            type="button"
-            className="tg-icon-btn"
-            title="Search in chat"
-            aria-label="Search in chat"
-            onClick={() => setInChatSearchOpen((v) => !v)}
-            style={inChatSearchOpen ? { color: 'var(--tg-accent)' } : undefined}
-          >
-            <Search size={19} />
-          </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? '0px' : '2px', flexShrink: 0 }}>
+          {!isMobile && (
+            <button
+              type="button"
+              className="tg-icon-btn"
+              title="Search in chat"
+              aria-label="Search in chat"
+              onClick={() => setInChatSearchOpen((v) => !v)}
+              style={inChatSearchOpen ? { color: 'var(--tg-accent)' } : undefined}
+            >
+              <Search size={19} />
+            </button>
+          )}
 
           <button
             type="button"
@@ -813,6 +831,20 @@ export function TelegramChatColumn({
                   minWidth: 215,
                 }}
               >
+                {isMobile && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tg-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setInChatSearchOpen((v) => !v);
+                    }}
+                  >
+                    <Search size={17} style={{ color: 'var(--tg-text-muted)' }} />
+                    <span>{inChatSearchOpen ? 'Close Search' : 'Search in Chat'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -988,12 +1020,14 @@ export function TelegramChatColumn({
                 Pinned Message {pinnedEvents.length > 1 ? `#${(pinnedIndex % pinnedEvents.length) + 1}` : ''}
               </div>
               <div
+                dir="auto"
                 style={{
                   fontSize: '13px',
                   color: 'var(--tg-text-secondary)',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
+                  unicodeBidi: 'plaintext',
                 }}
               >
                 {decryptedMap[activePinned.eventId]?.plaintext ||
@@ -1040,7 +1074,7 @@ export function TelegramChatColumn({
           minHeight: 0,
           position: 'relative',
           zIndex: 5,
-          padding: '14px 0 18px',
+          padding: isMobile ? '8px 0 10px' : '14px 0 18px',
         }}
       >
         <div
@@ -1114,13 +1148,17 @@ export function TelegramChatColumn({
                 {currentRoom.isDirect ? dmPartner?.displayName || currentRoom.name : `#${currentRoom.name}`}
               </div>
               <div style={{ fontSize: '13.5px', opacity: 0.85, lineHeight: 1.45 }}>
-                {currentRoom.topic || 'Messages here are end-to-end encrypted with AES-256-GCM.'}
+                {currentRoom.topic ||
+                  (currentRoom.isDirect
+                    ? 'Send a message to start chatting.'
+                    : 'Send a message to break the ice.')}
               </div>
               {canSendMessages && (
                 <div style={{ display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap', justifyContent: 'center' }}>
                   <button
                     type="button"
-                    onClick={() => sendMessage('Hey everyone!')}
+                    data-testid="tg-say-hello-btn"
+                    onClick={() => sendMessage(getWelcomeGreetingText(currentRoom.isDirect))}
                     style={{
                       height: 34,
                       padding: '0 14px',
@@ -1246,7 +1284,14 @@ export function TelegramChatColumn({
                   >
                     {/* Left Avatar in Group Chats (on last message of sender burst, authentic Telegram) */}
                     {showGroupAvatar && (
-                      <div style={{ width: 34, flexShrink: 0, display: 'flex', justifyContent: 'center' }}>
+                      <div
+                        style={{
+                          width: isMobile ? 30 : 34,
+                          flexShrink: 0,
+                          display: 'flex',
+                          justifyContent: 'center',
+                        }}
+                      >
                         {isLastInGroup ? (
                           <button
                             type="button"
@@ -1265,7 +1310,7 @@ export function TelegramChatColumn({
                               seed={ev.senderId}
                               avatarUrl={sender?.avatarUrl}
                               avatarColor={sender?.avatarColor}
-                              size={34}
+                              size={isMobile ? 30 : 34}
                             />
                           </button>
                         ) : null}
@@ -1386,12 +1431,14 @@ export function TelegramChatColumn({
                               {replyAuthor}
                             </div>
                             <div
+                              dir="auto"
                               style={{
                                 fontSize: '12px',
                                 opacity: 0.82,
                                 whiteSpace: 'nowrap',
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
+                                unicodeBidi: 'plaintext',
                               }}
                             >
                               {replySnippet}
@@ -1418,19 +1465,35 @@ export function TelegramChatColumn({
 
                       {/* GIF */}
                       {ev.gifData && !ev.redacted && (
-                        <div style={{ marginBottom: '4px' }}>
+                        <div className="tg-media-wrap" style={{ marginBottom: '4px' }}>
                           <img
                             src={ev.gifData.url || ev.gifData.previewUrl}
                             alt={ev.gifData.title || 'GIF'}
                             referrerPolicy="no-referrer"
-                            style={{ maxWidth: 280, maxHeight: 240, borderRadius: '10px', display: 'block' }}
+                            style={{ maxWidth: 'min(280px, 100%)', maxHeight: 240, borderRadius: '10px', display: 'block' }}
                           />
+                          {(ev.gifData.url || ev.gifData.previewUrl) && (
+                            <button
+                              type="button"
+                              className="tg-media-dl-btn tg-no-bubble-menu"
+                              aria-label={`Download ${ev.gifData.title || 'GIF'}`}
+                              title="Download GIF"
+                              data-testid={`tg-download-btn-${ev.eventId}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const url = ev.gifData!.url || ev.gifData!.previewUrl!;
+                                triggerMediaDownload(url, `${ev.gifData!.title || 'gif'}.gif`);
+                              }}
+                            >
+                              <Download size={15} />
+                            </button>
+                          )}
                         </div>
                       )}
 
                       {/* Voice Note */}
                       {ev.msgtype === 'm.audio' && ev.attachment && !ev.redacted && (
-                        <div style={{ marginBottom: '4px', minWidth: 220 }}>
+                        <div style={{ marginBottom: '4px', minWidth: isMobile ? 'min(200px, 100%)' : 220, maxWidth: '100%' }}>
                           <VoiceNotePlayer
                             attachment={ev.attachment}
                             isOwn={isOwn}
@@ -1439,45 +1502,95 @@ export function TelegramChatColumn({
                         </div>
                       )}
 
-                      {/* Image or File Attachment */}
+                      {/* Image, Video, or File Attachment */}
                       {ev.attachment && ev.msgtype !== 'm.audio' && !ev.redacted && (
                         <div style={{ marginBottom: bodyText ? '6px' : '2px' }}>
                           {ev.attachment.mimeType.startsWith('image/') ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLightboxImage({
-                                  url: ev.attachment!.dataUrl,
-                                  name: ev.attachment!.name,
-                                })
-                              }
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                padding: 0,
-                                cursor: 'zoom-in',
-                                display: 'block',
-                                borderRadius: '10px',
-                                overflow: 'hidden',
-                              }}
-                            >
-                              <img
+                            <div className="tg-media-wrap">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxImage({
+                                    url: ev.attachment!.dataUrl,
+                                    name: ev.attachment!.name,
+                                  })
+                                }
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  padding: 0,
+                                  cursor: 'zoom-in',
+                                  display: 'block',
+                                  borderRadius: '10px',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <img
+                                  src={ev.attachment.dataUrl}
+                                  alt={ev.attachment.name}
+                                  referrerPolicy="no-referrer"
+                                  style={{
+                                    maxWidth: '100%',
+                                    maxHeight: 320,
+                                    display: 'block',
+                                    borderRadius: '10px',
+                                    objectFit: 'cover',
+                                  }}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                className="tg-media-dl-btn tg-no-bubble-menu"
+                                aria-label={`Download ${ev.attachment.name}`}
+                                title={`Download ${ev.attachment.name}`}
+                                data-testid={`tg-download-btn-${ev.eventId}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
+                                }}
+                              >
+                                <Download size={15} />
+                              </button>
+                            </div>
+                          ) : ev.attachment.mimeType.startsWith('video/') ? (
+                            <div className="tg-media-wrap">
+                              <video
+                                controls
+                                playsInline
                                 src={ev.attachment.dataUrl}
-                                alt={ev.attachment.name}
-                                referrerPolicy="no-referrer"
+                                className="tg-no-bubble-menu"
                                 style={{
                                   maxWidth: '100%',
                                   maxHeight: 320,
-                                  display: 'block',
                                   borderRadius: '10px',
-                                  objectFit: 'cover',
+                                  display: 'block',
+                                  backgroundColor: '#000',
                                 }}
                               />
-                            </button>
+                              <button
+                                type="button"
+                                className="tg-media-dl-btn tg-no-bubble-menu"
+                                aria-label={`Download ${ev.attachment.name}`}
+                                title={`Download ${ev.attachment.name}`}
+                                data-testid={`tg-download-btn-${ev.eventId}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
+                                }}
+                              >
+                                <Download size={15} />
+                              </button>
+                            </div>
                           ) : (
                             <a
                               href={ev.attachment.dataUrl}
                               download={ev.attachment.name}
+                              data-testid={`tg-download-btn-${ev.eventId}`}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
+                              }}
                               style={{
                                 display: 'flex',
                                 alignItems: 'center',
@@ -1520,6 +1633,7 @@ export function TelegramChatColumn({
                                   {(ev.attachment.size / 1024).toFixed(1)} KB
                                 </div>
                               </div>
+                              <Download size={17} style={{ flexShrink: 0, opacity: 0.85 }} />
                             </a>
                           )}
                         </div>
@@ -1527,7 +1641,7 @@ export function TelegramChatColumn({
 
                       {/* Interactive Poll */}
                       {ev.pollData && !ev.redacted && (
-                        <div style={{ marginBottom: '4px', minWidth: 250 }}>
+                        <div style={{ marginBottom: '4px', minWidth: isMobile ? 'min(220px, 100%)' : 250, maxWidth: '100%' }}>
                           <InteractivePollCard
                             pollData={ev.pollData}
                             currentUserId={currentUser?.userId}
@@ -1872,7 +1986,9 @@ export function TelegramChatColumn({
         style={{
           position: 'relative',
           zIndex: 25,
-          padding: '6px 12px max(14px, env(safe-area-inset-bottom))',
+          padding: isMobile
+            ? '4px 8px max(8px, env(safe-area-inset-bottom))'
+            : '6px 12px max(14px, env(safe-area-inset-bottom))',
           display: 'flex',
           justifyContent: 'center',
           flexShrink: 0,
@@ -2227,14 +2343,14 @@ export function TelegramChatColumn({
           )}
 
           {/* Composer Row: Pill Input + Circular Send/Mic FAB */}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-end', gap: isMobile ? '6px' : '8px' }}>
             {/* Main Composer Pill */}
             <div
               style={{
                 flex: 1,
                 minWidth: 0,
                 backgroundColor: 'var(--tg-bg-primary)',
-                borderRadius: '18px',
+                borderRadius: isMobile ? '22px' : '18px',
                 border: '1px solid var(--tg-border)',
                 boxShadow: 'var(--tg-shadow-float)',
                 display: 'flex',
@@ -2272,12 +2388,14 @@ export function TelegramChatColumn({
                           }`}
                     </div>
                     <div
+                      dir="auto"
                       style={{
                         fontSize: '12.5px',
                         color: 'var(--tg-text-muted)',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
+                        unicodeBidi: 'plaintext',
                       }}
                     >
                       {editingEvent
@@ -2432,11 +2550,11 @@ export function TelegramChatColumn({
               ) : (
                 <div
                   style={{
-                    minHeight: 54,
-                    padding: '6px 8px',
+                    minHeight: isMobile ? 44 : 54,
+                    padding: isMobile ? '3px 4px' : '6px 8px',
                     display: 'flex',
                     alignItems: 'flex-end',
-                    gap: '4px',
+                    gap: isMobile ? '2px' : '4px',
                   }}
                 >
                   {/* Left inside pill: Emoji / Stickers / GIFs */}
@@ -2449,15 +2567,19 @@ export function TelegramChatColumn({
                       setAttachMenuOpen(false);
                       setExpressionOpen((v) => !v);
                     }}
-                    style={expressionOpen ? { color: 'var(--tg-accent)' } : undefined}
+                    style={{
+                      ...(isMobile ? { width: 38, height: 38 } : undefined),
+                      ...(expressionOpen ? { color: 'var(--tg-accent)' } : undefined),
+                    }}
                   >
-                    <Smile size={22} />
+                    <Smile size={isMobile ? 20 : 22} />
                   </button>
 
                   {/* Message Textarea */}
                   <textarea
                     ref={textareaRef}
                     rows={1}
+                    dir="auto"
                     disabled={!canSendMessages}
                     value={composerText}
                     onChange={(e) => {
@@ -2480,8 +2602,8 @@ export function TelegramChatColumn({
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      height: 40,
-                      minHeight: 40,
+                      height: isMobile ? 36 : 40,
+                      minHeight: isMobile ? 36 : 40,
                       boxSizing: 'border-box',
                       display: 'block',
                       overflowY: 'hidden',
@@ -2492,9 +2614,15 @@ export function TelegramChatColumn({
                       color: 'var(--tg-text-primary)',
                       fontSize: '15px',
                       lineHeight: '24px',
-                      padding: '8px 4px',
-                      maxHeight: 148,
+                      padding: isMobile ? '6px 4px' : '8px 4px',
+                      maxHeight: 136,
                       fontFamily: 'inherit',
+                      textAlign: composerText
+                        ? getMessageTextDirection(composerText) === 'rtl'
+                          ? 'right'
+                          : 'left'
+                        : 'start',
+                      unicodeBidi: 'plaintext',
                     }}
                   />
 
@@ -2511,9 +2639,12 @@ export function TelegramChatColumn({
                         setExpressionOpen(false);
                         setAttachMenuOpen((v) => !v);
                       }}
-                      style={attachMenuOpen ? { color: 'var(--tg-accent)' } : undefined}
+                      style={{
+                        ...(isMobile ? { width: 38, height: 38 } : undefined),
+                        ...(attachMenuOpen ? { color: 'var(--tg-accent)' } : undefined),
+                      }}
                     >
-                      <Paperclip size={21} />
+                      <Paperclip size={isMobile ? 19 : 21} />
                     </button>
 
                     {attachMenuOpen && (
@@ -2524,8 +2655,9 @@ export function TelegramChatColumn({
                         style={{
                           position: 'absolute',
                           right: 0,
-                          bottom: 50,
+                          bottom: isMobile ? 46 : 50,
                           minWidth: 210,
+                          maxWidth: 'calc(100vw - 20px)',
                         }}
                       >
                         <button
@@ -2628,19 +2760,21 @@ export function TelegramChatColumn({
               <button
                 type="button"
                 className="tg-fab"
+                style={isMobile ? { width: 44, height: 44 } : undefined}
                 aria-label="Send voice message"
                 onClick={finishVoiceRecording}
               >
-                <SendHorizontal size={22} />
+                <SendHorizontal size={isMobile ? 19 : 22} />
               </button>
             ) : composerText.trim().length > 0 ? (
               <button
                 type="button"
                 className="tg-fab"
+                style={isMobile ? { width: 44, height: 44 } : undefined}
                 aria-label="Send message"
                 onClick={handleSendText}
               >
-                <SendHorizontal size={22} />
+                <SendHorizontal size={isMobile ? 19 : 22} />
               </button>
             ) : (
               <button
@@ -2649,8 +2783,8 @@ export function TelegramChatColumn({
                 disabled={!canSendMessages}
                 onClick={startVoiceRecording}
                 style={{
-                  width: 54,
-                  height: 54,
+                  width: isMobile ? 44 : 54,
+                  height: isMobile ? 44 : 54,
                   borderRadius: '50%',
                   border: '1px solid var(--tg-border)',
                   backgroundColor: 'var(--tg-bg-primary)',
@@ -2663,7 +2797,7 @@ export function TelegramChatColumn({
                   boxShadow: 'var(--tg-shadow-float)',
                 }}
               >
-                <Mic size={22} />
+                <Mic size={isMobile ? 20 : 22} />
               </button>
             )}
           </div>
@@ -2860,19 +2994,21 @@ export function TelegramChatColumn({
       )}
 
       {/* ================================================================ */}
-      {/* 5. IMAGE LIGHTBOX                                                */}
+      {/* 5. IMAGE LIGHTBOX WITH DOWNLOAD & CLOSE CONTROLS                 */}
       {/* ================================================================ */}
       {lightboxImage && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={lightboxImage.name}
+          data-testid="tg-image-lightbox"
           onClick={() => setLightboxImage(null)}
           style={{
             position: 'fixed',
             inset: 0,
             zIndex: 250,
-            backgroundColor: 'rgba(0, 0, 0, 0.88)',
+            backgroundColor: 'rgba(0, 0, 0, 0.9)',
+            backdropFilter: 'blur(6px)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -2881,6 +3017,62 @@ export function TelegramChatColumn({
             gap: '14px',
           }}
         >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              top: 'max(14px, env(safe-area-inset-top))',
+              right: 16,
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              zIndex: 255,
+            }}
+          >
+            <button
+              type="button"
+              data-testid="tg-lightbox-download"
+              aria-label={`Download ${lightboxImage.name}`}
+              title={`Download ${lightboxImage.name}`}
+              onClick={() => triggerMediaDownload(lightboxImage.url, lightboxImage.name)}
+              style={{
+                height: 40,
+                padding: '0 14px',
+                borderRadius: '999px',
+                border: '1px solid rgba(255,255,255,0.2)',
+                backgroundColor: 'rgba(255,255,255,0.12)',
+                color: '#FFFFFF',
+                fontSize: '13.5px',
+                fontWeight: 600,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                cursor: 'pointer',
+              }}
+            >
+              <Download size={17} />
+              <span>Download</span>
+            </button>
+            <button
+              type="button"
+              aria-label="Close image viewer"
+              onClick={() => setLightboxImage(null)}
+              style={{
+                width: 40,
+                height: 40,
+                borderRadius: '50%',
+                border: '1px solid rgba(255,255,255,0.2)',
+                backgroundColor: 'rgba(255,255,255,0.12)',
+                color: '#FFFFFF',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              <X size={20} />
+            </button>
+          </div>
           <img
             src={lightboxImage.url}
             alt={lightboxImage.name}
@@ -2888,13 +3080,13 @@ export function TelegramChatColumn({
             onClick={(e) => e.stopPropagation()}
             style={{
               maxWidth: '92vw',
-              maxHeight: '82vh',
+              maxHeight: '78vh',
               borderRadius: '12px',
               objectFit: 'contain',
               boxShadow: '0 16px 48px rgba(0,0,0,0.65)',
             }}
           />
-          <div style={{ color: '#FFFFFF', fontSize: '14px', fontWeight: 500 }}>
+          <div style={{ color: 'rgba(255,255,255,0.88)', fontSize: '13.5px', fontWeight: 500 }}>
             {lightboxImage.name}
           </div>
         </div>

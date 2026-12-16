@@ -149,6 +149,22 @@ export function TelegramWorkspace() {
     root.style.setProperty('--tg-pattern-opacity', String(resolvedTheme.patternOpacity));
     root.style.setProperty('--tg-shadow-float', resolvedTheme.shadowFloat);
     root.style.setProperty('--tg-shadow-bubble', resolvedTheme.shadowBubble);
+    root.style.setProperty(
+      '--tg-menu-bg',
+      resolvedTheme.isDark ? 'rgba(33, 33, 33, 0.88)' : 'rgba(255, 255, 255, 0.92)'
+    );
+    root.style.setProperty(
+      '--tg-menu-hover',
+      resolvedTheme.isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)'
+    );
+    root.style.setProperty(
+      '--tg-menu-sep',
+      resolvedTheme.isDark ? 'rgba(255, 255, 255, 0.09)' : 'rgba(0, 0, 0, 0.08)'
+    );
+    root.style.setProperty(
+      '--tg-menu-border',
+      resolvedTheme.isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(0, 0, 0, 0.09)'
+    );
     root.style.setProperty('--tg-bubble-radius', `${tgPrefs.bubbleRadius}px`);
     root.style.setProperty(
       '--tg-chat-bg-layer',

@@ -44,6 +44,7 @@
 
 html {
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -51,6 +52,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  height: 100dvh;
   font-family: var(--font-secondary);
   font-size: 16px;
   font-weight: 400;
@@ -61,6 +63,7 @@ body {
 #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
 }

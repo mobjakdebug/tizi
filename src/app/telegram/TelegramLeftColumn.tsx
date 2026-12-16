@@ -697,7 +697,10 @@ export function TelegramLeftColumn({
                       marginTop: '2px',
                     }}
                   >
-                    {item.senderName}: {item.text}
+                    {item.senderName}:{' '}
+                    <span dir="auto" style={{ unicodeBidi: 'plaintext' }}>
+                      {item.text}
+                    </span>
                   </div>
                 </div>
               </button>
@@ -1566,7 +1569,10 @@ export function TelegramLeftColumn({
                     </span>
                   </div>
                   <div style={{ fontSize: '13px', color: 'var(--tg-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {hit.senderName}: {hit.text}
+                    {hit.senderName}:{' '}
+                    <span dir="auto" style={{ unicodeBidi: 'plaintext' }}>
+                      {hit.text}
+                    </span>
                   </div>
                 </div>
               </button>
@@ -1780,7 +1786,9 @@ export function TelegramLeftColumn({
                           {previewSender}:{' '}
                         </span>
                       )}
-                      <span>{previewBody}</span>
+                      <span dir="auto" style={{ unicodeBidi: 'plaintext' }}>
+                        {previewBody}
+                      </span>
                     </div>
 
                     <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>

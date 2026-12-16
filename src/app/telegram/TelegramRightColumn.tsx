@@ -4,6 +4,7 @@ import {
   AtSign,
   Ban,
   BarChart2,
+  Download,
   FileText,
   Folder,
   Info,
@@ -31,6 +32,7 @@ import {
   canModerateTarget,
   getModerationStatusForMember,
 } from './telegramModerationHelpers';
+import { triggerMediaDownload } from './telegramMessageHelpers';
 import { resolveDmPartner } from './telegramTheme';
 
 interface TelegramRightColumnProps {
@@ -1180,6 +1182,11 @@ export function TelegramRightColumn({
                     key={ev.eventId}
                     href={ev.attachment!.dataUrl}
                     download={ev.attachment!.name}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
+                    }}
+                    title={`Download ${ev.attachment!.name}`}
                     style={{
                       display: 'block',
                       aspectRatio: '1',
@@ -1210,6 +1217,10 @@ export function TelegramRightColumn({
                   key={ev.eventId}
                   href={ev.attachment!.dataUrl}
                   download={ev.attachment!.name}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
+                  }}
                   className="tg-info-row"
                   style={{ textDecoration: 'none', cursor: 'pointer' }}
                 >
@@ -1244,6 +1255,7 @@ export function TelegramRightColumn({
                       {(ev.attachment!.size / 1024).toFixed(1)} KB · {timeHourMinute(ev.timestamp)}
                     </div>
                   </div>
+                  <Download size={17} style={{ color: 'var(--tg-accent)', flexShrink: 0 }} />
                 </a>
               ))
             ))}
