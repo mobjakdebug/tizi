@@ -49,7 +49,7 @@ export function TelegramAuthScreen() {
     if (busy || !policy) return;
     setError('');
     if (registering && (password.length < 10 || password.length > 256)) {
-      setError('Use 10 to 256 characters. A unique passphrase works well.');
+      setError('Password must be 10–256 characters.');
       return;
     }
     setBusy(true);
@@ -65,7 +65,7 @@ export function TelegramAuthScreen() {
       else await loginAccount({ username: username.trim(), password });
       setPassword('');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not sign in. Please try again.');
+      setError(cause instanceof Error ? cause.message : 'Could not sign in.');
     } finally {
       setBusy(false);
     }
@@ -76,31 +76,18 @@ export function TelegramAuthScreen() {
       <div className="tg-auth-content">
         <header className="tg-auth-header">
           <span className="tg-wordmark">tizi</span>
-          <h1>
-            {registering
-              ? policy?.isFirstUser
-                ? 'Make yourself at home'
-                : 'Create your account'
-              : 'Welcome back'}
-          </h1>
-          <p>
-            {registering
-              ? policy?.isFirstUser
-                ? 'You’re setting up this server. Your first account will be its owner.'
-                : 'Choose how people on this server see you.'
-              : 'Sign in to your own corner of the conversation.'}
-          </p>
+          <h1>{registering ? 'Create account' : 'Sign in'}</h1>
         </header>
         {policyError ? (
           <div className="tg-auth-error" role="alert">
-            <p>Can’t reach your server. Check your connection, then try again.</p>
+            <p>Unable to connect.</p>
             <button className="tg-btn" onClick={() => setRetry((value) => value + 1)}>
-              Reconnect
+              Retry
             </button>
           </div>
         ) : !policy ? (
           <p role="status" className="tg-auth-help">
-            Checking your server…
+            Loading…
           </p>
         ) : (
           <form className="tg-auth-form" onSubmit={handleSubmit} aria-busy={busy}>
@@ -163,7 +150,7 @@ export function TelegramAuthScreen() {
             </div>
             {registering && (
               <p className="tg-auth-help" id="password-hint">
-                At least 10 characters. Use a unique password or passphrase.
+                10–256 characters
               </p>
             )}
             {needsKey && (
@@ -191,9 +178,7 @@ export function TelegramAuthScreen() {
                     onChange={(event) => setJoinReason(event.target.value)}
                   />
                 </div>
-                <p className="tg-auth-policy-note">
-                  The owner reviews new accounts before they can join chats.
-                </p>
+                <p className="tg-auth-policy-note">Approval required.</p>
               </>
             )}
             {error && (
@@ -203,7 +188,9 @@ export function TelegramAuthScreen() {
             )}
             <button type="submit" className="tg-btn tg-btn-primary tg-auth-submit" disabled={busy}>
               {busy
-                ? 'Connecting…'
+                ? registering
+                  ? 'Creating account…'
+                  : 'Signing in…'
                 : registering
                 ? policy.isFirstUser
                   ? 'Create owner account'
@@ -220,14 +207,14 @@ export function TelegramAuthScreen() {
                 setError('');
               }}
             >
-              {registering ? 'Already have an account? Sign in' : 'New here? Create an account'}
+              {registering ? 'Sign in' : 'Create account'}
             </button>
           </form>
         )}
         {savedAccounts.length > 0 && (
           <section aria-label="Saved accounts" style={{ marginTop: 28 }}>
             <p className="tg-auth-help" style={{ margin: '0 0 8px' }}>
-              Or continue with a saved account
+              Saved accounts
             </p>
             {savedAccounts.map((account) => (
               <div key={account.userId} className="tg-auth-saved">
@@ -276,11 +263,6 @@ export function TelegramAuthScreen() {
             ))}
           </section>
         )}
-        <footer className="tg-auth-footer">
-          Self-hosted. Your server, your conversations.
-          <br />
-          Forgot your password? Contact your server owner.
-        </footer>
       </div>
     </main>
   );

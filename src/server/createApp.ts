@@ -17,6 +17,7 @@ import type {
 import { computeEffectivePermissions } from '../shared/mediaCatalog.js';
 import { isServerlessEnvironment, TiziDatabase } from './db.js';
 import { apiSecurity, extractBearerToken, isAdministrator, canAccessRoom, publicDatabaseStatus, scopeWorkspacePayload } from './security.js';
+import { isAllowedBrowserOrigin } from './requestOrigin.js';
 
 export interface CreateTiziAppOptions {
   db?: TiziDatabase;
@@ -114,8 +115,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
   app.use(express.json({ limit: '25mb' }));
   app.use('/api', (req, res, next) => {
-    const allowedOrigin = process.env.PUBLIC_ORIGIN || `${req.protocol}://${req.get('host')}`;
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('origin') && req.get('origin') !== allowedOrigin) {
+    const origin = req.get('origin');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && origin && !isAllowedBrowserOrigin(origin, { host: req.get('host'), protocol: req.protocol })) {
       res.status(403).json({ error: 'Cross-origin requests are not allowed.' });
       return;
     }
@@ -537,6 +538,10 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       const changingOwnPassword = target?.userId === actor.userId;
       if (!changingOwnPassword && !isAdministrator(db, actor)) {
         res.status(403).json({ error: 'You can only change your own password.' });
+        return;
+      }
+      if (!changingOwnPassword && actor.powerLevel < 100 && (!target || target.powerLevel >= actor.powerLevel)) {
+        res.status(403).json({ error: 'You cannot reset credentials for an account at or above your own power level.' });
         return;
       }
       if (changingOwnPassword && !db.verifyUserPassword(actor.userId, currentPassword || '')) {

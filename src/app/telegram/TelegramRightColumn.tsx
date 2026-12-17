@@ -1178,10 +1178,9 @@ export function TelegramRightColumn({
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '4px', padding: '0 6px' }}>
                 {mediaEvents.map((ev) => (
-                  <a
+                  <button
+                    type="button"
                     key={ev.eventId}
-                    href={ev.attachment!.dataUrl}
-                    download={ev.attachment!.name}
                     onClick={(e) => {
                       e.preventDefault();
                       triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
@@ -1193,6 +1192,7 @@ export function TelegramRightColumn({
                       borderRadius: '6px',
                       overflow: 'hidden',
                       backgroundColor: 'var(--tg-bg-hover)',
+                      cursor: 'pointer',
                     }}
                   >
                     <img
@@ -1201,7 +1201,7 @@ export function TelegramRightColumn({
                       referrerPolicy="no-referrer"
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                     />
-                  </a>
+                  </button>
                 ))}
               </div>
             ))}
@@ -1213,10 +1213,9 @@ export function TelegramRightColumn({
               </div>
             ) : (
               fileEvents.map((ev) => (
-                <a
+                <button
+                  type="button"
                   key={ev.eventId}
-                  href={ev.attachment!.dataUrl}
-                  download={ev.attachment!.name}
                   onClick={(e) => {
                     e.preventDefault();
                     triggerMediaDownload(ev.attachment!.dataUrl, ev.attachment!.name);
@@ -1256,7 +1255,7 @@ export function TelegramRightColumn({
                     </div>
                   </div>
                   <Download size={17} style={{ color: 'var(--tg-accent)', flexShrink: 0 }} />
-                </a>
+                </button>
               ))
             ))}
 

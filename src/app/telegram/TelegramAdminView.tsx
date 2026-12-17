@@ -773,15 +773,6 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                     <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                       Storage Engines
                     </h2>
-                    <p
-                      style={{
-                        fontSize: '13px',
-                        color: 'var(--tg-text-muted)',
-                        margin: '3px 0 0',
-                      }}
-                    >
-                      Switch active relational or snapshot storage without restarting the node.
-                    </p>
                   </div>
                   <button
                     type="button"
@@ -2536,9 +2527,6 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
                   <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
                     Create Custom Role
                   </h2>
-                  <p style={{ fontSize: '13px', color: 'var(--tg-text-muted)', margin: '3px 0 0' }}>
-                    Define granular capability matrices enforced across channels and admin tools.
-                  </p>
                 </div>
 
                 <form

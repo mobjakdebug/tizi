@@ -1233,12 +1233,6 @@ button.tg-info-row:hover {
   margin: 20px 0 10px;
   letter-spacing: -0.6px;
 }
-.tg-auth-header p {
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--tg-text-muted);
-  margin: 0;
-}
 .tg-auth-form {
   display: flex;
   flex-direction: column;
@@ -1293,13 +1287,6 @@ button.tg-info-row:hover {
   width: 100%;
   min-height: 54px;
   font-size: 15px;
-}
-.tg-auth-footer {
-  margin-top: 28px;
-  color: var(--tg-text-muted);
-  text-align: center;
-  font-size: 12px;
-  line-height: 1.6;
 }
 .tg-auth-saved {
   display: flex;

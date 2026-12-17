@@ -62,6 +62,8 @@ assigned only to trusted people.
    firewall. Claim the first owner account before making registration public.
 2. Set `PUBLIC_ORIGIN` to the real external origin and trust only the exact number
    of reverse proxies you operate. Never trust arbitrary forwarded IP headers.
+   Vercel uses external HTTPS; previews also accept their own exact request host
+   when inheriting a production `PUBLIC_ORIGIN`. No wildcard origin is allowed.
 3. Add upstream rate limits. In-memory limits reset on restart and are not shared
    between serverless instances. Large JSON attachments are buffered in memory.
 4. The current browser stores bearer tokens and device private-key material in

@@ -2,6 +2,7 @@ import type http from 'http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { TiziDatabase } from './db.js';
 import { canAccessRoom, scopeWorkspacePayload } from './security.js';
+import { isAllowedBrowserOrigin } from './requestOrigin.js';
 
 export function createRealtimeServer(server: http.Server, db: TiziDatabase) {
   const wss = new WebSocketServer({
@@ -23,9 +24,13 @@ export function createRealtimeServer(server: http.Server, db: TiziDatabase) {
 
   wss.on('connection', (ws, req) => {
     const encrypted = Boolean((req.socket as { encrypted?: boolean }).encrypted);
-    const expectedOrigin =
-      process.env.PUBLIC_ORIGIN || `${encrypted ? 'https' : 'http'}://${req.headers.host}`;
-    if (req.headers.origin && req.headers.origin !== expectedOrigin) {
+    if (
+      req.headers.origin &&
+      !isAllowedBrowserOrigin(req.headers.origin, {
+        host: req.headers.host,
+        protocol: encrypted ? 'https' : 'http',
+      })
+    ) {
       ws.close(1008, 'Origin not allowed');
       return;
     }

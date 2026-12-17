@@ -11,6 +11,7 @@ import { createTiziApp } from './createApp';
 import { TiziDatabase, hashPassword, verifyPassword } from './db';
 import { createRealtimeServer } from './realtime';
 import { scopeWorkspacePayload } from './security';
+import { DEFAULT_SERVER_ROLES } from '../shared/mediaCatalog';
 
 test('password hashes use salted scrypt and still verify legacy passwords', () => {
   const password = 'a long unique test passphrase';
@@ -22,6 +23,56 @@ test('password hashes use salted scrypt and still verify legacy passwords', () =
   assert.equal(verifyPassword('incorrect', first.salt, first.hash), false);
   const legacyHash = crypto.pbkdf2Sync(password, first.salt, 31000, 32, 'sha256').toString('hex');
   assert.equal(verifyPassword(password, first.salt, legacyHash), true);
+});
+
+test('registration accepts HTTPS Vercel preview origins after TLS termination but rejects other sites', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tizi-preview-origin-'));
+  const db = new TiziDatabase(dir);
+  await db.ready();
+  const { app } = createTiziApp({ db });
+  const server = http.createServer(app);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address() as { port: number };
+  const base = `http://127.0.0.1:${address.port}`;
+  const host = 'tizi-git-feat-telegram-a-polish-mob18.vercel.app';
+  const saved = {
+    VERCEL: process.env.VERCEL,
+    VERCEL_ENV: process.env.VERCEL_ENV,
+    PUBLIC_ORIGIN: process.env.PUBLIC_ORIGIN,
+  };
+  try {
+    process.env.VERCEL = '1';
+    process.env.VERCEL_ENV = 'preview';
+    process.env.PUBLIC_ORIGIN = 'https://chat.example.com';
+    const register = (origin: string, forwardedHost = host) =>
+      fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Host: host,
+          Origin: origin,
+          'X-Forwarded-Proto': 'https',
+          'X-Forwarded-Host': forwardedHost,
+        },
+        body: JSON.stringify({ username: 'previewowner', password: 'preview-owner-passphrase' }),
+      });
+    assert.equal((await register('https://other.vercel.app')).status, 403);
+    assert.equal((await register('https://attacker.example', 'attacker.example')).status, 403);
+    assert.equal((await register(`http://${host}`)).status, 403);
+    const response = await register(`https://${host}`);
+    assert.equal(response.status, 201);
+    assert.equal((await response.json()).bootstrap.authenticated, true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
 });
 
 test('API denies anonymous mutations, cross-chat access, spoofing, and password takeover', async () => {
@@ -292,6 +343,24 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
     })!;
     assert.deepEqual(scoped.verificationLogs, []);
     assert.equal((scoped.dbStatus as { sqlitePath: string }).sqlitePath, '');
+    db.upsertRole({
+      ...DEFAULT_SERVER_ROLES[1],
+      roleId: 'role_support',
+      powerLevel: 25,
+      permissions: { ...DEFAULT_SERVER_ROLES[1].permissions, adminPanel: true },
+    });
+    db.updateUserProfile(bob.user.userId, { powerLevel: 25, roleIds: ['role_support'] });
+    assert.equal(
+      (
+        await request(
+          '/auth/reset-password',
+          { username: 'owner', newPassword: 'privilege-escalation' },
+          bob.token
+        )
+      ).status,
+      403
+    );
+    db.updateUserProfile(bob.user.userId, { powerLevel: 0, roleIds: ['role_member'] });
 
     const socket = new WebSocket(`ws://127.0.0.1:${address.port}/ws`);
     await once(socket, 'open');

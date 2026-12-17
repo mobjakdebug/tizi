@@ -1,7 +1,7 @@
 {
   "name": "tizi",
   "short_name": "tizi",
-  "description": "tizi — End-to-End Encrypted Node.js Chat Platform",
+  "description": "tizi chat",
   "dir": "auto",
   "lang": "en-US",
   "display": "standalone",

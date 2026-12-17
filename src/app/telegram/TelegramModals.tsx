@@ -725,8 +725,8 @@ export function TelegramModals() {
 
             <div className="tg-modal-body">
               <div className="tg-surface-card" role="note" style={{ fontSize: 13, lineHeight: 1.6 }}>
-                <strong>Not secure end-to-end encryption</strong>
-                <span>The server can derive current chat keys. Files, voice notes, and polls are also visible to the server. Do not use tizi for sensitive conversations.</span>
+                <strong>Not end-to-end encrypted</strong>
+                <span>The server can read messages and files. Do not use for sensitive conversations.</span>
               </div>
               {currentRoom && (
                 <div className="tg-surface-card">

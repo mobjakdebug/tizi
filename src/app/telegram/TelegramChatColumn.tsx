@@ -634,7 +634,7 @@ export function TelegramChatColumn({
             fontWeight: 600,
           }}
         >
-          Select a chat to start messaging
+          Select a chat
         </div>
       </main>
     );
@@ -1624,9 +1624,8 @@ export function TelegramChatColumn({
                               </button>
                             </div>
                           ) : (
-                            <a
-                              href={ev.attachment.dataUrl}
-                              download={ev.attachment.name}
+                            <button
+                              type="button"
                               data-testid={`tg-download-btn-${ev.eventId}`}
                               onClick={(e) => {
                                 e.preventDefault();
@@ -1642,6 +1641,9 @@ export function TelegramChatColumn({
                                 backgroundColor: 'rgba(0,0,0,0.16)',
                                 color: 'inherit',
                                 textDecoration: 'none',
+                                width: '100%',
+                                cursor: 'pointer',
+                                textAlign: 'start',
                               }}
                             >
                               <div
@@ -1676,7 +1678,7 @@ export function TelegramChatColumn({
                                 </div>
                               </div>
                               <Download size={17} style={{ flexShrink: 0, opacity: 0.85 }} />
-                            </a>
+                            </button>
                           )}
                         </div>
                       )}
@@ -1687,10 +1689,7 @@ export function TelegramChatColumn({
                           <InteractivePollCard
                             pollData={ev.pollData}
                             currentUserId={currentUser?.userId}
-                            canClose={Boolean(
-                              ev.senderId === currentUser?.userId ||
-                                (currentUser?.powerLevel || 0) >= 50
-                            )}
+                            canClose={ev.senderId === currentUser?.userId}
                             isOwn={isOwn}
                             isDarkTheme={isDarkTheme}
                             onVote={(optId) => votePoll(currentRoom.roomId, ev.eventId, optId)}

@@ -1,17 +1,60 @@
 import { test, expect } from '@playwright/test';
 
+test('manifest sends preview access cookies', async ({ page }) => {
+  await page.context().addCookies([
+    {
+      name: 'test-preview-access',
+      value: 'allowed',
+      url: 'http://127.0.0.1:3000',
+      httpOnly: true,
+      sameSite: 'Lax',
+    },
+  ]);
+  let manifestCookie = '';
+  await page.route('**/manifest.json', async (route) => {
+    const headers = await route.request().allHeaders();
+    manifestCookie = headers.cookie || '';
+    if (!manifestCookie.includes('test-preview-access=allowed')) {
+      await route.fulfill({ status: 403, body: 'Preview authentication required' });
+      return;
+    }
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    'crossorigin',
+    'use-credentials'
+  );
+  const cdp = await page.context().newCDPSession(page);
+  const manifest = await cdp.send('Page.getAppManifest');
+  expect(manifestCookie).toContain('test-preview-access=allowed');
+  expect(JSON.parse(manifest.data || '{}').name).toBe('tizi');
+  await cdp.detach();
+});
+
 test('desktop and mobile: sign in, drafts, send recovery, themes, chat info and screenshots', async ({
   page,
-  request,
 }, testInfo) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.setViewportSize({ width: 1440, height: 960 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Make yourself at home' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Create account', exact: true })).toBeVisible();
+  await expect(page.locator('.tg-auth-screen')).not.toContainText('Self-hosted');
+  await expect(page.locator('.tg-auth-screen')).not.toContainText('Forgot your password');
+  await expect(page.locator('.tg-auth-header p, .tg-auth-footer')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect(page.getByLabel('Display name (optional)', { exact: true })).not.toBeVisible();
+  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  await expect(page.getByLabel('Display name (optional)', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('sign-up.png'), fullPage: true });
   await page.getByLabel('Username', { exact: true }).fill('browserowner');
   await page.getByLabel('Password', { exact: true }).fill('browser-owner-passphrase');
+  await page.getByRole('button', { name: 'Show password', exact: true }).click();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Hide password', exact: true }).click();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
   await page.getByRole('button', { name: 'Create owner account' }).click();
   await expect(page.getByTestId('tg-app-shell')).toBeVisible();
 

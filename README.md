@@ -89,7 +89,7 @@ Use a persistent disk and an HTTPS reverse proxy.
 5. Create the owner account, review **Menu → Server Admin**, and configure
    registration restrictions before inviting people.
 
-`PUBLIC_ORIGIN` must be the exact external origin, without a trailing slash.
+`PUBLIC_ORIGIN` must be the exact external origin.
 Only configure proxy trust for infrastructure you control. HTTPS is required
 outside localhost for WebCrypto and microphone access.
 
@@ -101,7 +101,12 @@ the messaging API.
 
 [`api/index.ts`](api/index.ts) and [`vercel.json`](vercel.json) provide the API
 entry point and SPA routing. Configure a persistent PostgreSQL database through
-`DATABASE_URL`, and set `PUBLIC_ORIGIN` to your deployment’s origin.
+`DATABASE_URL`. Vercel HTTPS origins are detected automatically. `PUBLIC_ORIGIN`
+can pin the production origin; preview deployments also accept their own exact
+request host, not arbitrary `*.vercel.app` sites.
+
+Keep Vercel Deployment Protection enabled if needed. The manifest includes preview
+access cookies, so it does not redirect an authenticated browser to Vercel SSO.
 
 - WebSocket hosting is not provided by Vercel Functions; the client uses HTTP
   polling instead.

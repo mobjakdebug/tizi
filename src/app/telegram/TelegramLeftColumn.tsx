@@ -643,9 +643,6 @@ export function TelegramLeftColumn({
               <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--tg-text-primary)' }}>
                 No saved messages yet
               </div>
-              <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
-                Bookmark any message from a chat or wait for @mentions to appear here.
-              </div>
             </div>
           ) : (
             savedItems.map((item) => (
@@ -1612,11 +1609,6 @@ export function TelegramLeftColumn({
           >
             <div style={{ fontSize: '15px', fontWeight: 600, color: 'var(--tg-text-primary)' }}>
               {isSearching ? 'No chats found' : 'No chats in this folder'}
-            </div>
-            <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
-              {activeFolderId === 'dms'
-                ? 'Start a direct message with someone from Contacts.'
-                : 'Create a group or start a direct message using the compose button below.'}
             </div>
           </div>
         ) : (

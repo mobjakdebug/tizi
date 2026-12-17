@@ -23,9 +23,8 @@ class WorkspaceErrorBoundary extends React.Component<
     return this.state.failed ? (
       <main className="tg-startup-screen" role="alert">
         <h1>Something went wrong</h1>
-        <p>Your saved account is still on this device. Reload to reconnect.</p>
         <button className="tg-btn tg-btn-primary" onClick={() => window.location.reload()}>
-          Reload tizi
+          Reload
         </button>
       </main>
     ) : (
@@ -48,11 +47,7 @@ function PendingApproval() {
       <section className="tg-waiting-card">
         <Clock size={32} aria-hidden="true" style={{ color: 'var(--tg-accent)' }} />
         <h1>{rejected ? 'Your request was declined' : 'Waiting for approval'}</h1>
-        <p>
-          {rejected
-            ? 'Contact the server owner if you think this was a mistake.'
-            : 'Your account is ready. The chat will open automatically when an administrator approves your request.'}
-        </p>
+        {!rejected && <p>Chats open after approval.</p>}
         {request?.message && <blockquote>{request.message}</blockquote>}
         <form
           onSubmit={async (event) => {
@@ -153,7 +148,7 @@ function CinnyNodeWorkspace() {
     return (
       <main className="tg-startup-screen" aria-busy="true" role="status">
         <span className="tg-wordmark">tizi</span>
-        <p>Connecting to your server…</p>
+        <p>Connecting…</p>
       </main>
     );
   if (!authenticated || !currentUser) return <TelegramAuthScreen />;
