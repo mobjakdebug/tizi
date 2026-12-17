@@ -25,6 +25,8 @@ affiliation. Code provenance is recorded in `THIRD_PARTY_NOTICES.md`.
   compose controls at least 44px and avoid shrinking text to fit navigation.
 - **Trust:** show real delivery states, recoverable errors, and honest encryption
   limits. A lock icon is not evidence of a secure end-to-end protocol.
+- **Copy:** labels and short, necessary status messages only. No slogans, welcome
+  paragraphs, redundant instructions, or contact-the-owner footer.
 
 ## Interaction requirements
 

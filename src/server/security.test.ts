@@ -30,7 +30,11 @@ test('registration accepts HTTPS Vercel preview origins after TLS termination bu
   const db = new TiziDatabase(dir);
   await db.ready();
   const { app } = createTiziApp({ db });
-  const server = http.createServer(app);
+  let receivedHost: string | undefined;
+  const server = http.createServer((req, res) => {
+    receivedHost = req.headers.host;
+    app(req, res);
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address() as { port: number };
@@ -45,24 +49,47 @@ test('registration accepts HTTPS Vercel preview origins after TLS termination bu
     process.env.VERCEL = '1';
     process.env.VERCEL_ENV = 'preview';
     process.env.PUBLIC_ORIGIN = 'https://chat.example.com';
+    // Native fetch replaces Host with the URL's localhost authority. A raw
+    // request reproduces Vercel's external Host on an internal HTTP socket.
     const register = (origin: string, forwardedHost = host) =>
-      fetch(`${base}/api/auth/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Host: host,
-          Origin: origin,
-          'X-Forwarded-Proto': 'https',
-          'X-Forwarded-Host': forwardedHost,
-        },
-        body: JSON.stringify({ username: 'previewowner', password: 'preview-owner-passphrase' }),
+      new Promise<{ status: number | undefined; body: string }>((resolve, reject) => {
+        const body = JSON.stringify({
+          username: 'previewowner',
+          password: 'preview-owner-passphrase',
+        });
+        const req = http.request(
+          `${base}/api/auth/register`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': Buffer.byteLength(body),
+              Host: host,
+              Origin: origin,
+              'X-Forwarded-Proto': 'https',
+              'X-Forwarded-Host': forwardedHost,
+            },
+          },
+          (res) => {
+            let responseBody = '';
+            res.setEncoding('utf8');
+            res.on('data', (chunk: string) => {
+              responseBody += chunk;
+            });
+            res.on('error', reject);
+            res.on('end', () => resolve({ status: res.statusCode, body: responseBody }));
+          }
+        );
+        req.on('error', reject);
+        req.end(body);
       });
     assert.equal((await register('https://other.vercel.app')).status, 403);
     assert.equal((await register('https://attacker.example', 'attacker.example')).status, 403);
     assert.equal((await register(`http://${host}`)).status, 403);
     const response = await register(`https://${host}`);
+    assert.equal(receivedHost, host);
     assert.equal(response.status, 201);
-    assert.equal((await response.json()).bootstrap.authenticated, true);
+    assert.equal(JSON.parse(response.body).bootstrap.authenticated, true);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
