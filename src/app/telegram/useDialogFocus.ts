@@ -1,10 +1,20 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 /** Keep keyboard focus inside the topmost dialog and restore its trigger on close. */
 export function useDialogFocus(open: boolean) {
+  const outsideFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const rememberFocus = (event: FocusEvent) => {
+      const element = event.target;
+      if (element instanceof HTMLElement && !element.closest('[role="dialog"][aria-modal="true"]'))
+        outsideFocus.current = element;
+    };
+    document.addEventListener('focusin', rememberFocus);
+    return () => document.removeEventListener('focusin', rememberFocus);
+  }, []);
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = outsideFocus.current;
     const dialogs = Array.from(
       document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')
     );
@@ -22,6 +32,8 @@ export function useDialogFocus(open: boolean) {
     dialog.tabIndex = -1;
     const trap = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
+      const openDialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (openDialogs[openDialogs.length - 1] !== dialog) return;
       const list = controls();
       const first = list[0];
       const last = list[list.length - 1];
