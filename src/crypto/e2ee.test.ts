@@ -623,3 +623,155 @@ test('Role-based access control strictly restricts adminPanel to Server Owner / 
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+test('Post-Quantum Hybrid tizi.pq.hybrid.v2 (ML-KEM-1024 + P-384, ML-DSA-87, HKDF-SHA-512, AES-256-GCM, HMAC-SHA-512) round-trip and tamper rejection', async () => {
+  const {
+    generateDevicePqKeyBundle,
+    generateRandomRoomSecret,
+    wrapRoomKeyForRecipient,
+    unwrapRoomKeyFromSender,
+  } = await import('./e2ee');
+
+  const alice = await generateDevicePqKeyBundle('ALICE_PQ_01');
+  const bob = await generateDevicePqKeyBundle('BOB_PQ_02');
+  const eve = await generateDevicePqKeyBundle('EVE_PQ_99');
+
+  assert.ok(alice.pqKemPublicKeyB64 && alice.pqKemSecretKeyB64);
+  assert.ok(alice.pqDsaPublicKeyB64 && alice.pqDsaSecretKeyB64);
+
+  const roomSecret = generateRandomRoomSecret();
+  const envelope = await wrapRoomKeyForRecipient({
+    roomId: '!pq-vault:tizi.local',
+    sessionId: 'pq_ratchet_001',
+    ratchetIndex: 1,
+    roomKeySecret: roomSecret,
+    senderUserId: '@alice:tizi.local',
+    senderDeviceId: alice.deviceId,
+    senderPrivateKeyJwk: alice.privateKeyJwk,
+    senderPublicKeyJwk: alice.publicKeyJwk,
+    senderDsaSecretKeyB64: alice.pqDsaSecretKeyB64,
+    senderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+    recipientUserId: '@bob:tizi.local',
+    recipientDeviceId: bob.deviceId,
+    recipientPublicKeyJwk: bob.publicKeyJwk,
+    recipientPqKemPublicKeyB64: bob.pqKemPublicKeyB64,
+  });
+
+  assert.ok(envelope.pqCiphertextB64);
+  assert.ok(envelope.pqSignatureB64);
+
+  const unwrappedBob = await unwrapRoomKeyFromSender({
+    envelope,
+    recipientPrivateKeyJwk: bob.privateKeyJwk,
+    recipientPqKemSecretKeyB64: bob.pqKemSecretKeyB64,
+    expectedSenderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+  });
+  assert.equal(unwrappedBob.ok, true);
+  assert.equal(unwrappedBob.pqVerified, true);
+  assert.equal(unwrappedBob.roomKeySecret, roomSecret);
+
+  // Eve cannot unwrap even if she intercepts the envelope
+  const unwrappedEve = await unwrapRoomKeyFromSender({
+    envelope,
+    recipientPrivateKeyJwk: eve.privateKeyJwk,
+    recipientPqKemSecretKeyB64: eve.pqKemSecretKeyB64,
+    expectedSenderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+  });
+  assert.equal(unwrappedEve.ok, false);
+
+  // Forged sender DSA key fails signature verification
+  const forgedSigUnwrap = await unwrapRoomKeyFromSender({
+    envelope,
+    recipientPrivateKeyJwk: bob.privateKeyJwk,
+    recipientPqKemSecretKeyB64: bob.pqKemSecretKeyB64,
+    expectedSenderDsaPublicKeyB64: eve.pqDsaPublicKeyB64,
+  });
+  assert.equal(forgedSigUnwrap.ok, false);
+
+  // Encrypt & verify message with PQ room secret + ML-DSA-87 signature
+  const msgWire = await encryptRoomEvent({
+    plaintext: 'Post-Quantum confidential message 🔒',
+    roomId: '!pq-vault:tizi.local',
+    senderId: '@alice:tizi.local',
+    sessionId: 'pq_ratchet_001',
+    ratchetIndex: 1,
+    senderDeviceId: alice.deviceId,
+    senderKeyFingerprint: alice.fingerprint,
+    roomSecret: unwrappedBob.roomKeySecret,
+    senderDsaSecretKeyB64: alice.pqDsaSecretKeyB64,
+    senderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+  });
+  assert.equal(msgWire.algorithm, 'tizi.pq.hybrid.v2');
+  assert.ok(msgWire.msgSalt);
+  assert.ok(msgWire.pqSignatureB64);
+
+  const decOk = await decryptRoomEvent({
+    payload: msgWire,
+    roomId: '!pq-vault:tizi.local',
+    senderId: '@alice:tizi.local',
+    roomSecret: unwrappedBob.roomKeySecret,
+    expectedSenderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+  });
+  assert.equal(decOk.verified, true);
+  assert.equal(decOk.pqVerified, true);
+  assert.equal(decOk.plaintext, 'Post-Quantum confidential message 🔒');
+
+  // Wrong ML-DSA-87 public key rejects message
+  const decSpoofSender = await decryptRoomEvent({
+    payload: msgWire,
+    roomId: '!pq-vault:tizi.local',
+    senderId: '@alice:tizi.local',
+    roomSecret: unwrappedBob.roomKeySecret,
+    expectedSenderDsaPublicKeyB64: eve.pqDsaPublicKeyB64,
+  });
+  assert.equal(decSpoofSender.verified, false);
+
+  // Tampered HMAC rejects message
+  const decTamperedMac = await decryptRoomEvent({
+    payload: { ...msgWire, mac: 'AAAA' + msgWire.mac.slice(4) },
+    roomId: '!pq-vault:tizi.local',
+    senderId: '@alice:tizi.local',
+    roomSecret: unwrappedBob.roomKeySecret,
+    expectedSenderDsaPublicKeyB64: alice.pqDsaPublicKeyB64,
+  });
+  assert.equal(decTamperedMac.verified, false);
+});
+
+test('scrypt password hashing, SHA-512 session hashing at rest, and progressive brute-force login lockout', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tizi-hardened-db-'));
+  try {
+    const db = new TiziDatabase(tmpDir);
+    const { user, token } = db.registerUser({
+      username: 'hardeneduser',
+      displayName: 'Hardened User',
+      password: 'QuantumSafePassword#2026',
+    });
+
+    // Session token in memory/disk must be stored hashed (sha512:...), never raw
+    const exported = db.exportSnapshot() as {
+      users: Array<{ userId: string; passwordHash: string }>;
+      sessions: Array<{ token: string; userId: string }>;
+    };
+    const storedUser = exported.users.find((u) => u.userId === user.userId)!;
+    assert.ok(storedUser.passwordHash.startsWith('scrypt$'));
+    assert.ok(exported.sessions.every((s) => s.token.startsWith('sha512:') && s.token !== token));
+    assert.equal(db.getUserByToken(token)?.userId, user.userId);
+
+    // 5 failed attempts trigger progressive lockout
+    for (let i = 0; i < 5; i += 1) {
+      assert.throws(() => {
+        db.loginUser({ username: 'hardeneduser', password: `wrong-pass-${i}`, clientIp: '10.0.0.55' });
+      });
+    }
+    assert.throws(() => {
+      db.loginUser({
+        username: 'hardeneduser',
+        password: 'QuantumSafePassword#2026',
+        clientIp: '10.0.0.55',
+      });
+    }, /Too many failed (login|sign-in) attempts/i);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

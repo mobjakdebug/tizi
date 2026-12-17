@@ -1532,6 +1532,59 @@ export function TelegramAdminView({ onCloseAdmin }: { onCloseAdmin?: () => void 
           {/* ============================================================== */}
           {subTab === 'security' && (
             <>
+              <section className="tg-admin-section" data-testid="pq-security-posture-card">
+                <div>
+                  <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>
+                    Post-Quantum &amp; Auth Hardening
+                  </h2>
+                  <p style={{ fontSize: '13px', color: 'var(--tg-text-muted)', margin: '3px 0 0' }}>
+                    Active NIST FIPS-203/204 hybrid cryptography and server protection controls.
+                  </p>
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                    gap: '10px',
+                    paddingTop: '12px',
+                    borderTop: '1px solid var(--tg-border)',
+                  }}
+                >
+                  <div className="tg-surface-card" style={{ padding: '10px 12px', gap: 4 }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)', fontWeight: 600 }}>
+                      Key Exchange &amp; Signatures
+                    </div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>
+                      ML-KEM-1024 + P-384 · ML-DSA-87
+                    </div>
+                  </div>
+                  <div className="tg-surface-card" style={{ padding: '10px 12px', gap: 4 }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)', fontWeight: 600 }}>
+                      Wire Cipher &amp; KDF
+                    </div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>
+                      HKDF-SHA-512 · AES-256-GCM · HMAC-SHA-512
+                    </div>
+                  </div>
+                  <div className="tg-surface-card" style={{ padding: '10px 12px', gap: 4 }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)', fontWeight: 600 }}>
+                      Passwords &amp; Sessions
+                    </div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>
+                      scrypt (N=32768) · SHA-512 Token Hash
+                    </div>
+                  </div>
+                  <div className="tg-surface-card" style={{ padding: '10px 12px', gap: 4 }}>
+                    <div style={{ fontSize: '11.5px', color: 'var(--tg-text-muted)', fontWeight: 600 }}>
+                      Transport &amp; Brute-Force
+                    </div>
+                    <div style={{ fontSize: '13px', fontWeight: 700 }}>
+                      Scoped WS/REST · Exponential Lockout
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               <section className="tg-admin-section" data-testid="security-policy-card">
                 <div>
                   <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0 }}>

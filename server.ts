@@ -23,13 +23,41 @@ async function startServer() {
   await db.ready();
 
   let wssRef: WebSocketServer | null = null;
+  const socketAuth = new WeakMap<WebSocket, string | null>();
+
   function broadcast(payload: Record<string, unknown>) {
     if (!wssRef) return;
-    const raw = JSON.stringify(payload);
+    const targetUserIds = Array.isArray(payload.targetUserIds)
+      ? (payload.targetUserIds as string[])
+      : null;
+    const roomId = typeof payload.roomId === 'string' && payload.roomId ? payload.roomId : null;
+    const cleanPayload: Record<string, unknown> = { ...payload };
+    delete cleanPayload.targetUserIds;
+    const raw = JSON.stringify(cleanPayload);
+
+    const publicUsers = db.getPublicUsers();
+    const userById = new Map(publicUsers.map((u) => [u.userId, u]));
+    const roomAccessCache = new Map<string, boolean>();
+
     wssRef.clients.forEach((client) => {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(raw);
+      if (client.readyState !== WebSocket.OPEN) return;
+      const clientUserId = socketAuth.get(client);
+      if (!clientUserId) return;
+      if (targetUserIds && !targetUserIds.includes(clientUserId)) return;
+
+      const user = userById.get(clientUserId);
+      if (!user || user.banned) return;
+
+      if (roomId) {
+        let allowed = roomAccessCache.get(clientUserId);
+        if (allowed === undefined) {
+          allowed = db.getRoomsForUser(user).some((r) => r.roomId === roomId);
+          roomAccessCache.set(clientUserId, allowed);
+        }
+        if (!allowed) return;
       }
+
+      client.send(raw);
     });
   }
 
@@ -38,7 +66,20 @@ async function startServer() {
   const wss = new WebSocketServer({ server, path: '/ws' });
   wssRef = wss;
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
+    let initialUserId: string | null = null;
+    try {
+      const parsed = new URL(req.url || '/ws', 'http://localhost');
+      const token = parsed.searchParams.get('token');
+      if (token) {
+        const actor = db.getUserByToken(token);
+        if (actor && !actor.banned) {
+          initialUserId = actor.userId;
+        }
+      }
+    } catch {}
+    socketAuth.set(ws, initialUserId);
+
     const pingTimer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
         try {
@@ -54,10 +95,10 @@ async function startServer() {
     ws.send(
       JSON.stringify({
         type: 'hello',
-        serverVersion: 'tizi-node-e2ee/2.0.0',
-        cipherSuite: 'm.megolm.v1.aes-sha2 (WebCrypto AES-256-GCM)',
+        serverVersion: 'tizi-node-pq/3.0.0',
+        cipherSuite: 'ML-KEM-1024 + ECDH P-384 · ML-DSA-87 · AES-256-GCM',
         dbDriver: db.getStatus().activeDriver,
-        callsByRoom,
+        ...(initialUserId ? { callsByRoom } : {}),
         timestamp: Date.now(),
       })
     );
@@ -71,18 +112,49 @@ async function startServer() {
           }
           return;
         }
+
+        if (msg.type === 'auth') {
+          const token = typeof msg.token === 'string' ? msg.token : '';
+          const actor = token ? db.getUserByToken(token) : null;
+          if (actor && !actor.banned) {
+            socketAuth.set(ws, actor.userId);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(
+                JSON.stringify({
+                  type: 'auth_ok',
+                  userId: actor.userId,
+                  callsByRoom,
+                })
+              );
+            }
+          } else {
+            socketAuth.set(ws, null);
+          }
+          return;
+        }
+
+        const authedUserId = socketAuth.get(ws);
+        if (!authedUserId) return;
+        const actor = db.getPublicUsers().find((u) => u.userId === authedUserId);
+        if (!actor || actor.banned) return;
+
+        const targetRoomId = typeof msg.roomId === 'string' ? msg.roomId : '';
+        if (!targetRoomId || !db.getRoomsForUser(actor).some((r) => r.roomId === targetRoomId)) {
+          return;
+        }
+
         if (msg.type === 'typing') {
           broadcast({
             type: 'typing',
-            roomId: msg.roomId,
-            userId: msg.userId,
+            roomId: targetRoomId,
+            userId: authedUserId,
             isTyping: Boolean(msg.isTyping),
           });
-        } else if (msg.type === 'call_update' && msg.roomId && msg.userId) {
-          const list = callsByRoom[msg.roomId] || [];
-          const existing = list.find((p) => p.userId === msg.userId);
+        } else if (msg.type === 'call_update') {
+          const list = callsByRoom[targetRoomId] || [];
+          const existing = list.find((p) => p.userId === authedUserId);
           const nextParticipant: CallParticipantState = {
-            userId: msg.userId,
+            userId: authedUserId,
             muted: Boolean(msg.muted),
             deafened: Boolean(msg.deafened),
             cameraOn: Boolean(msg.cameraOn),
@@ -90,21 +162,21 @@ async function startServer() {
             speaking: Boolean(msg.speaking),
             joinedAt: existing?.joinedAt || Date.now(),
           };
-          callsByRoom[msg.roomId] = existing
-            ? list.map((p) => (p.userId === msg.userId ? nextParticipant : p))
+          callsByRoom[targetRoomId] = existing
+            ? list.map((p) => (p.userId === authedUserId ? nextParticipant : p))
             : [...list, nextParticipant];
           broadcast({
             type: 'call_updated',
-            roomId: msg.roomId,
-            participants: callsByRoom[msg.roomId],
+            roomId: targetRoomId,
+            participants: callsByRoom[targetRoomId],
           });
-        } else if (msg.type === 'call_leave' && msg.roomId && msg.userId) {
-          const list = callsByRoom[msg.roomId] || [];
-          callsByRoom[msg.roomId] = list.filter((p) => p.userId !== msg.userId);
+        } else if (msg.type === 'call_leave') {
+          const list = callsByRoom[targetRoomId] || [];
+          callsByRoom[targetRoomId] = list.filter((p) => p.userId !== authedUserId);
           broadcast({
             type: 'call_updated',
-            roomId: msg.roomId,
-            participants: callsByRoom[msg.roomId],
+            roomId: targetRoomId,
+            participants: callsByRoom[targetRoomId],
           });
         }
       } catch {

@@ -40,6 +40,26 @@ export function sanitizeTextInput(raw?: string, maxLen = 4000): string {
     .trim();
 }
 
+export function sanitizeSafeUrl(raw?: string): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+  if (/^(javascript|vbscript|file):/i.test(trimmed)) {
+    return undefined;
+  }
+  if (/^data:/i.test(trimmed)) {
+    if (
+      /^data:(image\/(png|jpe?g|gif|webp|avif|bmp|ico)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+);base64,/i.test(
+        trimmed
+      )
+    ) {
+      return trimmed;
+    }
+    return undefined;
+  }
+  return trimmed;
+}
+
 function extractToken(req: express.Request): string | undefined {
   const auth = req.headers.authorization;
   if (auth && auth.startsWith('Bearer ')) {
@@ -69,28 +89,61 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     return true;
   }
 
+  function isAdminActor(user: UserProfile | null): boolean {
+    return Boolean(user && (user.powerLevel >= 100 || user.roleIds?.includes('role_admin')));
+  }
+
+  function requireAuth(req: express.Request, res: express.Response): UserProfile | null {
+    const actor = db.getUserByToken(extractToken(req));
+    if (!actor) {
+      res.status(401).json({ error: 'Authentication required' });
+      return null;
+    }
+    return actor;
+  }
+
+  function requireRoomAccess(
+    actor: UserProfile,
+    roomId: string,
+    res: express.Response
+  ): ReturnType<typeof db.getRooms>[number] | null {
+    const room = db.getRooms().find((r) => r.roomId === roomId);
+    if (!room) {
+      res.status(404).json({ error: 'Room not found' });
+      return null;
+    }
+    const allowedRooms = db.getRoomsForUser(actor);
+    if (!allowedRooms.some((r) => r.roomId === roomId)) {
+      res.status(403).json({ error: `Access denied for #${room.name}.` });
+      return null;
+    }
+    return room;
+  }
+
   function buildBootstrap(token?: string): BootstrapResponse {
     const currentUser = db.getUserByToken(token);
-    const isAdmin = Boolean(
-      currentUser && (currentUser.powerLevel >= 100 || currentUser.roleIds?.includes('role_admin'))
-    );
+    const isAdmin = isAdminActor(currentUser);
     return {
       authenticated: Boolean(currentUser),
       currentUser,
-      users: db.getPublicUsers(),
+      users: currentUser ? db.getPublicUsers() : [],
       spaces: currentUser ? db.getSpacesForUser(currentUser) : [],
       rooms: currentUser ? db.getRoomsForUser(currentUser) : [],
       roles: db.getRoles(),
-      stickers: db.getStickers(),
-      gifs: db.getGifs(),
+      stickers: currentUser ? db.getStickers() : [],
+      gifs: currentUser ? db.getGifs() : [],
       eventsByRoom: currentUser ? db.getEventsByRoom(currentUser) : {},
       readWatermarks: currentUser ? db.getReadWatermarksForUser(currentUser) : {},
       typingByRoom: currentUser ? db.getTypingByRoomForUser(currentUser) : {},
-      callsByRoom: db.getCallsByRoom(),
-      verificationLogs: db.getVerificationLogs(),
+      callsByRoom: currentUser ? db.getCallsByRoom() : {},
+      verificationLogs: currentUser ? db.getVerificationLogs() : [],
       dbStatus: db.getStatus(),
       securityPolicy: db.getSecurityPolicy(isAdmin),
-      joinRequests: db.getJoinRequests(),
+      joinRequests: currentUser
+        ? isAdmin
+          ? db.getJoinRequests()
+          : db.getJoinRequests().filter((jr) => jr.userId === currentUser.userId)
+        : [],
       discoverableSpaces: currentUser ? db.getDiscoverableSpacesForUser(currentUser) : [],
       discoverableRooms: currentUser ? db.getDiscoverableRoomsForUser(currentUser) : [],
     };
@@ -102,6 +155,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Permissions-Policy', 'microphone=*, camera=*, display-capture=*');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' ws: wss: https:; font-src 'self' data: https:; object-src 'none'; base-uri 'self'"
+    );
     res.setHeader('X-XSS-Protection', '0');
     next();
   });
@@ -158,27 +217,23 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/rooms/:roomId/call', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
-    const actor = db.getUserByToken(extractToken(req));
-    const { action, userId: bodyUserId, muted, deafened, cameraOn, screenSharing, speaking } =
-      req.body as {
-        action?: 'join_or_update' | 'leave';
-        userId?: string;
-        muted?: boolean;
-        deafened?: boolean;
-        cameraOn?: boolean;
-        screenSharing?: boolean;
-        speaking?: boolean;
-      };
-    const targetUserId = actor?.userId || bodyUserId;
-    if (!targetUserId) {
-      res.status(400).json({ error: 'userId is required' });
-      return;
-    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const { action, muted, deafened, cameraOn, screenSharing, speaking } = req.body as {
+      action?: 'join_or_update' | 'leave';
+      muted?: boolean;
+      deafened?: boolean;
+      cameraOn?: boolean;
+      screenSharing?: boolean;
+      speaking?: boolean;
+    };
 
     const participants = db.updateCallParticipant({
       roomId,
-      userId: targetUserId,
+      userId: actor.userId,
       action,
       muted,
       deafened,
@@ -196,35 +251,27 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/rooms/call', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    const {
-      roomId,
-      action,
-      userId: bodyUserId,
-      muted,
-      deafened,
-      cameraOn,
-      screenSharing,
-      speaking,
-    } = req.body as {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const { roomId, action, muted, deafened, cameraOn, screenSharing, speaking } = req.body as {
       roomId?: string;
       action?: 'join_or_update' | 'leave';
-      userId?: string;
       muted?: boolean;
       deafened?: boolean;
       cameraOn?: boolean;
       screenSharing?: boolean;
       speaking?: boolean;
     };
-    const targetUserId = actor?.userId || bodyUserId;
-    if (!roomId || !targetUserId) {
-      res.status(400).json({ error: 'roomId and userId are required' });
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
     const participants = db.updateCallParticipant({
       roomId,
-      userId: targetUserId,
+      userId: actor.userId,
       action,
       muted,
       deafened,
@@ -427,6 +474,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       const { user, token } = db.loginUser({
         username: username || '',
         password: password || '',
+        clientIp,
       });
       broadcast({
         type: 'users_updated',
@@ -443,8 +491,10 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
         bootstrap: buildBootstrap(token),
       });
     } catch (err) {
-      res.status(401).json({
-        error: err instanceof Error ? err.message : 'Login failed',
+      const msg = err instanceof Error ? err.message : 'Login failed';
+      const status = /temporarily locked|too many failed/i.test(msg) ? 429 : 401;
+      res.status(status).json({
+        error: msg,
       });
     }
   });
@@ -488,24 +538,52 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/auth/reset-password', (req, res) => {
+    const clientIp = req.ip || 'local';
+    if (!checkRateLimit(`reset:${clientIp}`, 12)) {
+      res.status(429).json({ error: 'Too many password reset attempts. Please wait a moment.' });
+      return;
+    }
     const actor = db.getUserByToken(extractToken(req));
     try {
-      const { username, newPassword, registrationKey } = req.body as {
+      const { username, newPassword, currentPassword, registrationKey } = req.body as {
         username?: string;
         newPassword?: string;
+        currentPassword?: string;
         registrationKey?: string;
       };
       const pol = db.getSecurityPolicy(true);
-      if (!actor && pol.requireRegistrationKey && pol.registrationKeyValue) {
-        if (!registrationKey || registrationKey.trim() !== pol.registrationKeyValue) {
+      const isAdmin = isAdminActor(actor);
+
+      if (!actor) {
+        if (!pol.requireRegistrationKey || !pol.registrationKeyValue) {
           res.status(401).json({
-            error: 'Registration Key is required by the administrator to reset passwords.',
+            error: 'Authentication or administrator registration key is required to reset passwords.',
+          });
+          return;
+        }
+        const providedKey = (registrationKey || '').trim();
+        const expectedBuf = crypto.createHash('sha256').update(pol.registrationKeyValue.trim()).digest();
+        const providedBuf = crypto.createHash('sha256').update(providedKey).digest();
+        if (!providedKey || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
+          res.status(401).json({
+            error: 'Valid administrator Registration Key is required to reset passwords.',
+          });
+          return;
+        }
+      } else if (!isAdmin) {
+        if (!currentPassword || !db.verifyUserPassword(actor.userId, currentPassword)) {
+          res.status(403).json({
+            error: 'Current password verification is required to change your password.',
           });
           return;
         }
       }
-      const targetUsername =
-        actor && actor.powerLevel < 100 ? actor.username : username || actor?.username || '';
+
+      const targetUsername = isAdmin ? username || actor?.username || '' : actor?.username || username || '';
+      if (!targetUsername) {
+        res.status(400).json({ error: 'Username is required' });
+        return;
+      }
       const { user, token } = db.resetUserPassword({
         username: targetUsername,
         newPassword: newPassword || '',
@@ -549,7 +627,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Spaces (Servers / Groups) ---
   app.post('/api/spaces', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    if (actor.approvalStatus === 'pending' || actor.approvalStatus === 'rejected') {
+      res.status(403).json({ error: 'Account approval is required before creating a server.' });
+      return;
+    }
     const { name, topic, avatarText, avatarUrl, bannerUrl, bannerGradient } = req.body as {
       name?: string;
       topic?: string;
@@ -563,13 +646,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       return;
     }
     const { space, defaultRoom } = db.createSpace({
-      name,
-      topic,
-      avatarText,
-      avatarUrl,
-      bannerUrl,
+      name: sanitizeTextInput(name, 80),
+      topic: sanitizeTextInput(topic, 280),
+      avatarText: sanitizeTextInput(avatarText, 8),
+      avatarUrl: sanitizeSafeUrl(avatarUrl),
+      bannerUrl: sanitizeSafeUrl(bannerUrl),
       bannerGradient,
-      ownerId: actor?.userId || '',
+      ownerId: actor.userId,
     });
     broadcast({
       type: 'space_created',
@@ -583,8 +666,23 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.patch('/api/spaces/:spaceId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { spaceId } = req.params;
-    const updated = db.updateSpace(spaceId, req.body);
+    const targetSpace = db.getSpaces().find((s) => s.spaceId === spaceId);
+    if (!targetSpace) {
+      res.status(404).json({ error: 'Space not found' });
+      return;
+    }
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && targetSpace.ownerId !== actor.userId) {
+      res.status(403).json({ error: 'Insufficient permissions to modify this server' });
+      return;
+    }
+    const patch = { ...(req.body || {}) };
+    if (patch.avatarUrl !== undefined) patch.avatarUrl = sanitizeSafeUrl(patch.avatarUrl);
+    if (patch.bannerUrl !== undefined) patch.bannerUrl = sanitizeSafeUrl(patch.bannerUrl);
+    const updated = db.updateSpace(spaceId, patch);
     if (!updated) {
       res.status(404).json({ error: 'Space not found' });
       return;
@@ -594,11 +692,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.delete('/api/spaces/:spaceId', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    if (!actor) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { spaceId } = req.params;
     const targetSpace = db.getSpaces().find((s) => s.spaceId === spaceId);
     if (!targetSpace) {
@@ -647,10 +742,28 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/spaces/update', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { spaceId, ...patch } = req.body as { spaceId?: string } & Record<string, unknown>;
     if (!spaceId) {
       res.status(400).json({ error: 'spaceId is required' });
       return;
+    }
+    const targetSpace = db.getSpaces().find((s) => s.spaceId === spaceId);
+    if (!targetSpace) {
+      res.status(404).json({ error: 'Space not found' });
+      return;
+    }
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && targetSpace.ownerId !== actor.userId) {
+      res.status(403).json({ error: 'Insufficient permissions to modify this server' });
+      return;
+    }
+    if (typeof patch.avatarUrl === 'string' || patch.avatarUrl === null) {
+      patch.avatarUrl = sanitizeSafeUrl(patch.avatarUrl as string | undefined);
+    }
+    if (typeof patch.bannerUrl === 'string' || patch.bannerUrl === null) {
+      patch.bannerUrl = sanitizeSafeUrl(patch.bannerUrl as string | undefined);
     }
     const updated = db.updateSpace(spaceId, patch);
     if (!updated) {
@@ -782,11 +895,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/rooms/reorder', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    if (!actor) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
     const { spaceId, roomOrders, categoryLevels, customCategories } = req.body as {
       spaceId?: string | null;
       roomOrders?: Array<{
@@ -798,6 +909,11 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       categoryLevels?: Record<string, number>;
       customCategories?: string[];
     };
+    const sp = spaceId ? db.getSpaces().find((s) => s.spaceId === spaceId) : undefined;
+    if (!isAdminActor(actor) && !perms.manageRooms && (!sp || sp.ownerId !== actor.userId)) {
+      res.status(403).json({ error: 'Insufficient permissions to reorder channels' });
+      return;
+    }
     const result = db.reorderRoomsAndCategories({
       spaceId,
       roomOrders,
@@ -814,8 +930,22 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.patch('/api/rooms/:roomId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
-    const updated = db.updateRoom(roomId, req.body);
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    const isOnlyFavToggle =
+      Object.keys(req.body || {}).length === 1 && typeof req.body?.isFavorite === 'boolean';
+    if (!isOnlyFavToggle && !isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to update this channel' });
+      return;
+    }
+    const patch = { ...(req.body || {}) };
+    if (patch.avatarUrl !== undefined) patch.avatarUrl = sanitizeSafeUrl(patch.avatarUrl);
+    if (patch.bannerUrl !== undefined) patch.bannerUrl = sanitizeSafeUrl(patch.bannerUrl);
+    const updated = db.updateRoom(roomId, patch);
     if (!updated) {
       res.status(404).json({ error: 'Room not found' });
       return;
@@ -825,7 +955,16 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.delete('/api/rooms/:roomId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to delete this channel' });
+      return;
+    }
     const ok = db.deleteRoom(roomId);
     if (!ok) {
       res.status(400).json({ error: 'Cannot delete the last remaining room' });
@@ -841,10 +980,27 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/rooms/update', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, ...patch } = req.body as { roomId?: string } & Record<string, unknown>;
     if (!roomId) {
       res.status(400).json({ error: 'roomId is required' });
       return;
+    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    const isOnlyFavToggle =
+      Object.keys(patch).length === 1 && typeof patch.isFavorite === 'boolean';
+    if (!isOnlyFavToggle && !isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to update this channel' });
+      return;
+    }
+    if (typeof patch.avatarUrl === 'string' || patch.avatarUrl === null) {
+      patch.avatarUrl = sanitizeSafeUrl(patch.avatarUrl as string | undefined);
+    }
+    if (typeof patch.bannerUrl === 'string' || patch.bannerUrl === null) {
+      patch.bannerUrl = sanitizeSafeUrl(patch.bannerUrl as string | undefined);
     }
     const updated = db.updateRoom(roomId, patch);
     if (!updated) {
@@ -856,9 +1012,18 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/rooms/delete', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.body as { roomId?: string };
     if (!roomId) {
       res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to delete this channel' });
       return;
     }
     const ok = db.deleteRoom(roomId);
@@ -877,16 +1042,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Timeline Events (Encrypted Messages, Stickers, GIFs, Files) ---
   app.post('/api/rooms/:roomId/events', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
-    const room = db.getRooms().find((r) => r.roomId === roomId);
-    if (!room) {
-      res.status(404).json({ error: 'Room not found' });
-      return;
-    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
-    const actor = db.getUserByToken(extractToken(req));
     const {
-      senderId,
       msgtype = 'm.text',
       encryptedPayload,
       plaintextFallback,
@@ -897,7 +1059,6 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       stickerData,
       gifData,
     } = req.body as {
-      senderId?: string;
       msgtype?: TimelineEvent['msgtype'];
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
@@ -910,94 +1071,97 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     };
 
     if (!encryptedPayload || !encryptedPayload.ciphertext || !encryptedPayload.iv) {
-      res.status(400).json({ error: 'Encrypted Megolm payload (ciphertext + iv) is required' });
+      res.status(400).json({ error: 'Encrypted payload (ciphertext + iv) is required' });
       return;
     }
 
-    const resolvedSenderId =
-      actor?.userId || senderId || db.getPublicUsers()[0]?.userId || '@user:tizi.local';
-    const senderUser = db.getPublicUsers().find((u) => u.userId === resolvedSenderId);
-
-    if (senderUser) {
-      if (senderUser.banned) {
-        res.status(403).json({ error: 'This account has been banned from the server.' });
-        return;
-      }
-      const isRoomAdmin = senderUser.powerLevel >= 100 || senderUser.roleIds?.includes('role_admin');
-      const parentSpace = room.spaceId
-        ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
-        : undefined;
-      if (
-        !isRoomAdmin &&
-        (room.bannedUserIds?.includes(senderUser.userId) ||
-          parentSpace?.bannedUserIds?.includes(senderUser.userId))
-      ) {
-        res.status(403).json({ error: `You are banned from #${room.name}.` });
-        return;
-      }
-      if (!isRoomAdmin && !room.memberIds.includes(senderUser.userId)) {
-        res.status(403).json({ error: `You are no longer a member of #${room.name}.` });
-        return;
-      }
-      const perms = computeEffectivePermissions(
-        senderUser.powerLevel,
-        senderUser.roleIds || [],
-        db.getRoles()
-      );
-      if (!perms.sendMessages) {
-        res.status(403).json({ error: 'Your role does not permit sending messages.' });
-        return;
-      }
-      if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
-        res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
-        return;
-      }
-      if (
-        (msgtype === 'm.file' ||
-          msgtype === 'm.image' ||
-          msgtype === 'm.audio' ||
-          msgtype === 'm.video' ||
-          attachment) &&
-        !perms.attachFiles
-      ) {
-        res.status(403).json({ error: 'Your role does not permit uploading files or voice recordings.' });
-        return;
-      }
-      if (
-        typeof room.minSendPowerLevel === 'number' &&
-        senderUser.powerLevel < room.minSendPowerLevel
-      ) {
-        res.status(403).json({
-          error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
-        });
-        return;
-      }
-      if (
-        typeof room.slowmodeSeconds === 'number' &&
-        room.slowmodeSeconds > 0 &&
-        senderUser.powerLevel < 50
-      ) {
-        const roomEvents = db.getEventsByRoom()[roomId] || [];
-        const lastByUser = [...roomEvents]
-          .reverse()
-          .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
-        if (lastByUser) {
-          const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
-          if (elapsedSec < room.slowmodeSeconds) {
-            const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
-            res.status(429).json({
-              error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
-            });
-            return;
-          }
+    const senderUser = db.getPublicUsers().find((u) => u.userId === actor.userId);
+    if (!senderUser || senderUser.banned) {
+      res.status(403).json({ error: 'This account has been banned from the server.' });
+      return;
+    }
+    const isRoomAdmin = isAdminActor(senderUser);
+    const parentSpace = room.spaceId
+      ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
+      : undefined;
+    if (
+      !isRoomAdmin &&
+      (room.bannedUserIds?.includes(senderUser.userId) ||
+        parentSpace?.bannedUserIds?.includes(senderUser.userId))
+    ) {
+      res.status(403).json({ error: `You are banned from #${room.name}.` });
+      return;
+    }
+    if (!isRoomAdmin && !room.memberIds.includes(senderUser.userId)) {
+      res.status(403).json({ error: `You are no longer a member of #${room.name}.` });
+      return;
+    }
+    const perms = computeEffectivePermissions(
+      senderUser.powerLevel,
+      senderUser.roleIds || [],
+      db.getRoles()
+    );
+    if (!perms.sendMessages) {
+      res.status(403).json({ error: 'Your role does not permit sending messages.' });
+      return;
+    }
+    if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
+      res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
+      return;
+    }
+    if (
+      (msgtype === 'm.file' ||
+        msgtype === 'm.image' ||
+        msgtype === 'm.audio' ||
+        msgtype === 'm.video' ||
+        attachment) &&
+      !perms.attachFiles
+    ) {
+      res.status(403).json({ error: 'Your role does not permit uploading files or voice recordings.' });
+      return;
+    }
+    if (
+      typeof room.minSendPowerLevel === 'number' &&
+      senderUser.powerLevel < room.minSendPowerLevel &&
+      !perms.manageRooms
+    ) {
+      res.status(403).json({
+        error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
+      });
+      return;
+    }
+    if (
+      typeof room.slowmodeSeconds === 'number' &&
+      room.slowmodeSeconds > 0 &&
+      senderUser.powerLevel < 50
+    ) {
+      const roomEvents = db.getEventsByRoom()[roomId] || [];
+      const lastByUser = [...roomEvents]
+        .reverse()
+        .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
+      if (lastByUser) {
+        const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
+        if (elapsedSec < room.slowmodeSeconds) {
+          const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
+          res.status(429).json({
+            error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
+          });
+          return;
         }
       }
     }
 
+    const safeAttachment = attachment
+      ? {
+          ...attachment,
+          dataUrl: sanitizeSafeUrl(attachment.dataUrl) || '',
+        }
+      : undefined;
+
     const newEvent: TimelineEvent = {
-      eventId: `$ev_${crypto.randomBytes(6).toString('hex')}`,
+      eventId: `$ev_${crypto.randomBytes(8).toString('hex')}`,
       roomId,
-      senderId: resolvedSenderId,
+      senderId: actor.userId,
       timestamp: Date.now(),
       type: 'm.room.encrypted',
       msgtype,
@@ -1008,116 +1172,129 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       pollData,
       bookmarkedBy: [],
       reactions: {},
-      attachment,
+      attachment: safeAttachment,
       stickerData,
       gifData,
     };
 
     db.addEvent(newEvent);
-    broadcast({ type: 'event_created', event: newEvent, dbStatus: db.getStatus() });
+    broadcast({ type: 'event_created', roomId, event: newEvent, dbStatus: db.getStatus() });
     res.status(201).json(newEvent);
   });
 
   app.patch('/api/rooms/:roomId/events/:eventId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, eventId } = req.params;
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     const target = db.findEvent(roomId, eventId);
     if (!target) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
     const {
       encryptedPayload,
       plaintextFallback,
       reactionKey,
-      reactionUserId,
       pollOptionId,
-      pollVoterId,
       closePoll,
+      bookmark,
       bookmarkUserId,
     } = req.body as {
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
       reactionKey?: string;
-      reactionUserId?: string;
       pollOptionId?: string;
-      pollVoterId?: string;
       closePoll?: boolean;
+      bookmark?: boolean;
       bookmarkUserId?: string;
     };
 
     if (encryptedPayload && encryptedPayload.ciphertext) {
+      if (target.senderId !== actor.userId && !isAdminActor(actor)) {
+        res.status(403).json({ error: 'Cannot edit another member message' });
+        return;
+      }
       target.encryptedPayload = encryptedPayload;
       if (typeof plaintextFallback === 'string') {
         target.plaintextFallback = plaintextFallback;
+      } else {
+        target.plaintextFallback = undefined;
       }
       target.editedAt = Date.now();
     }
 
-    if (reactionKey && reactionUserId) {
+    if (reactionKey) {
       const current = target.reactions[reactionKey] || [];
-      if (current.includes(reactionUserId)) {
-        target.reactions[reactionKey] = current.filter((u) => u !== reactionUserId);
+      if (current.includes(actor.userId)) {
+        target.reactions[reactionKey] = current.filter((u) => u !== actor.userId);
         if (target.reactions[reactionKey].length === 0) {
           delete target.reactions[reactionKey];
         }
       } else {
-        target.reactions[reactionKey] = [...current, reactionUserId];
+        target.reactions[reactionKey] = [...current, actor.userId];
       }
     }
 
     if (pollOptionId && target.pollData && !target.pollData.closed) {
-      const voter = pollVoterId || actor?.userId;
-      if (voter) {
-        const allowMultiple = Boolean(target.pollData.allowMultiple);
-        target.pollData.options = target.pollData.options.map((opt) => {
-          const hasVoted = opt.voterIds.includes(voter);
-          if (opt.id === pollOptionId) {
-            return {
-              ...opt,
-              voterIds: hasVoted
-                ? opt.voterIds.filter((id) => id !== voter)
-                : [...opt.voterIds, voter],
-            };
-          }
-          if (!allowMultiple && hasVoted) {
-            return {
-              ...opt,
-              voterIds: opt.voterIds.filter((id) => id !== voter),
-            };
-          }
-          return opt;
-        });
-      }
+      const voter = actor.userId;
+      const allowMultiple = Boolean(target.pollData.allowMultiple);
+      target.pollData.options = target.pollData.options.map((opt) => {
+        const hasVoted = opt.voterIds.includes(voter);
+        if (opt.id === pollOptionId) {
+          return {
+            ...opt,
+            voterIds: hasVoted
+              ? opt.voterIds.filter((id) => id !== voter)
+              : [...opt.voterIds, voter],
+          };
+        }
+        if (!allowMultiple && hasVoted) {
+          return {
+            ...opt,
+            voterIds: opt.voterIds.filter((id) => id !== voter),
+          };
+        }
+        return opt;
+      });
     }
 
     if (typeof closePoll === 'boolean' && target.pollData) {
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (target.senderId !== actor.userId && !isAdminActor(actor) && !perms.manageRooms) {
+        res.status(403).json({ error: 'Insufficient permissions to close this poll' });
+        return;
+      }
       target.pollData.closed = closePoll;
     }
 
-    if (bookmarkUserId) {
+    if (bookmark || bookmarkUserId) {
       const list = target.bookmarkedBy || [];
-      target.bookmarkedBy = list.includes(bookmarkUserId)
-        ? list.filter((u) => u !== bookmarkUserId)
-        : [...list, bookmarkUserId];
+      target.bookmarkedBy = list.includes(actor.userId)
+        ? list.filter((u) => u !== actor.userId)
+        : [...list, actor.userId];
     }
 
     db.saveEvents(target);
-    broadcast({ type: 'event_updated', event: target });
+    broadcast({ type: 'event_updated', roomId, event: target });
     res.json(target);
   });
 
   app.delete('/api/rooms/:roomId/events/:eventId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, eventId } = req.params;
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     const target = db.findEvent(roomId, eventId);
     if (!target) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
-    if (actor && target.senderId !== actor.userId) {
+    if (target.senderId !== actor.userId && !isAdminActor(actor)) {
       const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
       if (!perms.deleteOthersMessages) {
         res.status(403).json({ error: 'Your role does not permit deleting messages from other members.' });
@@ -1132,26 +1309,27 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     target.gifData = undefined;
     db.saveEvents(target);
 
-    broadcast({ type: 'event_updated', event: target });
+    broadcast({ type: 'event_updated', roomId, event: target });
     res.json(target);
   });
 
   app.post('/api/rooms/:roomId/pin', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
     const { eventId } = req.body as { eventId?: string };
-    const room = db.getRooms().find((r) => r.roomId === roomId);
+    const room = requireRoomAccess(actor, roomId, res);
     if (!room || !eventId) {
-      res.status(404).json({ error: 'Room or eventId not found' });
+      if (!eventId && room) {
+        res.status(404).json({ error: 'Room or eventId not found' });
+      }
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
-    if (actor) {
-      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
-      if (!perms.pinMessages) {
-        res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
-        return;
-      }
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!perms.pinMessages && !isAdminActor(actor) && !room.isDirect) {
+      res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
+      return;
     }
 
     const pinned = room.pinnedEventIds.includes(eventId)
@@ -1159,66 +1337,73 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       : [...room.pinnedEventIds, eventId];
 
     const updated = db.updateRoom(roomId, { pinnedEventIds: pinned });
-    broadcast({ type: 'room_updated', room: updated });
+    broadcast({ type: 'room_updated', roomId, room: updated });
     res.json(updated);
   });
 
   app.post('/api/rooms/:roomId/ratchet', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
-    const room = db.getRooms().find((r) => r.roomId === roomId);
-    if (!room) {
-      res.status(404).json({ error: 'Room not found' });
-      return;
-    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
-    const actor = db.getUserByToken(extractToken(req));
     const nextGen = room.ratchetGeneration + 1;
-    const nextSessionId = `megolm_${crypto.randomBytes(6).toString('hex')}`;
+    const nextSessionId = `pq_ratchet_${crypto.randomBytes(8).toString('hex')}`;
     const updated = db.updateRoom(roomId, {
       ratchetGeneration: nextGen,
       sessionId: nextSessionId,
     });
 
     const logEntry = db.addAuditLog({
-      actorUserId: actor?.userId || '@admin:tizi.local',
+      actorUserId: actor.userId,
       peerUserId: roomId,
       peerDeviceId: nextSessionId,
       method: 'megolm-ratchet',
       status: 'rotated',
-      details: `Rotated Megolm session key for #${room.name} to generation #${nextGen}`,
+      details: `Rotated ML-KEM-1024 session key for #${room.name} to generation #${nextGen}`,
     });
 
-    broadcast({ type: 'room_updated', room: updated, verificationLog: logEntry });
+    broadcast({ type: 'room_updated', roomId, room: updated, verificationLog: logEntry });
     res.json({ room: updated, verificationLog: logEntry });
   });
 
   app.patch('/api/rooms/:roomId/topic', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to update topic' });
+      return;
+    }
     const { topic, name } = req.body as { topic?: string; name?: string };
-    const updated = db.updateRoom(roomId, { topic, name });
+    const updated = db.updateRoom(roomId, {
+      topic: topic !== undefined ? sanitizeTextInput(topic, 280) : undefined,
+      name: name !== undefined ? sanitizeTextInput(name, 80) : undefined,
+    });
     if (!updated) {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
-    broadcast({ type: 'room_updated', room: updated });
+    broadcast({ type: 'room_updated', roomId, room: updated });
     res.json(updated);
   });
 
   app.post('/api/rooms/:roomId/join', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.params;
-    const actor = db.getUserByToken(extractToken(req));
     const { userId, message } = req.body as { userId?: string; message?: string };
     const room = db.getRooms().find((r) => r.roomId === roomId);
     if (!room) {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
-    const uid = userId || actor?.userId;
-    if (!uid) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-    const isAdmin = Boolean(actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin')));
+    const isAdmin = isAdminActor(actor);
+    const uid = isAdmin && userId ? userId : actor.userId;
     const parentSpace = room.spaceId
       ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
       : undefined;
@@ -1231,12 +1416,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     }
     const pol = db.getSecurityPolicy(false);
 
-    if (!isAdmin && uid === actor?.userId && (pol.requireJoinApproval || room.joinRule !== 'public')) {
+    if (!isAdmin && uid === actor.userId && (pol.requireJoinApproval || room.joinRule !== 'public')) {
       const joinReq = db.createJoinRequest({
         userId: uid,
         targetType: 'room',
         targetId: roomId,
-        message: message || `Requesting access to #${room.name}`,
+        message: sanitizeTextInput(message, 280) || `Requesting access to #${room.name}`,
       });
       broadcast({
         type: 'join_requests_updated',
@@ -1271,9 +1456,10 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Flat POST Endpoints for Events & Room Actions (Safe for Preview Proxy / Serverless) ---
   app.post('/api/events/send', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const {
       roomId,
-      senderId,
       msgtype = 'm.text',
       encryptedPayload,
       plaintextFallback,
@@ -1285,7 +1471,6 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       gifData,
     } = req.body as {
       roomId?: string;
-      senderId?: string;
       msgtype?: TimelineEvent['msgtype'];
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
@@ -1297,89 +1482,92 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       gifData?: GifItem;
     };
 
-    const room = db.getRooms().find((r) => r.roomId === roomId);
-    if (!room || !roomId) {
-      res.status(404).json({ error: 'Room not found' });
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+
     if (!encryptedPayload || !encryptedPayload.ciphertext || !encryptedPayload.iv) {
-      res.status(400).json({ error: 'Encrypted Megolm payload (ciphertext + iv) is required' });
+      res.status(400).json({ error: 'Encrypted payload (ciphertext + iv) is required' });
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
-    const resolvedSenderId =
-      actor?.userId || senderId || db.getPublicUsers()[0]?.userId || '@user:tizi.local';
-    const senderUser = db.getPublicUsers().find((u) => u.userId === resolvedSenderId);
-
-    if (senderUser) {
-      if (senderUser.banned) {
-        res.status(403).json({ error: 'This account has been banned from the server.' });
-        return;
-      }
-      const perms = computeEffectivePermissions(
-        senderUser.powerLevel,
-        senderUser.roleIds || [],
-        db.getRoles()
-      );
-      if (!perms.sendMessages) {
-        res.status(403).json({ error: 'Your role does not permit sending messages.' });
-        return;
-      }
-      if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
-        res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
-        return;
-      }
-      if (
-        (msgtype === 'm.file' ||
-          msgtype === 'm.image' ||
-          msgtype === 'm.audio' ||
-          msgtype === 'm.video' ||
-          attachment) &&
-        !perms.attachFiles
-      ) {
-        res
-          .status(403)
-          .json({ error: 'Your role does not permit uploading files or voice recordings.' });
-        return;
-      }
-      if (
-        typeof room.minSendPowerLevel === 'number' &&
-        room.minSendPowerLevel > 0 &&
-        senderUser.powerLevel < room.minSendPowerLevel &&
-        !perms.manageRooms
-      ) {
-        res.status(403).json({
-          error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
-        });
-        return;
-      }
-      if (
-        typeof room.slowmodeSeconds === 'number' &&
-        room.slowmodeSeconds > 0 &&
-        senderUser.powerLevel < 50
-      ) {
-        const roomEvents = db.getEventsByRoom()[roomId] || [];
-        const lastByUser = [...roomEvents]
-          .reverse()
-          .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
-        if (lastByUser) {
-          const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
-          if (elapsedSec < room.slowmodeSeconds) {
-            const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
-            res.status(429).json({
-              error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
-            });
-            return;
-          }
+    const senderUser = db.getPublicUsers().find((u) => u.userId === actor.userId);
+    if (!senderUser || senderUser.banned) {
+      res.status(403).json({ error: 'This account has been banned from the server.' });
+      return;
+    }
+    const perms = computeEffectivePermissions(
+      senderUser.powerLevel,
+      senderUser.roleIds || [],
+      db.getRoles()
+    );
+    if (!perms.sendMessages) {
+      res.status(403).json({ error: 'Your role does not permit sending messages.' });
+      return;
+    }
+    if ((msgtype === 'm.sticker' || msgtype === 'm.gif') && !perms.sendStickersGifs) {
+      res.status(403).json({ error: 'Your role does not permit sending stickers or GIFs.' });
+      return;
+    }
+    if (
+      (msgtype === 'm.file' ||
+        msgtype === 'm.image' ||
+        msgtype === 'm.audio' ||
+        msgtype === 'm.video' ||
+        attachment) &&
+      !perms.attachFiles
+    ) {
+      res
+        .status(403)
+        .json({ error: 'Your role does not permit uploading files or voice recordings.' });
+      return;
+    }
+    if (
+      typeof room.minSendPowerLevel === 'number' &&
+      room.minSendPowerLevel > 0 &&
+      senderUser.powerLevel < room.minSendPowerLevel &&
+      !perms.manageRooms
+    ) {
+      res.status(403).json({
+        error: `Requires power level ${room.minSendPowerLevel}+ to post in #${room.name}.`,
+      });
+      return;
+    }
+    if (
+      typeof room.slowmodeSeconds === 'number' &&
+      room.slowmodeSeconds > 0 &&
+      senderUser.powerLevel < 50
+    ) {
+      const roomEvents = db.getEventsByRoom()[roomId] || [];
+      const lastByUser = [...roomEvents]
+        .reverse()
+        .find((ev) => ev.senderId === senderUser.userId && !ev.redacted);
+      if (lastByUser) {
+        const elapsedSec = (Date.now() - lastByUser.timestamp) / 1000;
+        if (elapsedSec < room.slowmodeSeconds) {
+          const waitSec = Math.ceil(room.slowmodeSeconds - elapsedSec);
+          res.status(429).json({
+            error: `Slowmode active in #${room.name}: please wait ${waitSec}s before sending another message.`,
+          });
+          return;
         }
       }
     }
 
+    const safeAttachment = attachment
+      ? {
+          ...attachment,
+          dataUrl: sanitizeSafeUrl(attachment.dataUrl) || '',
+        }
+      : undefined;
+
     const newEvent: TimelineEvent = {
-      eventId: `$ev_${crypto.randomBytes(6).toString('hex')}`,
+      eventId: `$ev_${crypto.randomBytes(8).toString('hex')}`,
       roomId,
-      senderId: resolvedSenderId,
+      senderId: actor.userId,
       timestamp: Date.now(),
       type: 'm.room.encrypted',
       msgtype,
@@ -1390,27 +1578,28 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       pollData,
       bookmarkedBy: [],
       reactions: {},
-      attachment,
+      attachment: safeAttachment,
       stickerData,
       gifData,
     };
 
     db.addEvent(newEvent);
-    broadcast({ type: 'event_created', event: newEvent, dbStatus: db.getStatus() });
+    broadcast({ type: 'event_created', roomId, event: newEvent, dbStatus: db.getStatus() });
     res.status(201).json(newEvent);
   });
 
   app.post('/api/events/update', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const {
       roomId,
       eventId,
       encryptedPayload,
       plaintextFallback,
       reactionKey,
-      reactionUserId,
       pollOptionId,
-      pollVoterId,
       closePoll,
+      bookmark,
       bookmarkUserId,
     } = req.body as {
       roomId?: string;
@@ -1418,10 +1607,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
       reactionKey?: string;
-      reactionUserId?: string;
       pollOptionId?: string;
-      pollVoterId?: string;
       closePoll?: boolean;
+      bookmark?: boolean;
       bookmarkUserId?: string;
     };
 
@@ -1429,89 +1617,101 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(400).json({ error: 'roomId and eventId are required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     const target = db.findEvent(roomId, eventId);
     if (!target) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
-
     if (encryptedPayload && encryptedPayload.ciphertext) {
+      if (target.senderId !== actor.userId && !isAdminActor(actor)) {
+        res.status(403).json({ error: 'Cannot edit another member message' });
+        return;
+      }
       target.encryptedPayload = encryptedPayload;
       if (typeof plaintextFallback === 'string') {
         target.plaintextFallback = plaintextFallback;
+      } else {
+        target.plaintextFallback = undefined;
       }
       target.editedAt = Date.now();
     }
 
-    if (reactionKey && reactionUserId) {
+    if (reactionKey) {
       const current = target.reactions[reactionKey] || [];
-      if (current.includes(reactionUserId)) {
-        target.reactions[reactionKey] = current.filter((u) => u !== reactionUserId);
+      if (current.includes(actor.userId)) {
+        target.reactions[reactionKey] = current.filter((u) => u !== actor.userId);
         if (target.reactions[reactionKey].length === 0) {
           delete target.reactions[reactionKey];
         }
       } else {
-        target.reactions[reactionKey] = [...current, reactionUserId];
+        target.reactions[reactionKey] = [...current, actor.userId];
       }
     }
 
     if (pollOptionId && target.pollData && !target.pollData.closed) {
-      const voter = pollVoterId || actor?.userId;
-      if (voter) {
-        const allowMultiple = Boolean(target.pollData.allowMultiple);
-        target.pollData.options = target.pollData.options.map((opt) => {
-          const hasVoted = opt.voterIds.includes(voter);
-          if (opt.id === pollOptionId) {
-            return {
-              ...opt,
-              voterIds: hasVoted
-                ? opt.voterIds.filter((id) => id !== voter)
-                : [...opt.voterIds, voter],
-            };
-          }
-          if (!allowMultiple && hasVoted) {
-            return {
-              ...opt,
-              voterIds: opt.voterIds.filter((id) => id !== voter),
-            };
-          }
-          return opt;
-        });
-      }
+      const voter = actor.userId;
+      const allowMultiple = Boolean(target.pollData.allowMultiple);
+      target.pollData.options = target.pollData.options.map((opt) => {
+        const hasVoted = opt.voterIds.includes(voter);
+        if (opt.id === pollOptionId) {
+          return {
+            ...opt,
+            voterIds: hasVoted
+              ? opt.voterIds.filter((id) => id !== voter)
+              : [...opt.voterIds, voter],
+          };
+        }
+        if (!allowMultiple && hasVoted) {
+          return {
+            ...opt,
+            voterIds: opt.voterIds.filter((id) => id !== voter),
+          };
+        }
+        return opt;
+      });
     }
 
     if (typeof closePoll === 'boolean' && target.pollData) {
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (target.senderId !== actor.userId && !isAdminActor(actor) && !perms.manageRooms) {
+        res.status(403).json({ error: 'Insufficient permissions to close this poll' });
+        return;
+      }
       target.pollData.closed = closePoll;
     }
 
-    if (bookmarkUserId) {
+    if (bookmark || bookmarkUserId) {
       const list = target.bookmarkedBy || [];
-      target.bookmarkedBy = list.includes(bookmarkUserId)
-        ? list.filter((u) => u !== bookmarkUserId)
-        : [...list, bookmarkUserId];
+      target.bookmarkedBy = list.includes(actor.userId)
+        ? list.filter((u) => u !== actor.userId)
+        : [...list, actor.userId];
     }
 
     db.saveEvents(target);
-    broadcast({ type: 'event_updated', event: target });
+    broadcast({ type: 'event_updated', roomId, event: target });
     res.json(target);
   });
 
   app.post('/api/events/delete', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, eventId } = req.body as { roomId?: string; eventId?: string };
     if (!roomId || !eventId) {
       res.status(400).json({ error: 'roomId and eventId are required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     const target = db.findEvent(roomId, eventId);
     if (!target) {
       res.status(404).json({ error: 'Event not found' });
       return;
     }
 
-    const actor = db.getUserByToken(extractToken(req));
-    if (actor && target.senderId !== actor.userId) {
+    if (target.senderId !== actor.userId && !isAdminActor(actor)) {
       const perms = computeEffectivePermissions(
         actor.powerLevel,
         actor.roleIds || [],
@@ -1532,29 +1732,29 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     target.gifData = undefined;
     db.saveEvents(target);
 
-    broadcast({ type: 'event_updated', event: target });
+    broadcast({ type: 'event_updated', roomId, event: target });
     res.json(target);
   });
 
   app.post('/api/rooms/pin', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, eventId } = req.body as { roomId?: string; eventId?: string };
-    const room = db.getRooms().find((r) => r.roomId === roomId);
-    if (!room || !roomId || !eventId) {
-      res.status(404).json({ error: 'Room or eventId not found' });
+    if (!roomId || !eventId) {
+      res.status(400).json({ error: 'roomId and eventId are required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
-    const actor = db.getUserByToken(extractToken(req));
-    if (actor) {
-      const perms = computeEffectivePermissions(
-        actor.powerLevel,
-        actor.roleIds || [],
-        db.getRoles()
-      );
-      if (!perms.pinMessages) {
-        res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
-        return;
-      }
+    const perms = computeEffectivePermissions(
+      actor.powerLevel,
+      actor.roleIds || [],
+      db.getRoles()
+    );
+    if (!perms.pinMessages && !isAdminActor(actor) && !room.isDirect) {
+      res.status(403).json({ error: 'Your role does not permit pinning or unpinning messages.' });
+      return;
     }
 
     const pinned = room.pinnedEventIds.includes(eventId)
@@ -1562,40 +1762,44 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       : [...room.pinnedEventIds, eventId];
 
     const updated = db.updateRoom(roomId, { pinnedEventIds: pinned });
-    broadcast({ type: 'room_updated', room: updated });
+    broadcast({ type: 'room_updated', roomId, room: updated });
     res.json(updated);
   });
 
   app.post('/api/rooms/ratchet', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId } = req.body as { roomId?: string };
-    const room = db.getRooms().find((r) => r.roomId === roomId);
-    if (!room || !roomId) {
-      res.status(404).json({ error: 'Room not found' });
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
-    const actor = db.getUserByToken(extractToken(req));
     const nextGen = room.ratchetGeneration + 1;
-    const nextSessionId = `megolm_${crypto.randomBytes(6).toString('hex')}`;
+    const nextSessionId = `pq_ratchet_${crypto.randomBytes(8).toString('hex')}`;
     const updated = db.updateRoom(roomId, {
       ratchetGeneration: nextGen,
       sessionId: nextSessionId,
     });
 
     const logEntry = db.addAuditLog({
-      actorUserId: actor?.userId || '@admin:tizi.local',
+      actorUserId: actor.userId,
       peerUserId: roomId,
       peerDeviceId: nextSessionId,
       method: 'megolm-ratchet',
       status: 'rotated',
-      details: `Rotated Megolm session key for #${room.name} to generation #${nextGen}`,
+      details: `Rotated ML-KEM-1024 session key for #${room.name} to generation #${nextGen}`,
     });
 
-    broadcast({ type: 'room_updated', room: updated, verificationLog: logEntry });
+    broadcast({ type: 'room_updated', roomId, room: updated, verificationLog: logEntry });
     res.json({ room: updated, verificationLog: logEntry });
   });
 
   app.post('/api/rooms/topic', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, topic, name } = req.body as {
       roomId?: string;
       topic?: string;
@@ -1605,17 +1809,28 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(400).json({ error: 'roomId is required' });
       return;
     }
-    const updated = db.updateRoom(roomId, { topic, name });
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (!isAdminActor(actor) && !perms.manageRooms && !room.isDirect) {
+      res.status(403).json({ error: 'Insufficient permissions to update topic' });
+      return;
+    }
+    const updated = db.updateRoom(roomId, {
+      topic: topic !== undefined ? sanitizeTextInput(topic, 280) : undefined,
+      name: name !== undefined ? sanitizeTextInput(name, 80) : undefined,
+    });
     if (!updated) {
       res.status(404).json({ error: 'Room not found' });
       return;
     }
-    broadcast({ type: 'room_updated', room: updated });
+    broadcast({ type: 'room_updated', roomId, room: updated });
     res.json(updated);
   });
 
   app.post('/api/rooms/join', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, userId, message } = req.body as {
       roomId?: string;
       userId?: string;
@@ -1626,14 +1841,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(404).json({ error: 'Room not found' });
       return;
     }
-    const uid = userId || actor?.userId;
-    if (!uid) {
-      res.status(401).json({ error: 'Authentication required' });
-      return;
-    }
-    const isAdmin = Boolean(
-      actor && (actor.powerLevel >= 50 || actor.roleIds?.includes('role_admin'))
-    );
+    const isAdmin = isAdminActor(actor);
+    const uid = isAdmin && userId ? userId : actor.userId;
     const parentSpace = room.spaceId
       ? db.getSpaces().find((s) => s.spaceId === room.spaceId)
       : undefined;
@@ -1648,14 +1857,14 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     if (
       !isAdmin &&
-      uid === actor?.userId &&
+      uid === actor.userId &&
       (pol.requireJoinApproval || room.joinRule !== 'public')
     ) {
       const joinReq = db.createJoinRequest({
         userId: uid,
         targetType: 'room',
         targetId: roomId,
-        message: message || `Requesting access to #${room.name}`,
+        message: sanitizeTextInput(message, 280) || `Requesting access to #${room.name}`,
       });
       broadcast({
         type: 'join_requests_updated',
@@ -1689,8 +1898,13 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   // --- Join Requests & Security Gate ---
-  app.get('/api/join-requests', (_req, res) => {
-    res.json({ joinRequests: db.getJoinRequests() });
+  app.get('/api/join-requests', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const list = isAdminActor(actor)
+      ? db.getJoinRequests()
+      : db.getJoinRequests().filter((jr) => jr.userId === actor.userId);
+    res.json({ joinRequests: list });
   });
 
   app.post('/api/join-requests', (req, res) => {
@@ -1898,19 +2112,23 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Stickers & GIFs ---
   app.post('/api/stickers', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { packName, name, shortcode, svgOrUrl } = req.body as Partial<StickerItem>;
-    if (!name || !svgOrUrl) {
-      res.status(400).json({ error: 'Sticker name and image are required' });
+    const safeUrl = sanitizeSafeUrl(svgOrUrl);
+    if (!name || !safeUrl) {
+      res.status(400).json({ error: 'Valid sticker name and safe image are required' });
       return;
     }
-    const actor = db.getUserByToken(extractToken(req));
     const sticker = db.addSticker({
       stickerId: `stk_${crypto.randomBytes(5).toString('hex')}`,
-      packName: packName?.trim() || 'Uploaded',
-      name: name.trim(),
-      shortcode: shortcode?.trim() || `:${name.trim().toLowerCase().replace(/\s+/g, '_')}:`,
-      svgOrUrl,
-      createdBy: actor?.userId,
+      packName: sanitizeTextInput(packName, 60) || 'Uploaded',
+      name: sanitizeTextInput(name, 60),
+      shortcode:
+        sanitizeTextInput(shortcode, 60) ||
+        `:${name.trim().toLowerCase().replace(/\s+/g, '_')}:`,
+      svgOrUrl: safeUrl,
+      createdBy: actor.userId,
       createdAt: Date.now(),
     });
     const stickers = db.getStickers();
@@ -1920,6 +2138,20 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.delete('/api/stickers/:stickerId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const target = db.getStickers().find((s) => s.stickerId === req.params.stickerId);
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (
+      target &&
+      target.createdBy &&
+      target.createdBy !== actor.userId &&
+      !isAdminActor(actor) &&
+      !perms.manageRooms
+    ) {
+      res.status(403).json({ error: 'Insufficient permissions to remove this sticker' });
+      return;
+    }
     db.deleteSticker(req.params.stickerId);
     const stickers = db.getStickers();
     const dbStatus = db.getStatus();
@@ -1928,8 +2160,22 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/stickers/delete', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { stickerId } = req.body as { stickerId?: string };
     if (stickerId) {
+      const target = db.getStickers().find((s) => s.stickerId === stickerId);
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (
+        target &&
+        target.createdBy &&
+        target.createdBy !== actor.userId &&
+        !isAdminActor(actor) &&
+        !perms.manageRooms
+      ) {
+        res.status(403).json({ error: 'Insufficient permissions to remove this sticker' });
+        return;
+      }
       db.deleteSticker(stickerId);
     }
     const stickers = db.getStickers();
@@ -1939,17 +2185,21 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/gifs', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { title, category, tags, url } = req.body as Partial<GifItem>;
-    if (!title || !url) {
-      res.status(400).json({ error: 'GIF title and image are required' });
+    const safeUrl = sanitizeSafeUrl(url);
+    if (!title || !safeUrl) {
+      res.status(400).json({ error: 'Valid GIF title and safe image are required' });
       return;
     }
     const gif = db.addGif({
       gifId: `gif_${crypto.randomBytes(5).toString('hex')}`,
-      title: title.trim(),
-      category: category?.trim() || 'Uploaded',
+      title: sanitizeTextInput(title, 80),
+      category: sanitizeTextInput(category, 60) || 'Uploaded',
       tags: Array.isArray(tags) ? tags : [title.toLowerCase()],
-      url,
+      url: safeUrl,
+      createdBy: actor.userId,
       width: 260,
       height: 150,
     });
@@ -1959,6 +2209,20 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.delete('/api/gifs/:gifId', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const target = db.getGifs().find((g) => g.gifId === req.params.gifId);
+    const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+    if (
+      target &&
+      target.createdBy &&
+      target.createdBy !== actor.userId &&
+      !isAdminActor(actor) &&
+      !perms.manageRooms
+    ) {
+      res.status(403).json({ error: 'Insufficient permissions to remove this GIF' });
+      return;
+    }
     db.deleteGif(req.params.gifId);
     const gifs = db.getGifs();
     broadcast({ type: 'gifs_updated', gifs });
@@ -1966,8 +2230,22 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/gifs/delete', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { gifId } = req.body as { gifId?: string };
     if (gifId) {
+      const target = db.getGifs().find((g) => g.gifId === gifId);
+      const perms = computeEffectivePermissions(actor.powerLevel, actor.roleIds || [], db.getRoles());
+      if (
+        target &&
+        target.createdBy &&
+        target.createdBy !== actor.userId &&
+        !isAdminActor(actor) &&
+        !perms.manageRooms
+      ) {
+        res.status(403).json({ error: 'Insufficient permissions to remove this GIF' });
+        return;
+      }
       db.deleteGif(gifId);
     }
     const gifs = db.getGifs();
@@ -1977,11 +2255,12 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Users, Profiles, Verification, Admin Role Assignment ---
   app.post('/api/users/verify', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { userId, method = 'sas-7-emoji' } = req.body as {
       userId?: string;
       method?: 'sas-7-emoji' | 'fingerprint-qr';
     };
-    const actor = db.getUserByToken(extractToken(req));
     if (!userId) {
       res.status(400).json({ error: 'userId is required' });
       return;
@@ -1993,7 +2272,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     }
 
     const logEntry = db.addAuditLog({
-      actorUserId: actor?.userId || updated.userId,
+      actorUserId: actor.userId,
       peerUserId: updated.userId,
       peerDeviceId: updated.deviceId,
       method,
@@ -2030,6 +2309,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       return;
     }
     const patch = { ...(req.body || {}) };
+    if (patch.avatarUrl !== undefined) patch.avatarUrl = sanitizeSafeUrl(patch.avatarUrl);
+    if (patch.bannerUrl !== undefined) patch.bannerUrl = sanitizeSafeUrl(patch.bannerUrl);
     if (!isAdminOrRoleManager) {
       delete patch.powerLevel;
       delete patch.roleIds;
@@ -2412,6 +2693,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   // --- Cursor-Paginated Room Event History ---
   app.get('/api/rooms/events', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const roomId = String(req.query.roomId || '');
     const beforeTimestamp = req.query.before ? Number(req.query.before) : undefined;
     const limit = req.query.limit ? Number(req.query.limit) : 50;
@@ -2419,10 +2702,14 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(400).json({ error: 'roomId is required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     res.json(db.getPaginatedRoomEvents({ roomId, beforeTimestamp, limit }));
   });
 
   app.post('/api/rooms/events/page', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const { roomId, beforeTimestamp, limit = 50 } = req.body as {
       roomId?: string;
       beforeTimestamp?: number;
@@ -2432,27 +2719,35 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(400).json({ error: 'roomId is required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     res.json(db.getPaginatedRoomEvents({ roomId, beforeTimestamp, limit }));
   });
 
-  // --- Per-Device ECDH P-256 Public Key Registry & Wrapped Room Key Envelopes ---
+  // --- Per-Device Post-Quantum Hybrid (ML-KEM-1024 + P-384 + ML-DSA-87 + ECDH P-256) Registry ---
   app.post('/api/users/device-key', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    const { userId, deviceId, publicKeyJwk, fingerprint } = req.body as {
-      userId?: string;
-      deviceId?: string;
-      publicKeyJwk?: JsonWebKey;
-      fingerprint?: string;
-    };
-    const targetUserId = actor?.userId || userId;
-    if (!targetUserId || !publicKeyJwk || typeof publicKeyJwk !== 'object') {
-      res.status(400).json({ error: 'userId and publicKeyJwk are required' });
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const { deviceId, publicKeyJwk, pqKemPublicKeyB64, pqDsaPublicKeyB64, pqAlgorithm, fingerprint } =
+      req.body as {
+        deviceId?: string;
+        publicKeyJwk?: JsonWebKey;
+        pqKemPublicKeyB64?: string;
+        pqDsaPublicKeyB64?: string;
+        pqAlgorithm?: string;
+        fingerprint?: string;
+      };
+    if (!publicKeyJwk || typeof publicKeyJwk !== 'object') {
+      res.status(400).json({ error: 'publicKeyJwk is required' });
       return;
     }
     const updated = db.registerDeviceEcdhKey({
-      userId: targetUserId,
+      userId: actor.userId,
       deviceId,
       publicKeyJwk,
+      pqKemPublicKeyB64,
+      pqDsaPublicKeyB64,
+      pqAlgorithm,
       fingerprint,
     });
     if (!updated) {
@@ -2465,6 +2760,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.post('/api/e2ee/wrap-key', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const envelope = req.body;
     if (
       !envelope ||
@@ -2475,28 +2772,38 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       res.status(400).json({ error: 'Valid WrappedRoomKeyEnvelope is required' });
       return;
     }
-    const saved = db.storeWrappedRoomKeyEnvelope(envelope);
-    broadcast({ type: 'room_key_wrapped', envelope: saved });
+    const room = requireRoomAccess(actor, String(envelope.roomId), res);
+    if (!room) return;
+    const saved = db.storeWrappedRoomKeyEnvelope({
+      ...envelope,
+      senderUserId: actor.userId,
+    });
+    broadcast({
+      type: 'room_key_wrapped',
+      roomId: saved.roomId,
+      targetUserIds: [saved.recipientUserId],
+      envelope: saved,
+    });
     res.json({ ok: true, envelope: saved });
   });
 
   app.get('/api/e2ee/wrapped-keys', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
-    const userId = String(req.query.userId || actor?.userId || '');
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const roomId = req.query.roomId ? String(req.query.roomId) : undefined;
-    if (!userId) {
-      res.status(400).json({ error: 'userId is required' });
-      return;
+    if (roomId) {
+      const room = requireRoomAccess(actor, roomId, res);
+      if (!room) return;
     }
-    res.json({ envelopes: db.getWrappedRoomKeyEnvelopes(userId, roomId) });
+    res.json({ envelopes: db.getWrappedRoomKeyEnvelopes(actor.userId, roomId) });
   });
 
   // --- Real-Time WebRTC P2P Audio Signaling (SDP Offer/Answer + ICE Candidates) ---
   app.post('/api/webrtc/signal', (req, res) => {
-    const actor = db.getUserByToken(extractToken(req));
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const {
       roomId,
-      fromUserId,
       fromDeviceId,
       toUserId = '*',
       signalType,
@@ -2504,7 +2811,6 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       candidate,
     } = req.body as {
       roomId?: string;
-      fromUserId?: string;
       fromDeviceId?: string;
       toUserId?: string;
       signalType?: 'offer' | 'answer' | 'ice-candidate' | 'peer-ready' | 'peer-leave';
@@ -2516,17 +2822,18 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       };
     };
 
-    const senderId = actor?.userId || fromUserId;
-    if (!roomId || !senderId || !signalType) {
-      res.status(400).json({ error: 'roomId, fromUserId, and signalType are required' });
+    if (!roomId || !signalType) {
+      res.status(400).json({ error: 'roomId and signalType are required' });
       return;
     }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
 
     const packet: WebRtcSignalPacket = {
-      signalId: `sig_${crypto.randomBytes(5).toString('hex')}`,
+      signalId: `sig_${crypto.randomBytes(6).toString('hex')}`,
       roomId,
-      fromUserId: senderId,
-      fromDeviceId: fromDeviceId || actor?.deviceId || 'WEB_DEVICE',
+      fromUserId: actor.userId,
+      fromDeviceId: fromDeviceId || actor.deviceId || 'WEB_DEVICE',
       toUserId,
       signalType,
       sdp,
@@ -2538,6 +2845,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     broadcast({
       type: 'webrtc_signal',
+      roomId,
+      targetUserIds:
+        toUserId && toUserId !== '*' ? [toUserId, actor.userId] : undefined,
       signal: packet,
     });
 
@@ -2545,9 +2855,24 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   });
 
   app.get('/api/webrtc/signals', (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
     const roomId = String(req.query.roomId || '');
+    if (!roomId) {
+      res.status(400).json({ error: 'roomId is required' });
+      return;
+    }
+    const room = requireRoomAccess(actor, roomId, res);
+    if (!room) return;
     const since = Number(req.query.since || 0);
-    const list = db.getWebRtcSignals(roomId, since);
+    const list = db
+      .getWebRtcSignals(roomId, since)
+      .filter(
+        (sig) =>
+          sig.toUserId === '*' ||
+          sig.toUserId === actor.userId ||
+          sig.fromUserId === actor.userId
+      );
     res.json({ roomId, signals: list });
   });
 

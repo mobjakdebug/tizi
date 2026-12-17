@@ -451,6 +451,7 @@ class ModalErrorBoundary extends React.Component<
 
 function TiziPendingApprovalView() {
   const {
+    authToken,
     currentUser,
     joinRequests,
     logoutAccount,
@@ -473,9 +474,8 @@ function TiziPendingApprovalView() {
     setChecking(true);
     setStatusMessage('');
     try {
-      const tok = localStorage.getItem('tizi_auth_token');
       const res = await fetch('/api/bootstrap', {
-        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
       });
       if (res.ok) {
         const data = await parseJsonResponse<{ currentUser?: { approvalStatus?: string } }>(res);

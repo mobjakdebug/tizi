@@ -1126,7 +1126,7 @@ export function TelegramLeftColumn({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {currentUser?.deviceId} · ECDH P-256
+                  {currentUser?.deviceId} · ML-KEM-1024 + P-384
                 </div>
               </div>
             </button>

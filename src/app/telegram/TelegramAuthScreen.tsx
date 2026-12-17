@@ -16,7 +16,8 @@ export function TelegramAuthScreen() {
   } = useCinnyNode();
 
   const isFreshInstance = users.length === 0 && savedAccounts.length === 0;
-  const [mode, setMode] = useState<'login' | 'register'>(isFreshInstance ? 'register' : 'login');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [modeTouched, setModeTouched] = useState(false);
   const [username, setUsername] = useState(() => savedAccounts[0]?.username || '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -39,17 +40,21 @@ export function TelegramAuthScreen() {
       .then((r) => r.json())
       .then((data) => {
         if (!active) return;
+        const firstUser = Boolean(data.isFirstUser);
         setPublicPolicy({
           requireRegistrationKey: Boolean(data.requireRegistrationKey),
           requireJoinApproval: Boolean(data.requireJoinApproval),
-          isFirstUser: Boolean(data.isFirstUser),
+          isFirstUser: firstUser,
         });
+        if (!modeTouched) {
+          setMode(firstUser && savedAccounts.length === 0 ? 'register' : 'login');
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [securityPolicy]);
+  }, [securityPolicy, modeTouched, savedAccounts.length]);
 
   const needsRegKey =
     mode === 'register' &&
@@ -372,6 +377,7 @@ export function TelegramAuthScreen() {
           <button
             type="button"
             onClick={() => {
+              setModeTouched(true);
               setMode(mode === 'login' ? 'register' : 'login');
               setError('');
             }}

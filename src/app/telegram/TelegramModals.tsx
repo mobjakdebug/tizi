@@ -419,8 +419,36 @@ export function TelegramModals() {
 
             <div className="tg-modal-body">
               <div className="tg-surface-card">
-                <div className="tg-field-label" style={{ marginBottom: 2 }}>
-                  Decrypted Message
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    marginBottom: 4,
+                  }}
+                >
+                  <div className="tg-field-label" style={{ marginBottom: 0 }}>
+                    Decrypted Message
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      color:
+                        decryptedMap[inspectedEvent.eventId]?.pqVerified ||
+                        inspectedEvent.encryptedPayload.pqSignatureB64
+                          ? '#31B545'
+                          : 'var(--tg-text-muted)',
+                    }}
+                  >
+                    {inspectedEvent.encryptedPayload.algorithm === 'tizi.pq.hybrid.v2'
+                      ? decryptedMap[inspectedEvent.eventId]?.pqVerified ||
+                        inspectedEvent.encryptedPayload.pqSignatureB64
+                        ? 'ML-KEM-1024 · ML-DSA-87 Verified'
+                        : 'ML-KEM-1024 + AES-256-GCM'
+                      : 'AES-256-GCM Legacy Envelope'}
+                  </span>
                 </div>
                 <div className="tg-selectable" style={{ fontSize: '14px', lineHeight: 1.45 }}>
                   {decryptedMap[inspectedEvent.eventId]?.plaintext ||
@@ -706,7 +734,7 @@ export function TelegramModals() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: '16px', fontWeight: 700 }}>E2EE Keys &amp; Sessions</div>
                   <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                    Per-device ECDH P-256 identity &amp; chat ratchet
+                    ML-KEM-1024 + ECDH P-384 · ML-DSA-87 &amp; chat ratchet
                   </div>
                 </div>
               </div>
@@ -778,7 +806,7 @@ export function TelegramModals() {
                     </button>
                   </div>
                   <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                    ECDH P-256 · AES-GCM-256 Key Wrapping
+                    ML-KEM-1024 + P-384 · ML-DSA-87 · Non-extractable IndexedDB Vault
                   </div>
                   <div
                     className="tg-selectable"

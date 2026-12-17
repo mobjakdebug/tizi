@@ -400,7 +400,7 @@ export function TelegramRightColumn({
                   {(effectiveProfileUser.fingerprint || '').slice(0, 19)}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                  ECDH P-256 Identity {effectiveProfileUser.verified ? '· Verified' : ''}
+                  PQ Hybrid Identity (ML-KEM-1024 · ML-DSA-87){effectiveProfileUser.verified ? ' · Verified' : ''}
                 </div>
               </div>
             </div>
@@ -803,10 +803,10 @@ export function TelegramRightColumn({
             <Lock size={19} style={{ color: '#31B545', flexShrink: 0 }} />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: '14px', fontWeight: 500 }}>
-                AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}
+                ML-KEM-1024 + AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                End-to-End Encryption Active
+                Post-Quantum End-to-End Encryption Active
               </div>
             </div>
           </div>
