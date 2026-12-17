@@ -57,13 +57,8 @@ import {
   groupTimelineMessages,
   resolveDmPartner,
 } from './telegramTheme';
-
-const QUICK_EMOJIS = [
-  '😀', '😂', '🥹', '😍', '🥰', '😎', '🤔', '🫡', '🥳', '😭',
-  '🤯', '🔥', '🚀', '🎉', '❤️', '💜', '💙', '💚', '🧡', '👍',
-  '👎', '🙌', '👏', '🤝', '🙏', '👀', '✨', '💯', '⚡', '☕',
-  '🍕', '🎮', '💻', '🔒', '🛡️', '🌟', '🎯', '🏆', '💎', '🌈',
-];
+import { EmoticonTab, TelegramEmoticonPicker } from './TelegramEmoticonPicker';
+import { deleteLastGrapheme } from './telegramEmoticonData';
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🎉', '😂', '👀'];
 
@@ -155,7 +150,7 @@ export function TelegramChatColumn({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [expressionOpen, setExpressionOpen] = useState(false);
-  const [expressionTab, setExpressionTab] = useState<'emojis' | 'stickers' | 'gifs'>('emojis');
+  const [expressionTab, setExpressionTab] = useState<EmoticonTab>('emojis');
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
@@ -190,6 +185,7 @@ export function TelegramChatColumn({
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const attachRef = useRef<HTMLDivElement | null>(null);
   const exprRef = useRef<HTMLDivElement | null>(null);
+  const exprTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   // Populate composer when editing an existing message
   useEffect(() => {
@@ -213,13 +209,18 @@ export function TelegramChatColumn({
   // Close popovers on outside click / Escape
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
         setMoreMenuOpen(false);
       }
-      if (attachRef.current && !attachRef.current.contains(e.target as Node)) {
+      if (attachRef.current && !attachRef.current.contains(target)) {
         setAttachMenuOpen(false);
       }
-      if (exprRef.current && !exprRef.current.contains(e.target as Node)) {
+      if (
+        exprRef.current &&
+        !exprRef.current.contains(target) &&
+        (!exprTriggerRef.current || !exprTriggerRef.current.contains(target))
+      ) {
         setExpressionOpen(false);
       }
     };
@@ -820,98 +821,120 @@ export function TelegramChatColumn({
               <MoreVertical size={19} />
             </button>
 
-            {moreMenuOpen && (
-              <div
-                className="tg-menu-popover"
-                role="menu"
-                style={{
-                  position: 'absolute',
-                  right: 0,
-                  top: 44,
-                  minWidth: 215,
-                }}
-              >
-                {isMobile && (
+            <AnimatePresence>
+              {moreMenuOpen && (
+                <motion.div
+                  className="tweb-btn-menu tweb-popover-menu"
+                  role="menu"
+                  data-testid="tg-chat-more-menu"
+                  initial={{ opacity: 0, scale: 0.88, y: -4 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.9, y: -4 }}
+                  transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 44,
+                    minWidth: 222,
+                    transformOrigin: 'top right',
+                  }}
+                >
+                  {isMobile && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        setInChatSearchOpen((v) => !v);
+                      }}
+                    >
+                      <span className="tweb-btn-menu-item-icon">
+                        <Search size={17} />
+                      </span>
+                      <span>{inChatSearchOpen ? 'Close Search' : 'Search in Chat'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     role="menuitem"
-                    className="tg-menu-item"
+                    className="tweb-btn-menu-item"
                     onClick={() => {
                       setMoreMenuOpen(false);
-                      setInChatSearchOpen((v) => !v);
+                      onOpenChatInfo();
                     }}
                   >
-                    <Search size={17} style={{ color: 'var(--tg-text-muted)' }} />
-                    <span>{inChatSearchOpen ? 'Close Search' : 'Search in Chat'}</span>
+                    <span className="tweb-btn-menu-item-icon">
+                      <PanelRight size={17} />
+                    </span>
+                    <span>Chat Info &amp; Members</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onOpenChatInfo();
-                  }}
-                >
-                  <PanelRight size={17} style={{ color: 'var(--tg-text-muted)' }} />
-                  <span>Chat Info &amp; Members</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    toggleFavoriteRoom(currentRoom.roomId);
-                  }}
-                >
-                  <Star
-                    size={17}
-                    style={{
-                      color: currentRoom.isFavorite ? '#F59E0B' : 'var(--tg-text-muted)',
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      toggleFavoriteRoom(currentRoom.roomId);
                     }}
-                  />
-                  <span>{currentRoom.isFavorite ? 'Unpin Chat' : 'Pin Chat to Top'}</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setShowPollModal(true);
-                  }}
-                >
-                  <BarChart2 size={17} style={{ color: 'var(--tg-text-muted)' }} />
-                  <span>Create Poll</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setIsRoomSettingsOpen(true);
-                  }}
-                >
-                  <Pencil size={17} style={{ color: 'var(--tg-text-muted)' }} />
-                  <span>Edit Group / Settings</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tg-menu-item"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    rotateRoomRatchet(currentRoom.roomId);
-                  }}
-                >
-                  <Lock size={17} style={{ color: '#31B545' }} />
-                  <span>Rotate E2EE Key</span>
-                </button>
-              </div>
-            )}
+                  >
+                    <span
+                      className="tweb-btn-menu-item-icon"
+                      style={currentRoom.isFavorite ? { color: '#F59E0B', opacity: 1 } : undefined}
+                    >
+                      <Star size={17} />
+                    </span>
+                    <span>{currentRoom.isFavorite ? 'Unpin Chat' : 'Pin Chat to Top'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setShowPollModal(true);
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <BarChart2 size={17} />
+                    </span>
+                    <span>Create Poll</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setIsRoomSettingsOpen(true);
+                    }}
+                  >
+                    <span className="tweb-btn-menu-item-icon">
+                      <Pencil size={17} />
+                    </span>
+                    <span>Edit Group / Settings</span>
+                  </button>
+                  <hr className="tweb-btn-menu-hr" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      rotateRoomRatchet(currentRoom.roomId);
+                    }}
+                  >
+                    <span
+                      className="tweb-btn-menu-item-icon"
+                      style={{ color: '#31B545', opacity: 1 }}
+                    >
+                      <Lock size={17} />
+                    </span>
+                    <span>Rotate E2EE Key</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </div>
       </header>
@@ -1778,19 +1801,11 @@ export function TelegramChatColumn({
                       </div>
                     </div>
 
-                    {/* Hover Quick Action Pill (Desktop) */}
+                    {/* Hover Quick Action Capsule (Desktop) */}
                     {!ev.redacted && !isMobile && (
                       <div
-                        className="tg-msg-hover-actions"
+                        className="tg-msg-hover-actions tweb-hover-capsule"
                         style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '2px',
-                          padding: '3px 5px',
-                          borderRadius: '10px',
-                          backgroundColor: 'var(--tg-bg-primary)',
-                          border: '1px solid var(--tg-border)',
-                          boxShadow: 'var(--tg-shadow-float)',
                           alignSelf: 'center',
                           order: isOwn ? -1 : 1,
                         }}
@@ -2005,310 +2020,98 @@ export function TelegramChatColumn({
           }}
         >
           {/* @Mention Autocomplete Popover */}
-          {mentionCandidates.length > 0 && (
-            <div
-              className="tg-menu-popover"
-              style={{
-                position: 'absolute',
-                left: 0,
-                bottom: 'calc(100% + 8px)',
-                width: 'min(320px, 100%)',
-                maxHeight: 240,
-                overflowY: 'auto',
-              }}
-            >
-              {mentionCandidates.map((u) => (
-                <button
-                  key={u.userId}
-                  type="button"
-                  className="tg-menu-item"
-                  onClick={() => insertMention(u.username)}
-                >
-                  <TelegramAvatar
-                    name={u.displayName}
-                    seed={u.userId}
-                    avatarUrl={u.avatarUrl}
-                    avatarColor={u.avatarColor}
-                    size={28}
-                    online={u.presence !== 'offline'}
-                  />
-                  <span style={{ fontWeight: 600 }}>{u.displayName}</span>
-                  <span style={{ color: 'var(--tg-text-muted)', fontSize: '12.5px' }}>
-                    @{u.username}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Emoji / Stickers / GIFs Popover */}
-          {expressionOpen && (
-            <div
-              ref={exprRef}
-              className="tg-menu-popover"
-              style={{
-                position: 'absolute',
-                left: 0,
-                bottom: 'calc(100% + 10px)',
-                width: 'min(360px, calc(100vw - 24px))',
-                padding: '10px',
-                gap: '10px',
-              }}
-            >
-              <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--tg-border)', paddingBottom: '8px' }}>
-                {(
-                  [
-                    { id: 'emojis', label: 'Emoji' },
-                    { id: 'stickers', label: `Stickers (${stickers.length})` },
-                    { id: 'gifs', label: `GIFs (${gifs.length})` },
-                  ] as const
-                ).map((t) => (
+          <AnimatePresence>
+            {mentionCandidates.length > 0 && (
+              <motion.div
+                className="tweb-btn-menu tweb-popover-menu tg-scroll"
+                role="listbox"
+                aria-label="Mention member"
+                data-testid="tg-mention-menu"
+                initial={{ opacity: 0, scale: 0.92, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 6 }}
+                transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  bottom: 'calc(100% + 8px)',
+                  width: 'min(320px, 100%)',
+                  maxWidth: 'min(320px, calc(100vw - 24px))',
+                  maxHeight: 240,
+                  transformOrigin: 'bottom left',
+                }}
+              >
+                {mentionCandidates.map((u) => (
                   <button
-                    key={t.id}
+                    key={u.userId}
                     type="button"
-                    onClick={() => setExpressionTab(t.id)}
-                    style={{
-                      flex: 1,
-                      height: 32,
-                      borderRadius: '8px',
-                      border: 'none',
-                      backgroundColor:
-                        expressionTab === t.id ? 'var(--tg-accent-soft)' : 'transparent',
-                      color:
-                        expressionTab === t.id ? 'var(--tg-accent)' : 'var(--tg-text-muted)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
+                    role="option"
+                    className="tweb-btn-menu-item"
+                    style={{ height: 42, gap: '10px' }}
+                    onClick={() => insertMention(u.username)}
                   >
-                    {t.label}
+                    <TelegramAvatar
+                      name={u.displayName}
+                      seed={u.userId}
+                      avatarUrl={u.avatarUrl}
+                      avatarColor={u.avatarColor}
+                      size={28}
+                      online={u.presence !== 'offline'}
+                    />
+                    <span style={{ fontWeight: 600 }}>{u.displayName}</span>
+                    <span style={{ color: 'var(--tg-text-muted)', fontSize: '12.5px' }}>
+                      @{u.username}
+                    </span>
                   </button>
                 ))}
-              </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-              {expressionTab === 'emojis' && (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(8, 1fr)',
-                    gap: '4px',
-                    maxHeight: 210,
-                    overflowY: 'auto',
+          {/* Authentic Telegram Emoji / Stickers / GIFs Picker */}
+          <div
+            ref={exprRef}
+            style={{
+              position: 'absolute',
+              left: 0,
+              bottom: 'calc(100% + 10px)',
+              zIndex: 80,
+              pointerEvents: expressionOpen ? 'auto' : 'none',
+            }}
+          >
+            <AnimatePresence>
+              {expressionOpen && (
+                <TelegramEmoticonPicker
+                  activeTab={expressionTab}
+                  onChangeTab={setExpressionTab}
+                  stickers={stickers}
+                  gifs={gifs}
+                  composerHasText={composerText.length > 0}
+                  isMobile={isMobile}
+                  onSelectEmoji={(em) => {
+                    setComposerText((prev) => `${prev}${em}`);
+                    textareaRef.current?.focus();
                   }}
-                >
-                  {QUICK_EMOJIS.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      onClick={() => {
-                        setComposerText((prev) => `${prev}${em}`);
-                        textareaRef.current?.focus();
-                      }}
-                      style={{
-                        height: 36,
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: 'transparent',
-                        fontSize: '21px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
+                  onBackspace={() => {
+                    setComposerText((prev) => deleteLastGrapheme(prev));
+                    textareaRef.current?.focus();
+                  }}
+                  onSelectSticker={(st) => {
+                    sendMessage('', undefined, st, undefined);
+                    setExpressionOpen(false);
+                  }}
+                  onDeleteSticker={(stickerId) => deleteCustomSticker(stickerId)}
+                  onUploadSticker={() => stickerUploadRef.current?.click()}
+                  onSelectGif={(g) => {
+                    sendMessage('', undefined, undefined, g);
+                    setExpressionOpen(false);
+                  }}
+                  onDeleteGif={(gifId) => deleteCustomGif(gifId)}
+                  onUploadGif={() => gifUploadRef.current?.click()}
+                />
               )}
-
-              {expressionTab === 'stickers' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(4, 1fr)',
-                      gap: '8px',
-                      maxHeight: 190,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    {stickers.length === 0 ? (
-                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 8px', fontSize: '13px', color: 'var(--tg-text-muted)' }}>
-                        No custom stickers yet. Upload one below.
-                      </div>
-                    ) : (
-                      stickers.map((st) => (
-                        <div key={st.stickerId} style={{ position: 'relative' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              sendMessage('', undefined, st, undefined);
-                              setExpressionOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              aspectRatio: '1',
-                              borderRadius: '10px',
-                              border: '1px solid var(--tg-border)',
-                              backgroundColor: 'var(--tg-bg-hover)',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              padding: '6px',
-                            }}
-                          >
-                            {st.url || st.svgOrUrl?.startsWith('data:') || st.svgOrUrl?.startsWith('http') || st.svgOrUrl?.startsWith('/') ? (
-                              <img
-                                src={st.url || st.svgOrUrl}
-                                alt={st.name}
-                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                              />
-                            ) : (
-                              <span style={{ fontSize: '30px' }}>{st.svgOrUrl}</span>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete sticker ${st.name}`}
-                            onClick={() => deleteCustomSticker(st.stickerId)}
-                            style={{
-                              position: 'absolute',
-                              top: -4,
-                              right: -4,
-                              width: 18,
-                              height: 18,
-                              borderRadius: '50%',
-                              border: 'none',
-                              backgroundColor: '#EF5350',
-                              color: '#FFFFFF',
-                              fontSize: '10px',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => stickerUploadRef.current?.click()}
-                    style={{
-                      height: 34,
-                      borderRadius: '9px',
-                      border: '1px solid var(--tg-border)',
-                      backgroundColor: 'var(--tg-bg-hover)',
-                      color: 'var(--tg-text-primary)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <Plus size={15} />
-                    <span>Upload Sticker</span>
-                  </button>
-                </div>
-              )}
-
-              {expressionTab === 'gifs' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, 1fr)',
-                      gap: '8px',
-                      maxHeight: 190,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    {gifs.length === 0 ? (
-                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 8px', fontSize: '13px', color: 'var(--tg-text-muted)' }}>
-                        No GIFs uploaded yet.
-                      </div>
-                    ) : (
-                      gifs.map((g) => (
-                        <div key={g.gifId} style={{ position: 'relative' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              sendMessage('', undefined, undefined, g);
-                              setExpressionOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              height: 88,
-                              borderRadius: '10px',
-                              border: '1px solid var(--tg-border)',
-                              overflow: 'hidden',
-                              padding: 0,
-                              cursor: 'pointer',
-                              backgroundColor: 'var(--tg-bg-hover)',
-                            }}
-                          >
-                            <img
-                              src={g.previewUrl || g.url}
-                              alt={g.title}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete GIF ${g.title}`}
-                            onClick={() => deleteCustomGif(g.gifId)}
-                            style={{
-                              position: 'absolute',
-                              top: 4,
-                              right: 4,
-                              width: 20,
-                              height: 20,
-                              borderRadius: '50%',
-                              border: 'none',
-                              backgroundColor: 'rgba(0,0,0,0.65)',
-                              color: '#FFFFFF',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => gifUploadRef.current?.click()}
-                    style={{
-                      height: 34,
-                      borderRadius: '9px',
-                      border: '1px solid var(--tg-border)',
-                      backgroundColor: 'var(--tg-bg-hover)',
-                      color: 'var(--tg-text-primary)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <Plus size={15} />
-                    <span>Upload GIF</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+            </AnimatePresence>
+          </div>
 
           {voiceError && !isRecordingVoice && (
             <div
@@ -2559,10 +2362,13 @@ export function TelegramChatColumn({
                 >
                   {/* Left inside pill: Emoji / Stickers / GIFs */}
                   <button
+                    ref={exprTriggerRef}
                     type="button"
                     className="tg-icon-btn"
                     title="Emoji, Stickers & GIFs"
                     aria-label="Open emoji, stickers, and GIFs"
+                    aria-expanded={expressionOpen}
+                    data-testid="tg-emoji-trigger"
                     onClick={() => {
                       setAttachMenuOpen(false);
                       setExpressionOpen((v) => !v);
@@ -2647,109 +2453,147 @@ export function TelegramChatColumn({
                       <Paperclip size={isMobile ? 19 : 21} />
                     </button>
 
-                    {attachMenuOpen && (
-                      <div
-                        className="tg-menu-popover"
-                        role="menu"
-                        data-testid="tg-attach-menu"
-                        style={{
-                          position: 'absolute',
-                          right: 0,
-                          bottom: isMobile ? 46 : 50,
-                          minWidth: 210,
-                          maxWidth: 'calc(100vw - 20px)',
-                        }}
-                      >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            photoInputRef.current?.click();
+                    <AnimatePresence>
+                      {attachMenuOpen && (
+                        <motion.div
+                          className="tweb-btn-menu tweb-popover-menu"
+                          role="menu"
+                          data-testid="tg-attach-menu"
+                          initial={{ opacity: 0, scale: 0.88, y: 6 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.9, y: 6 }}
+                          transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
+                          style={{
+                            position: 'absolute',
+                            right: 0,
+                            bottom: isMobile ? 46 : 50,
+                            minWidth: 222,
+                            transformOrigin: 'bottom right',
                           }}
                         >
-                          <ImageIcon size={18} style={{ color: '#3390EC' }} />
-                          <span>Photo or Video</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            fileInputRef.current?.click();
-                          }}
-                        >
-                          <FileText size={18} style={{ color: '#8774E1' }} />
-                          <span>Document / File</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            setShowPollModal(true);
-                          }}
-                        >
-                          <BarChart2 size={18} style={{ color: '#F59E0B' }} />
-                          <span>Poll</span>
-                        </button>
-                        <div style={{ height: 1, backgroundColor: 'var(--tg-border)', margin: '2px 6px' }} />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            setComposerText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@`);
-                            textareaRef.current?.focus();
-                          }}
-                        >
-                          <AtSign size={18} style={{ color: '#31B545' }} />
-                          <span>Mention Member</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            setShowFormatBar((v) => !v);
-                          }}
-                        >
-                          <Type size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                          <span>Formatting Tools</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            setExpressionTab('stickers');
-                            setExpressionOpen(true);
-                          }}
-                        >
-                          <Sparkles size={18} style={{ color: '#E17076' }} />
-                          <span>Stickers</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() => {
-                            setAttachMenuOpen(false);
-                            setExpressionTab('gifs');
-                            setExpressionOpen(true);
-                          }}
-                        >
-                          <Film size={18} style={{ color: '#2AABEE' }} />
-                          <span>GIFs</span>
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              photoInputRef.current?.click();
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#3390EC', opacity: 1 }}
+                            >
+                              <ImageIcon size={17} />
+                            </span>
+                            <span>Photo or Video</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              fileInputRef.current?.click();
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#8774E1', opacity: 1 }}
+                            >
+                              <FileText size={17} />
+                            </span>
+                            <span>Document / File</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              setShowPollModal(true);
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#F59E0B', opacity: 1 }}
+                            >
+                              <BarChart2 size={17} />
+                            </span>
+                            <span>Poll</span>
+                          </button>
+                          <hr className="tweb-btn-menu-hr" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              setComposerText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@`);
+                              textareaRef.current?.focus();
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#31B545', opacity: 1 }}
+                            >
+                              <AtSign size={17} />
+                            </span>
+                            <span>Mention Member</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              setShowFormatBar((v) => !v);
+                            }}
+                          >
+                            <span className="tweb-btn-menu-item-icon">
+                              <Type size={17} />
+                            </span>
+                            <span>Formatting Tools</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              setExpressionTab('stickers');
+                              setExpressionOpen(true);
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#E17076', opacity: 1 }}
+                            >
+                              <Sparkles size={17} />
+                            </span>
+                            <span>Stickers</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() => {
+                              setAttachMenuOpen(false);
+                              setExpressionTab('gifs');
+                              setExpressionOpen(true);
+                            }}
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#2AABEE', opacity: 1 }}
+                            >
+                              <Film size={17} />
+                            </span>
+                            <span>GIFs</span>
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 </div>
               )}
@@ -2807,191 +2651,156 @@ export function TelegramChatColumn({
       {/* ================================================================ */}
       {/* 4. TELEGRAM POLL CREATION MODAL                                  */}
       {/* ================================================================ */}
-      {showPollModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="New Poll"
-          onClick={() => setShowPollModal(false)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 200,
-            backgroundColor: 'rgba(0, 0, 0, 0.6)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-          }}
-        >
-          <form
-            onSubmit={handleCreatePollSubmit}
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: '420px',
-              backgroundColor: 'var(--tg-bg-primary)',
-              borderRadius: '16px',
-              border: '1px solid var(--tg-border)',
-              boxShadow: 'var(--tg-shadow-float)',
-              padding: '20px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '14px',
-            }}
+      <AnimatePresence>
+        {showPollModal && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label="New Poll"
+            className="tg-modal-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            onClick={() => setShowPollModal(false)}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span style={{ fontSize: '17px', fontWeight: 700 }}>New Poll</span>
-              <button
-                type="button"
-                className="tg-icon-btn"
-                style={{ width: 32, height: 32 }}
-                aria-label="Close poll dialog"
-                onClick={() => setShowPollModal(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <input
-              type="text"
-              required
-              value={pollQuestion}
-              onChange={(e) => setPollQuestion(e.target.value)}
-              placeholder="Ask a question..."
-              aria-label="Poll question"
-              style={{
-                width: '100%',
-                height: 42,
-                padding: '0 12px',
-                borderRadius: '10px',
-                border: '1px solid var(--tg-border-strong)',
-                backgroundColor: 'var(--tg-bg-input)',
-                color: 'var(--tg-text-primary)',
-                fontSize: '14.5px',
-                outline: 'none',
-              }}
-            />
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tg-accent)' }}>
-                Poll Options
+            <motion.form
+              onSubmit={handleCreatePollSubmit}
+              onClick={(e) => e.stopPropagation()}
+              className="tg-modal-card"
+              style={{ maxWidth: 440 }}
+              initial={{ opacity: 0, scale: 0.94, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.16, ease: [0.32, 0.72, 0, 1] }}
+            >
+              <div className="tg-modal-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <BarChart2 size={19} style={{ color: 'var(--tg-accent)' }} />
+                  <span style={{ fontSize: '17px', fontWeight: 700 }}>New Poll</span>
+                </div>
+                <button
+                  type="button"
+                  className="tg-icon-btn"
+                  style={{ width: 32, height: 32 }}
+                  aria-label="Close poll dialog"
+                  onClick={() => setShowPollModal(false)}
+                >
+                  <X size={18} />
+                </button>
               </div>
-              {pollOptions.map((opt, idx) => (
-                <div key={idx} style={{ display: 'flex', gap: '6px' }}>
+
+              <div className="tg-modal-body tg-scroll">
+                <div>
+                  <label className="tg-field-label" htmlFor="tg-poll-question">
+                    Question
+                  </label>
                   <input
+                    id="tg-poll-question"
                     type="text"
-                    value={opt}
-                    onChange={(e) => {
-                      const copy = [...pollOptions];
-                      copy[idx] = e.target.value;
-                      setPollOptions(copy);
-                    }}
-                    placeholder={`Option ${idx + 1}`}
-                    style={{
-                      flex: 1,
-                      height: 38,
-                      padding: '0 12px',
-                      borderRadius: '9px',
-                      border: '1px solid var(--tg-border)',
-                      backgroundColor: 'var(--tg-bg-input)',
-                      color: 'var(--tg-text-primary)',
-                      fontSize: '14px',
-                      outline: 'none',
-                    }}
+                    required
+                    value={pollQuestion}
+                    onChange={(e) => setPollQuestion(e.target.value)}
+                    placeholder="Ask a question..."
+                    aria-label="Poll question"
+                    className="tg-input"
                   />
-                  {pollOptions.length > 2 && (
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <span className="tg-field-label" style={{ marginBottom: 0 }}>
+                    Poll Options
+                  </span>
+                  {pollOptions.map((opt, idx) => (
+                    <div key={idx} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={opt}
+                        onChange={(e) => {
+                          const copy = [...pollOptions];
+                          copy[idx] = e.target.value;
+                          setPollOptions(copy);
+                        }}
+                        placeholder={`Option ${idx + 1}`}
+                        className="tg-input"
+                        style={{ height: 38 }}
+                      />
+                      {pollOptions.length > 2 && (
+                        <button
+                          type="button"
+                          className="tg-icon-btn"
+                          style={{ width: 38, height: 38 }}
+                          aria-label={`Remove option ${idx + 1}`}
+                          onClick={() =>
+                            setPollOptions(pollOptions.filter((_, i) => i !== idx))
+                          }
+                        >
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {pollOptions.length < 6 && (
                     <button
                       type="button"
-                      className="tg-icon-btn"
-                      style={{ width: 38, height: 38 }}
-                      aria-label={`Remove option ${idx + 1}`}
-                      onClick={() =>
-                        setPollOptions(pollOptions.filter((_, i) => i !== idx))
-                      }
+                      className="tg-btn tg-btn-ghost"
+                      onClick={() => setPollOptions([...pollOptions, ''])}
+                      style={{
+                        border: '1px dashed var(--tg-border-strong)',
+                        color: 'var(--tg-accent)',
+                        height: 36,
+                      }}
                     >
-                      <X size={16} />
+                      <Plus size={15} />
+                      <span>Add an Option</span>
                     </button>
                   )}
                 </div>
-              ))}
-              {pollOptions.length < 6 && (
-                <button
-                  type="button"
-                  onClick={() => setPollOptions([...pollOptions, ''])}
+
+                <div
+                  className="tg-surface-card"
                   style={{
-                    height: 34,
-                    borderRadius: '9px',
-                    border: '1px dashed var(--tg-border-strong)',
-                    background: 'transparent',
-                    color: 'var(--tg-accent)',
-                    fontSize: '13px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
                   }}
                 >
-                  + Add an Option
+                  <div>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600 }}>Multiple Answers</div>
+                    <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                      Allow voters to select more than one option
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pollAllowMultiple}
+                    aria-label="Multiple Answers"
+                    className="tg-switch"
+                    onClick={() => setPollAllowMultiple((v) => !v)}
+                  >
+                    <span className="tg-switch-thumb" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="tg-modal-footer">
+                <button
+                  type="button"
+                  className="tg-btn tg-btn-ghost"
+                  onClick={() => setShowPollModal(false)}
+                >
+                  Cancel
                 </button>
-              )}
-            </div>
-
-            <label
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '13.5px',
-                color: 'var(--tg-text-secondary)',
-                cursor: 'pointer',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={pollAllowMultiple}
-                onChange={(e) => setPollAllowMultiple(e.target.checked)}
-              />
-              <span>Multiple Answers</span>
-            </label>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
-              <button
-                type="button"
-                onClick={() => setShowPollModal(false)}
-                style={{
-                  height: 38,
-                  padding: '0 16px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  backgroundColor: 'transparent',
-                  color: 'var(--tg-text-muted)',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                style={{
-                  height: 38,
-                  padding: '0 18px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  backgroundColor: 'var(--tg-accent)',
-                  color: '#FFFFFF',
-                  fontSize: '14px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Create Poll
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                <button type="submit" className="tg-btn tg-btn-primary">
+                  Create Poll
+                </button>
+              </div>
+            </motion.form>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ================================================================ */}
       {/* 5. IMAGE LIGHTBOX WITH DOWNLOAD & CLOSE CONTROLS                 */}
