@@ -108,7 +108,7 @@ export function TelegramLeftColumn({
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !event.shiftKey) {
-        event.preventDefault(); setLeftScreen('chats'); searchInputRef.current?.focus();
+        event.preventDefault(); setLeftScreen('chats'); requestAnimationFrame(() => searchInputRef.current?.focus());
       }
     };
     window.addEventListener('keydown', onShortcut);
@@ -331,7 +331,7 @@ export function TelegramLeftColumn({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        updateCurrentUserProfile({ avatarUrl: reader.result });
+        updateCurrentUserProfile({ avatarUrl: reader.result }).catch(() => setSavedNotice('Could not upload your photo. Please try again.'));
       }
     };
     reader.readAsDataURL(file);

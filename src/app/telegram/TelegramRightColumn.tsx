@@ -806,7 +806,7 @@ export function TelegramRightColumn({
                 AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                End-to-End Encryption Active
+                Experimental client-side encryption
               </div>
             </div>
           </div>

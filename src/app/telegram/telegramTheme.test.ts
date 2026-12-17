@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterChatsByFolder,
+  contrastRatio,
+  TELEGRAM_ACCENT_PRESETS,
   formatTelegramDateLabel,
   getTelegramAvatarGradient,
   getTelegramSenderColor,
@@ -42,6 +44,34 @@ test('resolveTelegramTheme resolves Night, Tinted, Day, OLED and custom accent p
 
   const oled = resolveTelegramTheme('oled');
   assert.equal(oled.bgChat, '#000000');
+});
+
+test('all theme accents, action labels and outgoing text meet AA text contrast', () => {
+  for (const themeId of ['dark', 'silver', 'light', 'oled']) {
+    for (const preset of TELEGRAM_ACCENT_PRESETS) {
+      const theme = resolveTelegramTheme(themeId, preset.color);
+      assert.ok(
+        contrastRatio(theme.accent, theme.bgPrimary) >= 4.5,
+        `${themeId} ${preset.name} text accent`
+      );
+      assert.ok(
+        contrastRatio('#FFFFFF', theme.accentAction) >= 4.5,
+        `${themeId} ${preset.name} action`
+      );
+      assert.ok(
+        contrastRatio(theme.textOnOut, theme.bgBubbleOut) >= 4.5,
+        `${themeId} ${preset.name} outgoing`
+      );
+      assert.ok(
+        contrastRatio(theme.textMetaOut, theme.bgBubbleOut) >= 4.5,
+        `${themeId} ${preset.name} outgoing metadata`
+      );
+    }
+  }
+  assert.equal(
+    resolveTelegramTheme('dark', '#not-a-color').accentAction,
+    resolveTelegramTheme('dark').accentAction
+  );
 });
 
 test('groupTimelineMessages groups consecutive messages from the same sender within 5 minutes and splits days', () => {

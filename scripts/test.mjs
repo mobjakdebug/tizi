@@ -8,5 +8,7 @@ function testsIn(directory) {
     return entry.isDirectory() ? testsIn(file) : file.endsWith('.test.ts') ? [file] : [];
   });
 }
-const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...testsIn('src')], { stdio: 'inherit' });
+const result = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...testsIn('src')], {
+  stdio: 'inherit',
+});
 process.exit(result.status ?? 1);

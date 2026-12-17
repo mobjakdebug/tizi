@@ -6,7 +6,10 @@ test('Enter sends, but Shift+Enter and IME composition never send', () => {
   assert.equal(shouldSendOnEnter({ key: 'Enter', shiftKey: false, isComposing: false }), true);
   assert.equal(shouldSendOnEnter({ key: 'Enter', shiftKey: true, isComposing: false }), false);
   assert.equal(shouldSendOnEnter({ key: 'Enter', shiftKey: false, isComposing: true }), false);
-  assert.equal(shouldSendOnEnter({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 }), false);
+  assert.equal(
+    shouldSendOnEnter({ key: 'Enter', shiftKey: false, isComposing: false, keyCode: 229 }),
+    false
+  );
 });
 
 test('reading older messages does not count as following the live timeline', () => {

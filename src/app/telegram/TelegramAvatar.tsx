@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { nameInitials } from '../utils/common';
 import { getTelegramAvatarGradient } from './telegramTheme';
 
@@ -24,6 +24,9 @@ export function TelegramAvatar({
   squareRadius,
   ringColor = 'var(--tg-bg-primary, #212121)',
 }: TelegramAvatarProps) {
+  const [failedImage, setFailedImage] = useState(false);
+  useEffect(() => setFailedImage(false), [avatarUrl]);
+  const showImage = Boolean(avatarUrl && !failedImage);
   const gradient = avatarColor
     ? `linear-gradient(135deg, ${avatarColor} 0%, ${avatarColor}CC 100%)`
     : getTelegramAvatarGradient(seed || name);
@@ -48,7 +51,7 @@ export function TelegramAvatar({
           height: size,
           borderRadius,
           overflow: 'hidden',
-          background: avatarUrl ? 'var(--tg-bg-hover)' : gradient,
+          background: showImage ? 'var(--tg-bg-hover)' : gradient,
           color: '#FFFFFF',
           display: 'flex',
           alignItems: 'center',
@@ -59,10 +62,14 @@ export function TelegramAvatar({
           userSelect: 'none',
         }}
       >
-        {avatarUrl ? (
+        {showImage ? (
           <img
             src={avatarUrl}
             alt={name}
+            width={size}
+            height={size}
+            loading="lazy"
+            onError={() => setFailedImage(true)}
             referrerPolicy="no-referrer"
             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
           />

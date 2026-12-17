@@ -38,7 +38,12 @@ export interface TelegramPalette {
   chatGradient: string;
 }
 
-export const TELEGRAM_ACCENT_PRESETS: Array<{ name: string; color: string; outDark: string; outLight: string }> = [
+export const TELEGRAM_ACCENT_PRESETS: Array<{
+  name: string;
+  color: string;
+  outDark: string;
+  outLight: string;
+}> = [
   { name: 'Telegram Violet', color: '#8774E1', outDark: '#766AC8', outLight: '#EEFFDE' },
   { name: 'Telegram Blue', color: '#3390EC', outDark: '#2B5278', outLight: '#EFFDDE' },
   { name: 'Sky Cyan', color: '#2AABEE', outDark: '#205B7A', outLight: '#E3F6FF' },
@@ -121,7 +126,8 @@ export const TELEGRAM_THEMES: Record<TelegramThemeKey, TelegramPalette> = {
     patternOpacity: 0.045,
     shadowFloat: '0 8px 28px rgba(0, 0, 0, 0.45)',
     shadowBubble: '0 1px 2px rgba(0, 0, 0, 0.25)',
-    chatGradient: 'radial-gradient(ellipse at 20% 15%, rgba(135, 116, 225, 0.12), transparent 55%), radial-gradient(ellipse at 85% 85%, rgba(51, 144, 236, 0.09), transparent 55%), #0F0F0F',
+    chatGradient:
+      'radial-gradient(ellipse at 20% 15%, rgba(135, 116, 225, 0.12), transparent 55%), radial-gradient(ellipse at 85% 85%, rgba(51, 144, 236, 0.09), transparent 55%), #0F0F0F',
   },
   silver: {
     id: 'silver',
@@ -149,7 +155,8 @@ export const TELEGRAM_THEMES: Record<TelegramThemeKey, TelegramPalette> = {
     patternOpacity: 0.06,
     shadowFloat: '0 8px 28px rgba(0, 0, 0, 0.5)',
     shadowBubble: '0 1px 2px rgba(0, 0, 0, 0.25)',
-    chatGradient: 'radial-gradient(ellipse at 25% 15%, rgba(43, 82, 120, 0.22), transparent 58%), radial-gradient(ellipse at 80% 80%, rgba(24, 37, 51, 0.35), transparent 60%), #0E1621',
+    chatGradient:
+      'radial-gradient(ellipse at 25% 15%, rgba(43, 82, 120, 0.22), transparent 58%), radial-gradient(ellipse at 80% 80%, rgba(24, 37, 51, 0.35), transparent 60%), #0E1621',
   },
   light: {
     id: 'light',
@@ -209,7 +216,42 @@ export const TELEGRAM_THEMES: Record<TelegramThemeKey, TelegramPalette> = {
   },
 };
 
-export function resolveTelegramTheme(themeId: string, customAccent?: string): TelegramPalette & { accent: string } {
+export function contrastRatio(first: string, second: string): number {
+  const luminance = (hex: string) => {
+    const channels = hex
+      .slice(1)
+      .match(/../g)!
+      .map((channel) => parseInt(channel, 16) / 255)
+      .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  };
+  const a = luminance(first);
+  const b = luminance(second);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function readableColor(color: string, background: string, lighten: boolean): string {
+  let candidate = color;
+  for (let step = 0; step <= 100 && contrastRatio(candidate, background) < 4.5; step += 1) {
+    const channels = color
+      .slice(1)
+      .match(/../g)!
+      .map((channel) => parseInt(channel, 16));
+    candidate = `#${channels
+      .map((value) =>
+        Math.round(value + (((lighten ? 255 : 0) - value) * step) / 100)
+          .toString(16)
+          .padStart(2, '0')
+      )
+      .join('')}`;
+  }
+  return candidate;
+}
+
+export function resolveTelegramTheme(
+  themeId: string,
+  customAccent?: string
+): TelegramPalette & { accent: string; accentAction: string } {
   const key: TelegramThemeKey =
     themeId === 'light' || themeId === 'butter'
       ? 'light'
@@ -223,19 +265,31 @@ export function resolveTelegramTheme(themeId: string, customAccent?: string): Te
     ? TELEGRAM_ACCENT_PRESETS.find((p) => p.color.toLowerCase() === customAccent.toLowerCase())
     : undefined;
 
-  const accent = customAccent && customAccent.startsWith('#') ? customAccent : base.accentDefault;
+  const validAccent =
+    customAccent && /^#[0-9a-f]{6}$/i.test(customAccent) ? customAccent : undefined;
+  const rawAccent = validAccent || base.accentDefault;
+  const accent = readableColor(rawAccent, base.bgPrimary, base.isDark);
+  const accentAction = readableColor(rawAccent, '#FFFFFF', false);
   const bgBubbleOut = matchedPreset
     ? base.isDark
       ? matchedPreset.outDark
       : matchedPreset.outLight
-    : base.isDark && customAccent && customAccent.startsWith('#')
-    ? customAccent
+    : base.isDark && validAccent
+    ? validAccent
     : base.bgBubbleOut;
 
   return {
     ...base,
     accent,
+    accentAction,
     bgBubbleOut,
+    textOnOut: contrastRatio('#FFFFFF', bgBubbleOut) >= 4.5 ? '#FFFFFF' : '#000000',
+    textMetaOut: base.isDark
+      ? contrastRatio('#FFFFFF', bgBubbleOut) >= 4.5
+        ? '#FFFFFF'
+        : '#000000'
+      : '#40633F',
+    datePillBg: base.isDark ? base.datePillBg : 'rgba(40, 69, 40, 0.78)',
   };
 }
 
@@ -389,9 +443,7 @@ export function resolveDmPartner(
     if (matchedDirect) return matchedDirect;
   }
   const matchedByName = users.find(
-    (u) =>
-      u.userId !== selfId &&
-      (u.displayName === room.name || u.username === room.name)
+    (u) => u.userId !== selfId && (u.displayName === room.name || u.username === room.name)
   );
   if (matchedByName) return matchedByName;
   if (room.directUserId && (!selfId || room.directUserId === selfId)) {

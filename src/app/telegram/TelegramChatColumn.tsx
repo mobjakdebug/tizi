@@ -59,6 +59,7 @@ import {
   resolveDmPartner,
 } from './telegramTheme';
 import { isNearTimelineBottom, shouldSendOnEnter } from './telegramUx';
+import { useDialogFocus } from './useDialogFocus';
 
 const QUICK_EMOJIS = [
   '😀', '😂', '🥹', '😍', '🥰', '😎', '🤔', '🫡', '🥳', '😭',
@@ -167,6 +168,7 @@ export function TelegramChatColumn({
   const [pinnedIndex, setPinnedIndex] = useState(0);
   const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; name: string } | null>(null);
+  useDialogFocus(showPollModal || Boolean(lightboxImage));
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [showScrollDown, setShowScrollDown] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -1302,7 +1304,7 @@ export function TelegramChatColumn({
                     className="tg-msg-row-wrap"
                     initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.985 }}
                     animate={{ opacity: 1, y: 0, scale: 1 }}
-                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    transition={{ duration: reducedMotion ? 0 : 0.16, ease: [0.16, 1, 0.3, 1] }}
                     style={{
                       justifyContent: isOwn ? 'flex-end' : 'flex-start',
                       marginTop: isFirstInGroup ? '8px' : '2px',

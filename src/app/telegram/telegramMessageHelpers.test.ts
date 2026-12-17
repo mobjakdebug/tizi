@@ -6,6 +6,7 @@ import {
   getMessageTextDirection,
   getWelcomeGreetingText,
   isRtlText,
+  isSafeDownloadUrl,
 } from './telegramMessageHelpers';
 
 test('isRtlText detects Persian and Arabic messages as rtl while keeping English ltr', () => {
@@ -27,6 +28,29 @@ test('getWelcomeGreetingText returns DM-specific greeting vs group greeting', ()
   assert.equal(getWelcomeGreetingText(true), 'Hey!');
   assert.equal(getWelcomeGreetingText(false), 'Hey everyone!');
   assert.equal(getWelcomeGreetingText(undefined), 'Hey everyone!');
+});
+
+test('media downloads reject executable schemes and disguised URLs', () => {
+  for (const url of [
+    'javascript:alert(1)',
+    'java\nscript:alert(1)',
+    '//untrusted.example/file',
+    'https://user:password@example.com/file',
+    'file:///etc/passwd',
+    ' /file',
+    '/\\untrusted.example/file',
+    'data:text/html,<script>alert(1)</script>',
+  ]) {
+    assert.equal(isSafeDownloadUrl(url), false, url);
+  }
+  for (const url of [
+    '/files/report.pdf',
+    'https://example.com/file.png',
+    'data:image/png;base64,AAAA',
+    'blob:https://example.com/123',
+  ]) {
+    assert.equal(isSafeDownloadUrl(url), true, url);
+  }
 });
 
 function makeBaseEvent(overrides: Partial<TimelineEvent> = {}): TimelineEvent {
@@ -54,7 +78,12 @@ test('getDownloadableMedia extracts file, image, audio, gif, and sticker media a
     getDownloadableMedia(
       makeBaseEvent({
         redacted: true,
-        attachment: { name: 'doc.pdf', mimeType: 'application/pdf', size: 100, dataUrl: 'data:application/pdf;base64,AA==' },
+        attachment: {
+          name: 'doc.pdf',
+          mimeType: 'application/pdf',
+          size: 100,
+          dataUrl: 'data:application/pdf;base64,AA==',
+        },
       })
     ),
     null
@@ -63,7 +92,12 @@ test('getDownloadableMedia extracts file, image, audio, gif, and sticker media a
   const imgMedia = getDownloadableMedia(
     makeBaseEvent({
       msgtype: 'm.image',
-      attachment: { name: 'photo.png', mimeType: 'image/png', size: 2048, dataUrl: 'data:image/png;base64,AA==' },
+      attachment: {
+        name: 'photo.png',
+        mimeType: 'image/png',
+        size: 2048,
+        dataUrl: 'data:image/png;base64,AA==',
+      },
     })
   );
   assert.deepEqual(imgMedia, {
@@ -76,7 +110,12 @@ test('getDownloadableMedia extracts file, image, audio, gif, and sticker media a
   const fileMedia = getDownloadableMedia(
     makeBaseEvent({
       msgtype: 'm.file',
-      attachment: { name: 'report.pdf', mimeType: 'application/pdf', size: 4096, dataUrl: 'data:application/pdf;base64,AA==' },
+      attachment: {
+        name: 'report.pdf',
+        mimeType: 'application/pdf',
+        size: 4096,
+        dataUrl: 'data:application/pdf;base64,AA==',
+      },
     })
   );
   assert.equal(fileMedia?.label, 'Download File');
@@ -85,14 +124,25 @@ test('getDownloadableMedia extracts file, image, audio, gif, and sticker media a
   const voiceMedia = getDownloadableMedia(
     makeBaseEvent({
       msgtype: 'm.audio',
-      attachment: { name: 'voice.wav', mimeType: 'audio/wav', size: 1024, dataUrl: 'data:audio/wav;base64,AA==' },
+      attachment: {
+        name: 'voice.wav',
+        mimeType: 'audio/wav',
+        size: 1024,
+        dataUrl: 'data:audio/wav;base64,AA==',
+      },
     })
   );
   assert.equal(voiceMedia?.label, 'Download Voice');
 
   const gifMedia = getDownloadableMedia(
     makeBaseEvent({
-      gifData: { gifId: 'g1', title: 'Happy Cat', category: 'Reaction', url: '/gifs/cat.gif', previewUrl: '/gifs/cat.gif' },
+      gifData: {
+        gifId: 'g1',
+        title: 'Happy Cat',
+        category: 'Reaction',
+        url: '/gifs/cat.gif',
+        previewUrl: '/gifs/cat.gif',
+      },
     })
   );
   assert.deepEqual(gifMedia, {
@@ -111,7 +161,12 @@ test('getDownloadableMedia extracts file, image, audio, gif, and sticker media a
 
   const urlSticker = getDownloadableMedia(
     makeBaseEvent({
-      stickerData: { stickerId: 's2', packName: 'Pack', name: 'Logo', svgOrUrl: '/stickers/logo.png' },
+      stickerData: {
+        stickerId: 's2',
+        packName: 'Pack',
+        name: 'Logo',
+        svgOrUrl: '/stickers/logo.png',
+      },
     })
   );
   assert.equal(urlSticker?.label, 'Download Sticker');

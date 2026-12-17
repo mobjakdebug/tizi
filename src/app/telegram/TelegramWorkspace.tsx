@@ -152,6 +152,7 @@ export function TelegramWorkspace() {
     root.style.setProperty('--tg-border', resolvedTheme.border);
     root.style.setProperty('--tg-border-strong', resolvedTheme.borderStrong);
     root.style.setProperty('--tg-accent', resolvedTheme.accent);
+    root.style.setProperty('--tg-action-bg', resolvedTheme.accentAction);
     root.style.setProperty('--tg-accent-soft', `${resolvedTheme.accent}24`);
     root.style.setProperty('--tg-date-pill-bg', resolvedTheme.datePillBg);
     root.style.setProperty('--tg-date-pill-text', resolvedTheme.datePillText);

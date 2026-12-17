@@ -2,9 +2,12 @@
 
 Detailed technical documentation for running, configuring, and extending tizi.
 
+Read the [security model](../../SECURITY.md) first. Current client-side encryption
+does not protect conversations from the server operator.
+
 ## Pages
 
-- [Architecture & Encryption](Architecture-and-Encryption.md): File layout, client-side WebCrypto flow, per-device keys, 7-emoji verification, and WebRTC voice signaling.
+- [Architecture & Encryption](Architecture-and-Encryption.md): Request flow, authorization, experimental encryption limits, and WebRTC signaling.
 - [Databases & Migrations](Databases-and-Migrations.md): Multi-driver storage (`sqlite`, `postgres`, `mysql`, `json`), 10-table schema, live migrations, SQL console, and snapshot export/import.
 - [Access Control, Moderation & RBAC](Access-Moderation-and-RBAC.md): Server roles, power levels, registration keys, join approval workflow, and channel/server/global kick & ban rules.
 
@@ -34,7 +37,10 @@ Detailed technical documentation for running, configuring, and extending tizi.
 └── docs/wiki/                        # Detailed technical documentation
 ```
 
-## UI Gallery
+## Legacy UI Gallery
+
+These screenshots predate the Telegram A refinement. Current screenshots are
+produced by the browser-check workflow using test accounts.
 
 | View | Preview |
 | :--- | :--- |

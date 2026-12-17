@@ -115,32 +115,32 @@ entry point and SPA routing. Configure a persistent PostgreSQL database through
 Node loads `.env` automatically for `npm run dev` and `npm start`. Never commit
 credentials, real database exports, or session tokens.
 
-| Variable | Default / example | Purpose |
-| --- | --- | --- |
-| `PORT` | `3000` | HTTP and WebSocket port |
-| `NODE_ENV` | `development` | `production` serves the built frontend |
-| `TIZI_DATA_DIR` | example: `./var/tizi` | Directory for local database files; code fallback is `./data` |
-| `DB_DRIVER` | `sqlite` | `sqlite`, `json`, `postgres`, or `mysql` |
-| `SQLITE_PATH` | optional | Explicit SQLite path; overrides the data-directory default |
-| `JSON_DB_PATH` | optional | Explicit JSON path; overrides the data-directory default |
-| `DATABASE_URL` | optional | PostgreSQL connection string |
-| `MYSQL_URL` | optional | MySQL/MariaDB connection string |
-| `PUBLIC_ORIGIN` | `https://chat.example.com` | Expected browser origin for API and WebSocket requests |
-| `TRUST_PROXY_HOPS` | unset | Exact trusted proxy count; leave unset for a direct connection |
+| Variable           | Default / example          | Purpose                                                        |
+| ------------------ | -------------------------- | -------------------------------------------------------------- |
+| `PORT`             | `3000`                     | HTTP and WebSocket port                                        |
+| `NODE_ENV`         | `development`              | `production` serves the built frontend                         |
+| `TIZI_DATA_DIR`    | example: `./var/tizi`      | Directory for local database files; code fallback is `./data`  |
+| `DB_DRIVER`        | `sqlite`                   | `sqlite`, `json`, `postgres`, or `mysql`                       |
+| `SQLITE_PATH`      | optional                   | Explicit SQLite path; overrides the data-directory default     |
+| `JSON_DB_PATH`     | optional                   | Explicit JSON path; overrides the data-directory default       |
+| `DATABASE_URL`     | optional                   | PostgreSQL connection string                                   |
+| `MYSQL_URL`        | optional                   | MySQL/MariaDB connection string                                |
+| `PUBLIC_ORIGIN`    | `https://chat.example.com` | Expected browser origin for API and WebSocket requests         |
+| `TRUST_PROXY_HOPS` | unset                      | Exact trusted proxy count; leave unset for a direct connection |
 
 Remote PostgreSQL TLS certificate verification is enabled. Configure a trusted
 CA rather than turning verification off for a self-signed database.
 
 ## Daily use
 
-| Action | How |
-| --- | --- |
-| Send / insert a line break | `Enter` / `Shift+Enter` (IME composition does not send) |
-| Search chats and messages | Search field or `Ctrl/Cmd+F` |
-| Jump to a conversation | `Ctrl/Cmd+K` |
-| Resize the desktop chat list | Drag its divider, or focus it and use arrow keys |
-| Close a menu, dialog, or info panel | `Escape` |
-| Change appearance | Menu → Settings & Themes |
+| Action                              | How                                                     |
+| ----------------------------------- | ------------------------------------------------------- |
+| Send / insert a line break          | `Enter` / `Shift+Enter` (IME composition does not send) |
+| Search chats and messages           | Search field or `Ctrl/Cmd+F`                            |
+| Jump to a conversation              | `Ctrl/Cmd+K`                                            |
+| Resize the desktop chat list        | Drag its divider, or focus it and use arrow keys        |
+| Close a menu, dialog, or info panel | `Escape`                                                |
+| Change appearance                   | Menu → Settings & Themes                                |
 
 Drafts survive chat switches in the current session, not page reloads. They are
 not written to browser storage. Saved sign-in tokens and device keys **are**

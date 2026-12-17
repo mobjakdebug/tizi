@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { createTiziApp } from './createApp';
@@ -19,6 +20,8 @@ test('password hashes use salted scrypt and still verify legacy passwords', () =
   assert.notEqual(first.hash, second.hash);
   assert.equal(verifyPassword(password, first.salt, first.hash), true);
   assert.equal(verifyPassword('incorrect', first.salt, first.hash), false);
+  const legacyHash = crypto.pbkdf2Sync(password, first.salt, 31000, 32, 'sha256').toString('hex');
+  assert.equal(verifyPassword(password, first.salt, legacyHash), true);
 });
 
 test('API denies anonymous mutations, cross-chat access, spoofing, and password takeover', async () => {
@@ -34,17 +37,56 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
   const address = server.address() as { port: number };
   const base = `http://127.0.0.1:${address.port}`;
   const request = async (url: string, body?: object, token?: string, method = 'POST') => {
-    const res = await fetch(`${base}/api${url}`, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const res = await fetch(`${base}/api${url}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
     return { status: res.status, headers: res.headers, data: await res.json() };
   };
   try {
-    const owner = (await request('/auth/register', { username: 'owner', password: 'owner-passphrase' })).data;
-    const alice = (await request('/auth/register', { username: 'alice', password: 'alice-passphrase' })).data;
-    const bob = (await request('/auth/register', { username: 'bob', password: 'bobby-passphrase' })).data;
-    const dm = db.createRoom({ name: 'Alice and Bob', isDirect: true, creatorId: alice.user.userId, directUserId: bob.user.userId });
+    const owner = (
+      await request('/auth/register', { username: 'owner', password: 'owner-passphrase' })
+    ).data;
+    const alice = (
+      await request('/auth/register', { username: 'alice', password: 'alice-passphrase' })
+    ).data;
+    const bob = (await request('/auth/register', { username: 'bob', password: 'bobby-passphrase' }))
+      .data;
+    const dm = db.createRoom({
+      name: 'Alice and Bob',
+      isDirect: true,
+      creatorId: alice.user.userId,
+      directUserId: bob.user.userId,
+    });
     const roomId = owner.bootstrap.rooms[0].roomId;
-    const payload = { algorithm: 'm.megolm.v1.aes-sha2', iv: 'test-iv', ciphertext: 'test-ciphertext', senderDeviceId: alice.user.deviceId };
-    for (const url of ['/rooms', '/spaces', '/events/send', '/events/update', '/events/delete', '/rooms/update', '/rooms/delete', '/rooms/pin', '/rooms/ratchet', '/rooms/call', '/users/device-key', '/e2ee/wrap-key', '/webrtc/signal', '/stickers', '/gifs', '/auth/reset-password']) {
+    const payload = {
+      algorithm: 'm.megolm.v1.aes-sha2',
+      iv: 'test-iv',
+      ciphertext: 'test-ciphertext',
+      senderDeviceId: alice.user.deviceId,
+    };
+    for (const url of [
+      '/rooms',
+      '/spaces',
+      '/events/send',
+      '/events/update',
+      '/events/delete',
+      '/rooms/update',
+      '/rooms/delete',
+      '/rooms/pin',
+      '/rooms/ratchet',
+      '/rooms/call',
+      '/users/device-key',
+      '/e2ee/wrap-key',
+      '/webrtc/signal',
+      '/stickers',
+      '/gifs',
+      '/auth/reset-password',
+    ]) {
       assert.equal((await request(url, {})).status, 401, url);
     }
     const publicBoot = await request('/bootstrap', undefined, undefined, 'GET');
@@ -53,27 +95,201 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
     assert.deepEqual(publicBoot.data.verificationLogs, []);
     assert.equal(publicBoot.headers.get('cache-control'), 'no-store');
     assert.equal(publicBoot.headers.get('x-frame-options'), 'DENY');
-    assert.equal((await request(`/rooms/events?roomId=${encodeURIComponent(dm.roomId)}`, undefined, owner.token, 'GET')).status, 403);
-    assert.equal((await request('/events/send', { roomId, senderId: owner.user.userId, encryptedPayload: payload }, alice.token)).status, 403);
-    assert.equal((await request('/rooms/update', { roomId, memberIds: [alice.user.userId] }, alice.token)).status, 403);
-    assert.equal((await request('/ROOMS/update', { roomId, memberIds: [alice.user.userId] }, alice.token)).status, 404);
-    assert.equal((await request(`/rooms/${encodeURIComponent(dm.roomId)}`, { name: 'Not my chat' }, owner.token, 'PATCH')).status, 403);
-    assert.equal((await request('/rooms/update', { roomId, sessionId: 'attacker-controlled' }, owner.token)).status, 400);
-    const sent = await request('/events/send', { roomId, encryptedPayload: payload, plaintextFallback: 'must never be stored' }, alice.token);
+    const crossOrigin = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://untrusted.example' },
+      body: JSON.stringify({ username: 'owner', password: 'owner-passphrase' }),
+    });
+    assert.equal(crossOrigin.status, 403);
+    assert.equal(
+      (
+        await request(
+          `/rooms/events?roomId=${encodeURIComponent(dm.roomId)}`,
+          undefined,
+          owner.token,
+          'GET'
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          '/events/send',
+          { roomId, senderId: owner.user.userId, encryptedPayload: payload },
+          alice.token
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (await request('/rooms/update', { roomId, memberIds: [alice.user.userId] }, alice.token))
+        .status,
+      403
+    );
+    assert.equal(
+      (await request('/ROOMS/update', { roomId, memberIds: [alice.user.userId] }, alice.token))
+        .status,
+      404
+    );
+    assert.equal(
+      (
+        await request(
+          `/rooms/${encodeURIComponent(dm.roomId)}`,
+          { name: 'Not my chat' },
+          owner.token,
+          'PATCH'
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (await request('/rooms/update', { roomId, sessionId: 'attacker-controlled' }, owner.token))
+        .status,
+      400
+    );
+    const sent = await request(
+      '/events/send',
+      { roomId, encryptedPayload: payload, plaintextFallback: 'must never be stored' },
+      alice.token
+    );
     assert.equal(sent.status, 201);
     assert.equal(sent.data.plaintextFallback, undefined);
     assert.equal(db.findEvent(roomId, sent.data.eventId)?.plaintextFallback, undefined);
-    assert.equal((await request('/events/update', { roomId, eventId: sent.data.eventId, encryptedPayload: payload }, bob.token)).status, 403);
-    assert.equal((await request('/events/delete', { roomId, eventId: sent.data.eventId }, bob.token)).status, 403);
-    assert.equal((await request('/auth/reset-password', { username: 'owner', newPassword: 'taken-over-password' }, alice.token)).status, 403);
-    assert.equal((await request('/auth/reset-password', { username: 'alice', newPassword: 'new-alice-passphrase', currentPassword: 'wrong' }, alice.token)).status, 403);
-    const changed = await request('/auth/reset-password', { username: 'alice', newPassword: 'new-alice-passphrase', currentPassword: 'alice-passphrase' }, alice.token);
+    assert.equal(
+      (
+        await request(
+          '/events/update',
+          { roomId, eventId: sent.data.eventId, encryptedPayload: payload },
+          bob.token
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (await request('/events/delete', { roomId, eventId: sent.data.eventId }, bob.token)).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          `/rooms/${encodeURIComponent(roomId)}/events/${encodeURIComponent(sent.data.eventId)}`,
+          { encryptedPayload: payload },
+          bob.token,
+          'PATCH'
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          '/events/update',
+          {
+            roomId,
+            eventId: sent.data.eventId,
+            reactionKey: '👍',
+            reactionUserId: owner.user.userId,
+          },
+          bob.token
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          '/e2ee/wrapped-keys?userId=' + encodeURIComponent(owner.user.userId),
+          undefined,
+          bob.token,
+          'GET'
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          '/webrtc/signal',
+          { roomId: dm.roomId, signalType: 'peer-ready' },
+          owner.token
+        )
+      ).status,
+      403
+    );
+    db.updateRoom(roomId, { minSendPowerLevel: 50 });
+    assert.equal(
+      (await request('/events/send', { roomId, encryptedPayload: payload }, bob.token)).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          `/rooms/${encodeURIComponent(roomId)}/events`,
+          { encryptedPayload: payload },
+          bob.token
+        )
+      ).status,
+      403
+    );
+    db.updateRoom(roomId, { minSendPowerLevel: 0 });
+    assert.equal(
+      (
+        await request(
+          '/auth/reset-password',
+          { username: 'owner', newPassword: 'taken-over-password' },
+          alice.token
+        )
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await request(
+          '/auth/reset-password',
+          { username: 'alice', newPassword: 'new-alice-passphrase', currentPassword: 'wrong' },
+          alice.token
+        )
+      ).status,
+      403
+    );
+    const changed = await request(
+      '/auth/reset-password',
+      {
+        username: 'alice',
+        newPassword: 'new-alice-passphrase',
+        currentPassword: 'alice-passphrase',
+      },
+      alice.token
+    );
     assert.equal(changed.status, 200);
     assert.equal(db.getUserByToken(alice.token), null);
     assert.ok(db.getUserByToken(changed.data.token));
-    assert.equal((await request(`/bootstrap?token=${owner.token}`, undefined, undefined, 'GET')).data.authenticated, false);
-    assert.equal(scopeWorkspacePayload(db, owner.user, { type: 'event_created', event: { roomId: dm.roomId } }), null);
-    const scoped = scopeWorkspacePayload(db, bob.user, { rooms: db.getRooms(), verificationLogs: db.getVerificationLogs(), dbStatus: db.getStatus() })!;
+    const recovered = await request(
+      '/auth/reset-password',
+      { username: 'alice', newPassword: 'owner-recovered-passphrase' },
+      owner.token
+    );
+    assert.equal(recovered.status, 200);
+    assert.equal(recovered.data.token, undefined);
+    assert.equal(db.getUserByToken(changed.data.token), null);
+    assert.equal(
+      (await request(`/bootstrap?token=${owner.token}`, undefined, undefined, 'GET')).data
+        .authenticated,
+      false
+    );
+    assert.equal(
+      scopeWorkspacePayload(db, owner.user, {
+        type: 'event_created',
+        event: { roomId: dm.roomId },
+      }),
+      null
+    );
+    const scoped = scopeWorkspacePayload(db, bob.user, {
+      rooms: db.getRooms(),
+      verificationLogs: db.getVerificationLogs(),
+      dbStatus: db.getStatus(),
+    })!;
     assert.deepEqual(scoped.verificationLogs, []);
     assert.equal((scoped.dbStatus as { sqlitePath: string }).sqlitePath, '');
 
@@ -83,7 +299,9 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
     socket.send(JSON.stringify({ type: 'authenticate', token: bob.token }));
     assert.equal(JSON.parse(String((await hello)[0])).type, 'hello');
     const typing = once(socket, 'message');
-    socket.send(JSON.stringify({ type: 'typing', roomId, userId: owner.user.userId, isTyping: true }));
+    socket.send(
+      JSON.stringify({ type: 'typing', roomId, userId: owner.user.userId, isTyping: true })
+    );
     const typingPacket = JSON.parse(String((await typing)[0]));
     assert.equal(typingPacket.userId, bob.user.userId);
     const closed = once(socket, 'close');
@@ -95,6 +313,8 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
     realtime.wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     // SQLite holds its handles until process exit on Windows.
-    try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
   }
 });

@@ -25,6 +25,7 @@ import { SasEmojiItem } from '../../shared/types';
 import { nameInitials } from '../utils/common';
 import { fileToDataUrl, useCinnyNode } from '../cinny-node/CinnyNodeContext';
 import { TelegramAvatar } from './TelegramAvatar';
+import { useDialogFocus } from './useDialogFocus';
 import {
   filterQuickSwitcherTargets,
   getAvailableRoomCategories,
@@ -81,6 +82,8 @@ export function TelegramModals() {
     deviceKeyBundle,
     rotateDeviceEcdhKeys,
   } = useCinnyNode();
+
+  useDialogFocus(Boolean(inspectedEvent || forwardingEvent || verifyingUser || isCreateRoomOpen || isCreateSpaceOpen || isRoomSettingsOpen || isSpaceSettingsOpen || isAccountSwitcherOpen || isSessionSecurityOpen || isQuickSwitcherOpen));
 
   const [sasEmojis, setSasEmojis] = useState<SasEmojiItem[]>([]);
   const [copiedField, setCopiedField] = useState<string | null>(null);

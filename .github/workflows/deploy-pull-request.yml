@@ -1,10 +1,10 @@
 name: Deploy PR to Netlify
-run-name: "Deploy PR to Netlify (${{ github.event.workflow_run.head_branch }})"
+run-name: 'Deploy PR to Netlify (${{ github.event.workflow_run.head_branch }})'
 
 on:
   workflow_run:
-      workflows: ["Build pull request"]
-      types: [completed]
+    workflows: ['Build pull request']
+    types: [completed]
 
 jobs:
   deploy-pull-request:
@@ -13,15 +13,30 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request' }}
     steps:
+      - name: Check that preview artifacts are available
+        id: preview
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          count=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" --jq '[.artifacts[] | select((.name == "preview" or .name == "pr") and .expired == false)] | length')
+          if [ "$count" -eq 2 ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Preview artifacts unavailable (uploads may be disabled or storage quota full). Skipping deployment."
+          fi
       - name: Download pr number
+        if: steps.preview.outputs.available == 'true'
         uses: dawidd6/action-download-artifact@d63b86af1b34672e53c440b1b83979861906bad7 # v24
         with:
           workflow: ${{ github.event.workflow.id }}
           run_id: ${{ github.event.workflow_run.id }}
           name: pr
       - name: Validate and output pr number
+        if: steps.preview.outputs.available == 'true'
         id: pr
         run: |
           PR_ID=$(<pr.txt)
@@ -31,6 +46,7 @@ jobs:
           fi
           echo "id=${PR_ID}" >> "${GITHUB_OUTPUT}"
       - name: Download artifact
+        if: steps.preview.outputs.available == 'true'
         uses: dawidd6/action-download-artifact@d63b86af1b34672e53c440b1b83979861906bad7 # v24
         with:
           workflow: ${{ github.event.workflow.id }}
@@ -38,11 +54,12 @@ jobs:
           name: preview
           path: dist
       - name: Deploy to Netlify
+        if: steps.preview.outputs.available == 'true'
         id: netlify
         uses: nwtgck/actions-netlify@d22a32a27c918fe470bbc562e984f80ec48c2668 # v4.0.0
         with:
           publish-dir: dist
-          deploy-message: "Deploy PR ${{ steps.pr.outputs.id }}"
+          deploy-message: 'Deploy PR ${{ steps.pr.outputs.id }}'
           alias: ${{ steps.pr.outputs.id }}
           # These don't work because we're in workflow_run
           enable-pull-request-comment: false
@@ -52,6 +69,7 @@ jobs:
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID_PR_CINNY }}
         timeout-minutes: 1
       - name: Comment preview on PR
+        if: steps.preview.outputs.available == 'true'
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           number: ${{ steps.pr.outputs.id }}

@@ -1156,7 +1156,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             if (raw) storedSaved = JSON.parse(raw);
           } catch {}
           const matchedAcc =
-            storedSaved.find((a) => a.token === authToken) || storedSaved[0];
+            storedSaved.find((a) => a.token === authToken);
           if (matchedAcc) {
             const resumeRes = await fetch('/api/auth/resume', {
               method: 'POST',
@@ -3071,23 +3071,12 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const updateCurrentUserProfile = useCallback(
     async (patch: Partial<UserProfile> & { userId?: string }) => {
-      const targetId = patch.userId || currentUser?.userId;
-      if (targetId) {
-        setUsers((prev) =>
-          prev.map((u) => (u.userId === targetId ? { ...u, ...patch } : u))
-        );
-        setViewingProfileUser((prev) =>
-          prev && prev.userId === targetId ? { ...prev, ...patch } : prev
-        );
-        if (currentUser && currentUser.userId === targetId) {
-          setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
-        }
-      }
       const { ok, data: updated } = await safeApiCall<UserProfile>('/api/users/profile', {
         method: 'POST',
         headers: authHeaders(),
         body: JSON.stringify(patch),
       });
+      if (!ok || !updated?.userId) throw new Error((updated as unknown as { error?: string })?.error || 'Could not save your profile.');
       if (ok && updated && updated.userId) {
         setUsers((prev) => {
           const exists = prev.some((u) => u.userId === updated.userId);

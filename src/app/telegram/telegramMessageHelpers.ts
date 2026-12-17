@@ -59,13 +59,34 @@ function sanitizeFilenameSegment(raw: string, fallback: string): string {
 
 function isMediaUrl(val?: string): boolean {
   if (!val) return false;
-  return val.startsWith('data:') || val.startsWith('blob:') || val.startsWith('http') || val.startsWith('/');
+  return (
+    val.startsWith('data:') ||
+    val.startsWith('blob:') ||
+    val.startsWith('http') ||
+    val.startsWith('/')
+  );
+}
+
+export function isSafeDownloadUrl(url: string): boolean {
+  if (!url || /[\u0000-\u001f\u007f]/.test(url) || url !== url.trim()) return false;
+  if (/^data:[a-z0-9.+-]+\/[a-z0-9.+-]+;base64,/i.test(url)) return true;
+  if (url.startsWith('/') && !url.startsWith('//') && !url.includes('\\')) return true;
+  try {
+    const parsed = new URL(url);
+    return (
+      ['https:', 'http:', 'blob:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Extracts downloadable file/image/audio/video/GIF/sticker metadata from a message event.
  */
-export function getDownloadableMedia(ev: TimelineEvent | null | undefined): DownloadableMedia | null {
+export function getDownloadableMedia(
+  ev: TimelineEvent | null | undefined
+): DownloadableMedia | null {
   if (!ev || ev.redacted) return null;
 
   if (ev.attachment?.dataUrl) {
@@ -110,7 +131,8 @@ export function getDownloadableMedia(ev: TimelineEvent | null | undefined): Down
   }
 
   if (ev.stickerData) {
-    const candidate = ev.stickerData.url || (isMediaUrl(ev.stickerData.svgOrUrl) ? ev.stickerData.svgOrUrl : '');
+    const candidate =
+      ev.stickerData.url || (isMediaUrl(ev.stickerData.svgOrUrl) ? ev.stickerData.svgOrUrl : '');
     if (candidate) {
       const base = sanitizeFilenameSegment(ev.stickerData.name, `sticker-${ev.eventId.slice(-6)}`);
       const filename = /\.(png|webp|gif|svg|jpe?g)$/i.test(base) ? base : `${base}.png`;
@@ -130,7 +152,7 @@ export function getDownloadableMedia(ev: TimelineEvent | null | undefined): Down
  * Reliably downloads a data URL, blob URL, same-origin asset, or remote URL in the browser.
  */
 export async function triggerMediaDownload(url: string, filename: string): Promise<void> {
-  if (typeof document === 'undefined' || !url) return;
+  if (typeof document === 'undefined' || !isSafeDownloadUrl(url)) return;
 
   const clickAnchor = (href: string, name: string) => {
     const a = document.createElement('a');
