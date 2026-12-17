@@ -96,6 +96,9 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
   const app = express();
   app.disable('x-powered-by');
+  // Keep route matching identical to authorization policy matching.
+  app.set('case sensitive routing', true);
+  app.set('strict routing', true);
   if (process.env.TRUST_PROXY_HOPS && /^\d+$/.test(process.env.TRUST_PROXY_HOPS)) {
     app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS));
   }

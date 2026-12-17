@@ -706,7 +706,7 @@ export function TelegramModals() {
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontSize: '16px', fontWeight: 700 }}>Device keys &amp; sessions</div>
                   <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                    Per-device ECDH P-256 identity &amp; chat ratchet
+                    Device fingerprints and experimental encryption
                   </div>
                 </div>
               </div>
@@ -721,6 +721,10 @@ export function TelegramModals() {
             </div>
 
             <div className="tg-modal-body">
+              <div className="tg-surface-card" role="note" style={{ fontSize: 13, lineHeight: 1.6 }}>
+                <strong>Not secure end-to-end encryption</strong>
+                <span>The server can derive current chat keys. Files, voice notes, and polls are also visible to the server. Do not use tizi for sensitive conversations.</span>
+              </div>
               {currentRoom && (
                 <div className="tg-surface-card">
                   <div style={{ fontSize: '14px', fontWeight: 700 }}>

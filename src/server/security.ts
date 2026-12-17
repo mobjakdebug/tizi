@@ -55,6 +55,7 @@ export function apiSecurity(db: TiziDatabase): express.RequestHandler {
     const body = req.body || {};
     if (typeof body !== 'object' || Array.isArray(body)) return deny('A JSON object is required.', 400);
     const parts = req.path.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
+    if (req.path.includes('//') || parts.some((part) => part.includes('/') || part.includes('\\'))) return deny('Invalid API path.', 400);
 
     if ((parts[0] === 'admin' || parts[0] === 'roles') && !admin) return deny('Administrator privileges required.');
 
@@ -93,7 +94,15 @@ export function apiSecurity(db: TiziDatabase): express.RequestHandler {
       if (roomAction === 'call') body.userId = actor.userId;
     }
 
+    if (room && ((parts[0] === 'events' && parts[1] === 'send') || parts[0] === 'rooms' && parts[2] === 'events' && parts.length === 3 && req.method === 'POST')) {
+      if (!permissions.sendMessages) return deny('Your role does not allow sending messages.');
+      if ((room.minSendPowerLevel || 0) > actor.powerLevel) return deny('This chat requires a higher posting power level.');
+      if (!permissions.attachFiles && (body.attachment || ['m.file', 'm.image', 'm.audio', 'm.video'].includes(body.msgtype))) return deny('Your role does not allow attachments.');
+      if (!permissions.sendStickersGifs && (body.stickerData || body.gifData || ['m.sticker', 'm.gif'].includes(body.msgtype))) return deny('Your role does not allow stickers or GIFs.');
+    }
+
     if (parts[0] === 'rooms' && parts[1] === 'reorder') {
+      if (body.spaceId && !db.getSpacesForUser(actor).some((space) => space.spaceId === body.spaceId)) return deny('Server access required.');
       if (!Array.isArray(body.roomOrders) || body.roomOrders.some((order: { roomId: string }) => {
         const target = db.getRooms().find((item) => item.roomId === order?.roomId);
         return !target || !canManageRoom(db, actor, target);
@@ -112,7 +121,7 @@ export function apiSecurity(db: TiziDatabase): express.RequestHandler {
       }
     }
 
-    if (parts[0] === 'spaces' && (parts[1] || req.method !== 'POST')) {
+    if (parts[0] === 'spaces' && parts[2] !== 'moderate' && (parts[1] || req.method !== 'POST')) {
       const spaceId = parts[1] === 'update' || parts[1] === 'delete' ? body.spaceId : parts[1];
       const space = db.getSpaces().find((item) => item.spaceId === spaceId);
       if (!space || !db.getSpacesForUser(actor).some((item) => item.spaceId === spaceId) || !permissions.manageRooms && space.ownerId !== actor.userId) return deny('Server management permission required.');

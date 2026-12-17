@@ -9,5 +9,6 @@ devAssets
 .env.*
 !.env.example
 data/
+var/
 playwright-report/
 test-results/

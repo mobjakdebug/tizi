@@ -1,7 +1,7 @@
 {
   "name": "tizi",
   "version": "2.0.0",
-  "description": "tizi — Self-Hosted End-to-End Encrypted Communication Platform",
+  "description": "Self-hosted chat, channels, direct messages, and voice rooms",
   "main": "index.js",
   "type": "module",
   "engines": {

@@ -1,21 +1,41 @@
-# Architecture & Encryption
+# Architecture and encryption
 
-## Client-Server Flow
+## Request flow
 
-tizi runs a single Node.js process (`server.ts`) combining Express REST endpoints, WebSocket real-time sync (`/ws`), and Vite/static frontend delivery on port `3000`.
+`server.ts` runs Express and an authenticated WebSocket endpoint on one HTTP
+server. Development uses Vite middleware; production serves `dist/`.
 
-- REST handles authentication, database governance, moderation actions, uploads, and message history pagination.
-- WebSockets broadcast new encrypted events, reactions, edits, presence updates, user/role updates, moderation changes, and WebRTC signaling.
+- `src/server/createApp.ts`: API endpoints, auth flows, and persistence integration.
+- `src/server/security.ts`: shared API authorization and per-recipient broadcast
+  filtering, including flat POST aliases used by serverless deployments.
+- `src/server/realtime.ts`: bounded WebSocket frames, authentication timeout,
+  session revalidation, and membership-scoped typing/call updates.
+- `src/app/cinny-node/CinnyNodeContext.tsx`: browser state, HTTP fallback sync,
+  optimistic sends, and key-helper integration.
+- `src/app/telegram/`: the active React interface, with attributed Telegram A
+  composer primitives and tizi-specific components.
 
-## Client-Side Encryption (`src/crypto/e2ee.ts`)
+The WebSocket connection sends `{ type: 'authenticate', token }` as its first
+frame. HTTP requests use `Authorization: Bearer …`. Query-string bearer tokens
+are not supported. Serverless deployments poll HTTP instead of opening sockets.
 
-Messages, attachments, polls, and voice notes are encrypted in the browser before upload:
+## Encryption limitations
 
-1. **Symmetric Payloads (`AES-256-GCM`)**: Encrypted using WebCrypto with authenticated additional data (`AAD`) binding each ciphertext to its `roomId`, `senderId`, and ratchet generation.
-2. **Per-Device Keypairs (`ECDH P-256`)**: Each browser session creates and stores a local `ECDH P-256` keypair and publishes its public JWK + SHA-256 fingerprint to `/api/users/me/keys` for peer device verification and key rotation.
-3. **Out-of-Band Verification (7-Emoji SAS)**: Computes a deterministic 7-emoji short authentication string from paired device public keys so users can verify peers in **Group Info** or **User Info**.
+Read [SECURITY.md](../../SECURITY.md) before relying on any encryption feature.
+The current AES-GCM text key is derived from public room/session metadata.
+Consequently, the server can decrypt it. The wire label resembles Matrix Megolm,
+but this is not the Matrix Megolm protocol and is not secure E2EE.
 
-## Voice Rooms & Media
+ECDH P-256 device/key-envelope helpers are present, but are not the active text
+key-distribution protocol. Attachments, voice-note bytes, polls, and metadata
+remain readable by the server. New sends and edits no longer persist a separate
+plaintext message fallback; historical plaintext is unchanged.
 
-- **Voice Channels**: Audio and screen-sharing rooms use peer-to-peer WebRTC connections coordinated through WebSocket offer/answer/ICE relay messages, with active speaker and mute/deafen state broadcast across participants.
-- **Voice Notes & Uploads**: Voice messages record audio blobs (with Web Audio synthesis fallback when no hardware mic is available in tests), upload to `/api/uploads`, and attach encrypted metadata to timeline events.
+## Voice and media
+
+Voice rooms use WebRTC peer connections, coordinated by authenticated room-scoped
+signaling. Connectivity across restrictive networks is not guaranteed; production
+NAT traversal requires further deployment work. Files and voice notes currently
+travel as JSON data URLs within timeline events, not through a separate upload
+service. The client limits file selection to 12 MB; the API caps JSON requests at
+25 MB including encoding overhead.

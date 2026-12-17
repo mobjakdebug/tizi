@@ -56,6 +56,8 @@ test('API denies anonymous mutations, cross-chat access, spoofing, and password 
     assert.equal((await request(`/rooms/events?roomId=${encodeURIComponent(dm.roomId)}`, undefined, owner.token, 'GET')).status, 403);
     assert.equal((await request('/events/send', { roomId, senderId: owner.user.userId, encryptedPayload: payload }, alice.token)).status, 403);
     assert.equal((await request('/rooms/update', { roomId, memberIds: [alice.user.userId] }, alice.token)).status, 403);
+    assert.equal((await request('/ROOMS/update', { roomId, memberIds: [alice.user.userId] }, alice.token)).status, 404);
+    assert.equal((await request(`/rooms/${encodeURIComponent(dm.roomId)}`, { name: 'Not my chat' }, owner.token, 'PATCH')).status, 403);
     assert.equal((await request('/rooms/update', { roomId, sessionId: 'attacker-controlled' }, owner.token)).status, 400);
     const sent = await request('/events/send', { roomId, encryptedPayload: payload, plaintextFallback: 'must never be stored' }, alice.token);
     assert.equal(sent.status, 201);
