@@ -1,5 +1,5 @@
 export interface EncryptedWirePayload {
-  algorithm: 'm.megolm.v1.aes-sha2';
+  algorithm: 'tizi.pq.hybrid.v2' | 'm.megolm.v1.aes-sha2';
   sessionId: string;
   ratchetIndex: number;
   senderDeviceId: string;
@@ -8,6 +8,10 @@ export interface EncryptedWirePayload {
   ciphertext: string;
   aad: string;
   mac: string;
+  msgSalt?: string;
+  pqSignatureB64?: string;
+  senderDsaPublicKeyB64?: string;
+  keyExchangeSuite?: string;
 }
 
 export interface SasEmojiItem {
@@ -57,6 +61,9 @@ export interface UserProfile {
   deviceId: string;
   fingerprint: string;
   ecdhPublicKeyJwk?: JsonWebKey;
+  pqKemPublicKeyB64?: string;
+  pqDsaPublicKeyB64?: string;
+  pqAlgorithm?: string;
   verified: boolean;
   powerLevel: number;
   roleIds: string[];
@@ -71,6 +78,11 @@ export interface DeviceEcdhKeyBundle {
   deviceId: string;
   publicKeyJwk: JsonWebKey;
   privateKeyJwk: JsonWebKey;
+  pqKemPublicKeyB64?: string;
+  pqKemSecretKeyB64?: string;
+  pqDsaPublicKeyB64?: string;
+  pqDsaSecretKeyB64?: string;
+  pqAlgorithm?: string;
   fingerprint: string;
   createdAt: number;
 }
@@ -82,10 +94,14 @@ export interface WrappedRoomKeyEnvelope {
   senderUserId: string;
   senderDeviceId: string;
   senderPublicKeyJwk: JsonWebKey;
+  senderDsaPublicKeyB64?: string;
   recipientUserId: string;
   recipientDeviceId: string;
   iv: string;
   wrappedKeyCiphertext: string;
+  pqCiphertextB64?: string;
+  pqSignatureB64?: string;
+  keyExchangeSuite?: string;
   mac: string;
   timestamp: number;
 }

@@ -702,4 +702,109 @@ test('Postgres relational recovery restores all users, messages, and policies ev
   }
 });
 
+test('API auth enforcement, unauthenticated bootstrap scrubbing, security headers, password reset guard, and HTTP 429 brute-force protection', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tizi-api-sec-test-'));
+  try {
+    const db = new TiziDatabase(tmpDir);
+    await db.ready();
+    const { app } = createTiziApp({ db, flushBeforeResponse: true });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      // Register admin so users exist
+      const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'owner',
+          displayName: 'Owner',
+          password: 'OwnerPassword!99',
+        }),
+      });
+      assert.equal(regRes.status, 201);
+      const regJson = await regRes.json();
+
+      // Security headers present on responses
+      assert.equal(regRes.headers.get('x-content-type-options'), 'nosniff');
+      assert.ok(regRes.headers.get('content-security-policy'));
+      assert.equal(regRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+      // Unauthenticated bootstrap hides user roster & logs
+      const anonBoot = await fetch(`${baseUrl}/api/bootstrap`);
+      assert.equal(anonBoot.status, 200);
+      const anonBootJson = await anonBoot.json();
+      assert.equal(anonBootJson.authenticated, false);
+      assert.deepEqual(anonBootJson.users, []);
+      assert.deepEqual(anonBootJson.verificationLogs, []);
+
+      // Unauthenticated access to protected endpoints MUST fail with 401
+      const unauthSend = await fetch(`${baseUrl}/api/events/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roomId: '!general:tizi.local', encryptedPayload: { iv: 'x', ciphertext: 'y' } }),
+      });
+      assert.equal(unauthSend.status, 401);
+
+      const unauthKeys = await fetch(`${baseUrl}/api/e2ee/wrapped-keys`);
+      assert.equal(unauthKeys.status, 401);
+
+      const unauthSpaces = await fetch(`${baseUrl}/api/spaces`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Rogue' }),
+      });
+      assert.equal(unauthSpaces.status, 401);
+
+      // Unauthenticated password reset without verification MUST fail with 401 or 403
+      const badReset = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', newPassword: 'HijackedPassword!' }),
+      });
+      assert.ok(badReset.status === 401 || badReset.status === 403);
+
+      // Self password reset WITH valid currentPassword + token succeeds
+      const goodReset = await fetch(`${baseUrl}/api/auth/reset-password`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${regJson.token}`,
+        },
+        body: JSON.stringify({
+          username: 'owner',
+          currentPassword: 'OwnerPassword!99',
+          newPassword: 'UpdatedOwnerPassword!99',
+        }),
+      });
+      assert.equal(goodReset.status, 200);
+
+      // Brute-force login protection triggers HTTP 429 after 5 failed attempts
+      for (let i = 0; i < 5; i += 1) {
+        const failLogin = await fetch(`${baseUrl}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'owner', password: `wrong-${i}` }),
+        });
+        assert.ok(failLogin.status === 401 || failLogin.status === 429);
+      }
+      const lockedLogin = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'owner', password: 'UpdatedOwnerPassword!99' }),
+      });
+      assert.equal(lockedLogin.status, 429);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 

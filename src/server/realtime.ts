@@ -48,17 +48,35 @@ export function createRealtimeServer(server: http.Server, db: TiziDatabase) {
       }
       try {
         const msg = JSON.parse(data.toString());
-        if (msg.type === 'authenticate' && !tokens.has(ws)) {
-          const user = typeof msg.token === 'string' ? db.getUserByToken(msg.token) : null;
-          if (!user) {
-            ws.close(1008, 'Invalid session');
+        if (msg.type === 'authenticate' || msg.type === 'auth') {
+          const token = typeof msg.token === 'string' ? msg.token : '';
+          const user = token ? db.getUserByToken(token) : null;
+          if (!user || user.banned) {
+            if (msg.type === 'auth' && tokens.has(ws)) {
+              tokens.delete(ws);
+              ws.send(JSON.stringify({ type: 'auth_revoked' }));
+              return;
+            }
+            if (msg.type === 'authenticate') {
+              ws.close(1008, 'Invalid session');
+            }
             return;
           }
-          tokens.set(ws, msg.token);
+          tokens.set(ws, token);
           clearTimeout(authTimeout);
+          const hello = scopeWorkspacePayload(db, user, {
+            type: 'hello',
+            serverVersion: 'tizi-node-pq/3.0.0',
+            cipherSuite: 'ML-KEM-1024 + ECDH P-384 · ML-DSA-87 · AES-256-GCM',
+            dbDriver: db.getStatus().activeDriver,
+            callsByRoom: db.getCallsByRoom(),
+            timestamp: Date.now(),
+          });
           ws.send(
             JSON.stringify(
-              scopeWorkspacePayload(db, user, { type: 'hello', callsByRoom: db.getCallsByRoom() })
+              msg.type === 'auth'
+                ? { ...hello, type: 'auth_ok', userId: user.userId }
+                : hello
             )
           );
           return;

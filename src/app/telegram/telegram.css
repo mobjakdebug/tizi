@@ -287,43 +287,23 @@ body:has(.tweb-contextmenu-overlay) .tg-msg-hover-actions {
   pointer-events: none !important;
 }
 
-/* Telegram Dropdown Menu / Popover */
-.tg-menu-popover {
-  background-color: var(--tg-bg-primary, #212121);
-  border: 1px solid var(--tg-border, rgba(255, 255, 255, 0.08));
-  border-radius: 12px;
-  box-shadow: var(--tg-shadow-float, 0 8px 28px rgba(0, 0, 0, 0.45));
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 210px;
+/* Telegram Popover Menu Modifier (anchored dropdowns sharing tweb-btn-menu aesthetic) */
+.tweb-btn-menu.tweb-popover-menu {
+  max-width: min(268px, calc(100vw - 24px));
   z-index: 120;
-  backdrop-filter: blur(14px);
 }
-.tg-menu-item {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: none;
-  background: transparent;
-  color: var(--tg-text-primary, #ffffff);
-  font-size: 14px;
-  font-weight: 500;
-  display: flex;
+
+.tweb-hover-capsule {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 110ms ease;
-}
-.tg-menu-item:hover {
-  background-color: var(--tg-bg-hover, #2b2b2b);
-}
-.tg-menu-item-danger {
-  color: #ef5350;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background-color: var(--tg-menu-bg, rgba(33, 33, 33, 0.88));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid var(--tg-menu-border, rgba(255, 255, 255, 0.09));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
 }
 
 /* ============================================================================ */
@@ -1080,6 +1060,11 @@ button.tg-info-row:hover {
     max-width: calc(100vw - 32px);
     padding: 6px 0;
     border-radius: 14px;
+  }
+  .tweb-btn-menu.tweb-popover-menu {
+    width: max-content;
+    min-width: 220px;
+    max-width: calc(100vw - 20px);
   }
   .tweb-btn-menu-item {
     height: 44px;

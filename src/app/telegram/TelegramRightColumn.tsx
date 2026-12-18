@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   AtSign,
@@ -78,6 +79,25 @@ export function TelegramRightColumn({
   const [modMenuUserId, setModMenuUserId] = useState<string | null>(null);
   const [modBusy, setModBusy] = useState(false);
   const [modFeedback, setModFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const activeModRowRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!modMenuUserId) return undefined;
+    const onDown = (e: MouseEvent) => {
+      if (activeModRowRef.current && !activeModRowRef.current.contains(e.target as Node)) {
+        setModMenuUserId(null);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModMenuUserId(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [modMenuUserId]);
 
   const currentRoom = useMemo(
     () => rooms.find((r) => r.roomId === selectedRoomId) || rooms[0] || null,
@@ -400,7 +420,7 @@ export function TelegramRightColumn({
                   {(effectiveProfileUser.fingerprint || '').slice(0, 19)}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                  ECDH P-256 Identity {effectiveProfileUser.verified ? '· Verified' : ''}
+                  PQ Hybrid Identity (ML-KEM-1024 · ML-DSA-87){effectiveProfileUser.verified ? ' · Verified' : ''}
                 </div>
               </div>
             </div>
@@ -803,10 +823,10 @@ export function TelegramRightColumn({
             <Lock size={19} style={{ color: '#31B545', flexShrink: 0 }} />
             <div style={{ minWidth: 0, flex: 1 }}>
               <div style={{ fontSize: '14px', fontWeight: 500 }}>
-                AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}
+                ML-KEM-1024 + AES-256-GCM · Ratchet Gen #{currentRoom.ratchetGeneration}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                Experimental client-side encryption
+                Post-quantum hybrid E2EE active
               </div>
             </div>
           </div>
@@ -901,11 +921,15 @@ export function TelegramRightColumn({
                 return (
                   <div
                     key={member.userId}
+                    ref={(el) => {
+                      if (menuOpen) activeModRowRef.current = el;
+                    }}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
                       gap: '2px',
                       position: 'relative',
+                      zIndex: menuOpen ? 45 : undefined,
                     }}
                   >
                     <button
@@ -979,129 +1003,140 @@ export function TelegramRightColumn({
                       </button>
                     )}
 
-                    {canMod && menuOpen && (
-                      <div
-                        className="tg-menu-popover"
-                        role="menu"
-                        data-testid={`mod-menu-popover-${member.username}`}
-                        style={{
-                          position: 'absolute',
-                          right: 6,
-                          top: 48,
-                          minWidth: 230,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item"
-                          onClick={() =>
-                            runModeration({
-                              targetUserId: member.userId,
-                              targetName: member.displayName,
-                              scope: 'room',
-                              targetId: currentRoom.roomId,
-                              action: 'kick',
-                              scopeLabel: `#${currentRoom.name}`,
-                            })
-                          }
-                        >
-                          <UserMinus size={15} style={{ color: '#F59E0B' }} />
-                          <span>Kick from #{currentRoom.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item tg-menu-item-danger"
-                          onClick={() =>
-                            runModeration({
-                              targetUserId: member.userId,
-                              targetName: member.displayName,
-                              scope: 'room',
-                              targetId: currentRoom.roomId,
-                              action: 'ban',
-                              scopeLabel: `#${currentRoom.name}`,
-                            })
-                          }
-                        >
-                          <Ban size={15} />
-                          <span>Ban from #{currentRoom.name}</span>
-                        </button>
-
-                        {parentSpace && (
-                          <>
-                            <div
-                              style={{
-                                height: 1,
-                                backgroundColor: 'var(--tg-border)',
-                                margin: '3px 6px',
-                              }}
-                            />
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="tg-menu-item"
-                              onClick={() =>
-                                runModeration({
-                                  targetUserId: member.userId,
-                                  targetName: member.displayName,
-                                  scope: 'space',
-                                  targetId: parentSpace.spaceId,
-                                  action: 'kick',
-                                  scopeLabel: parentSpace.name,
-                                })
-                              }
-                            >
-                              <UserMinus size={15} style={{ color: '#F59E0B' }} />
-                              <span>Kick from {parentSpace.name}</span>
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="tg-menu-item tg-menu-item-danger"
-                              onClick={() =>
-                                runModeration({
-                                  targetUserId: member.userId,
-                                  targetName: member.displayName,
-                                  scope: 'space',
-                                  targetId: parentSpace.spaceId,
-                                  action: 'ban',
-                                  scopeLabel: parentSpace.name,
-                                })
-                              }
-                            >
-                              <Ban size={15} />
-                              <span>Ban from {parentSpace.name}</span>
-                            </button>
-                          </>
-                        )}
-
-                        <div
+                    <AnimatePresence>
+                      {canMod && menuOpen && (
+                        <motion.div
+                          className="tweb-btn-menu tweb-popover-menu"
+                          role="menu"
+                          data-testid={`mod-menu-popover-${member.username}`}
+                          initial={{ opacity: 0, scale: 0.88, y: -4 }}
+                          animate={{ opacity: 1, scale: 1, y: 0 }}
+                          exit={{ opacity: 0, scale: 0.9, y: -4 }}
+                          transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
                           style={{
-                            height: 1,
-                            backgroundColor: 'var(--tg-border)',
-                            margin: '3px 6px',
+                            position: 'absolute',
+                            right: 6,
+                            top: 48,
+                            minWidth: 230,
+                            transformOrigin: 'top right',
                           }}
-                        />
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="tg-menu-item tg-menu-item-danger"
-                          onClick={() =>
-                            runModeration({
-                              targetUserId: member.userId,
-                              targetName: member.displayName,
-                              scope: 'global',
-                              action: member.banned ? 'unban' : 'ban',
-                              scopeLabel: 'Global Server',
-                            })
-                          }
                         >
-                          <ShieldAlert size={15} />
-                          <span>{member.banned ? 'Unban Globally' : 'Ban Account Globally'}</span>
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item"
+                            onClick={() =>
+                              runModeration({
+                                targetUserId: member.userId,
+                                targetName: member.displayName,
+                                scope: 'room',
+                                targetId: currentRoom.roomId,
+                                action: 'kick',
+                                scopeLabel: `#${currentRoom.name}`,
+                              })
+                            }
+                          >
+                            <span
+                              className="tweb-btn-menu-item-icon"
+                              style={{ color: '#F59E0B', opacity: 1 }}
+                            >
+                              <UserMinus size={16} />
+                            </span>
+                            <span>Kick from #{currentRoom.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item danger"
+                            onClick={() =>
+                              runModeration({
+                                targetUserId: member.userId,
+                                targetName: member.displayName,
+                                scope: 'room',
+                                targetId: currentRoom.roomId,
+                                action: 'ban',
+                                scopeLabel: `#${currentRoom.name}`,
+                              })
+                            }
+                          >
+                            <span className="tweb-btn-menu-item-icon">
+                              <Ban size={16} />
+                            </span>
+                            <span>Ban from #{currentRoom.name}</span>
+                          </button>
+
+                          {parentSpace && (
+                            <>
+                              <hr className="tweb-btn-menu-hr" />
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="tweb-btn-menu-item"
+                                onClick={() =>
+                                  runModeration({
+                                    targetUserId: member.userId,
+                                    targetName: member.displayName,
+                                    scope: 'space',
+                                    targetId: parentSpace.spaceId,
+                                    action: 'kick',
+                                    scopeLabel: parentSpace.name,
+                                  })
+                                }
+                              >
+                                <span
+                                  className="tweb-btn-menu-item-icon"
+                                  style={{ color: '#F59E0B', opacity: 1 }}
+                                >
+                                  <UserMinus size={16} />
+                                </span>
+                                <span>Kick from {parentSpace.name}</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="tweb-btn-menu-item danger"
+                                onClick={() =>
+                                  runModeration({
+                                    targetUserId: member.userId,
+                                    targetName: member.displayName,
+                                    scope: 'space',
+                                    targetId: parentSpace.spaceId,
+                                    action: 'ban',
+                                    scopeLabel: parentSpace.name,
+                                  })
+                                }
+                              >
+                                <span className="tweb-btn-menu-item-icon">
+                                  <Ban size={16} />
+                                </span>
+                                <span>Ban from {parentSpace.name}</span>
+                              </button>
+                            </>
+                          )}
+
+                          <hr className="tweb-btn-menu-hr" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="tweb-btn-menu-item danger"
+                            onClick={() =>
+                              runModeration({
+                                targetUserId: member.userId,
+                                targetName: member.displayName,
+                                scope: 'global',
+                                action: member.banned ? 'unban' : 'ban',
+                                scopeLabel: 'Global Server',
+                              })
+                            }
+                          >
+                            <span className="tweb-btn-menu-item-icon">
+                              <ShieldAlert size={16} />
+                            </span>
+                            <span>{member.banned ? 'Unban Globally' : 'Ban Account Globally'}</span>
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 );
               })}

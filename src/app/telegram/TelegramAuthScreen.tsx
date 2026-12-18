@@ -7,6 +7,7 @@ export function TelegramAuthScreen() {
   const { savedAccounts, registerAccount, loginAccount, switchAccount, removeSavedAccount } =
     useCinnyNode();
   const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [modeTouched, setModeTouched] = useState(false);
   const [username, setUsername] = useState(() => savedAccounts[0]?.username || '');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
@@ -34,13 +35,15 @@ export function TelegramAuthScreen() {
       .then((data) => {
         if (controller.signal.aborted) return;
         setPolicy(data);
-        if (data.isFirstUser) setMode('register');
+        if (!modeTouched && savedAccounts.length === 0) {
+          setMode(data.isFirstUser ? 'register' : 'login');
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setPolicyError(true);
       });
     return () => controller.abort();
-  }, [retry]);
+  }, [retry, modeTouched, savedAccounts.length]);
 
   const registering = mode === 'register';
   const needsKey = registering && !policy?.isFirstUser && policy?.requireRegistrationKey;
@@ -202,6 +205,7 @@ export function TelegramAuthScreen() {
               className="tg-btn tg-btn-ghost"
               disabled={busy}
               onClick={() => {
+                setModeTouched(true);
                 setMode(registering ? 'login' : 'register');
                 setPassword('');
                 setError('');

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
   Bookmark,
@@ -1140,7 +1141,7 @@ export function TelegramLeftColumn({
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {currentUser?.deviceId} · Review device keys
+                  {currentUser?.deviceId} · ML-KEM-1024 + P-384
                 </div>
               </div>
             </button>
@@ -1227,167 +1228,187 @@ export function TelegramLeftColumn({
             {isSearching ? <ArrowLeft size={20} /> : <Menu size={21} />}
           </button>
 
-          {menuOpen && (
-            <div
-              className="tg-menu-popover"
-              role="menu"
-              style={{
-                position: 'absolute',
-                top: 46,
-                left: 0,
-                minWidth: 248,
-              }}
-            >
-              {/* Current Account Summary */}
-              {currentUser && (
+          <AnimatePresence>
+            {menuOpen && (
+              <motion.div
+                className="tweb-btn-menu tweb-popover-menu"
+                role="menu"
+                data-testid="tg-hamburger-menu"
+                initial={{ opacity: 0, scale: 0.88, y: -4 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.9, y: -4 }}
+                transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
+                style={{
+                  position: 'absolute',
+                  top: 46,
+                  left: 0,
+                  minWidth: 248,
+                  transformOrigin: 'top left',
+                }}
+              >
+                {/* Current Account Summary */}
+                {currentUser && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tweb-btn-menu-item"
+                    style={{ height: 52, gap: '12px' }}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setLeftScreen('settings');
+                    }}
+                  >
+                    <TelegramAvatar
+                      name={currentUser.displayName}
+                      seed={currentUser.userId}
+                      avatarUrl={currentUser.avatarUrl}
+                      avatarColor={currentUser.avatarColor}
+                      size={34}
+                      online
+                    />
+                    <div style={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}>
+                      <div
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {currentUser.displayName}
+                      </div>
+                      <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
+                        @{currentUser.username}
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                <hr className="tweb-btn-menu-hr" />
+
                 <button
                   type="button"
-                  className="tg-menu-item"
-                  style={{ height: 52, marginBottom: '4px' }}
+                  role="menuitem"
+                  className="tweb-btn-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setLeftScreen('saved');
+                  }}
+                >
+                  <span className="tweb-btn-menu-item-icon">
+                    <Bookmark size={17} />
+                  </span>
+                  <span>Saved Messages</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tweb-btn-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setLeftScreen('contacts');
+                  }}
+                >
+                  <span className="tweb-btn-menu-item-icon">
+                    <Users size={17} />
+                  </span>
+                  <span>Contacts</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tweb-btn-menu-item"
                   onClick={() => {
                     setMenuOpen(false);
                     setLeftScreen('settings');
                   }}
                 >
-                  <TelegramAvatar
-                    name={currentUser.displayName}
-                    seed={currentUser.userId}
-                    avatarUrl={currentUser.avatarUrl}
-                    avatarColor={currentUser.avatarColor}
-                    size={34}
-                    online
-                  />
-                  <div style={{ flex: 1, minWidth: 0, lineHeight: 1.25 }}>
-                    <div
-                      style={{
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
+                  <span className="tweb-btn-menu-item-icon">
+                    <Settings size={17} />
+                  </span>
+                  <span>Settings &amp; Themes</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tweb-btn-menu-item"
+                  onClick={() => {
+                    setThemeId(isLightMode ? 'dark' : 'light');
+                    setAccentColor(isLightMode ? '#8774E1' : '#3390EC');
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span className="tweb-btn-menu-item-icon">
+                    {isLightMode ? <Moon size={17} /> : <Sun size={17} />}
+                  </span>
+                  <span>{isLightMode ? 'Night Mode' : 'Day Mode'}</span>
+                </button>
+
+                {canAccessAdmin && (
+                  <>
+                    <hr className="tweb-btn-menu-hr" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tweb-btn-menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAdmin();
                       }}
                     >
-                      {currentUser.displayName}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--tg-text-muted)' }}>
-                      @{currentUser.username}
-                    </div>
-                  </div>
-                </button>
-              )}
-
-              <div style={{ height: 1, backgroundColor: 'var(--tg-border)', margin: '2px 6px' }} />
-
-              <button
-                type="button"
-                role="menuitem"
-                className="tg-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setLeftScreen('saved');
-                }}
-              >
-                <Bookmark size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                <span>Saved Messages</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className="tg-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setLeftScreen('contacts');
-                }}
-              >
-                <Users size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                <span>Contacts</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className="tg-menu-item"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setLeftScreen('settings');
-                }}
-              >
-                <Settings size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                <span>Settings &amp; Themes</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                className="tg-menu-item"
-                onClick={() => {
-                  setThemeId(isLightMode ? 'dark' : 'light');
-                  setAccentColor(isLightMode ? '#8774E1' : '#3390EC');
-                  setMenuOpen(false);
-                }}
-              >
-                {isLightMode ? (
-                  <Moon size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                ) : (
-                  <Sun size={18} style={{ color: 'var(--tg-text-muted)' }} />
-                )}
-                <span>{isLightMode ? 'Night Mode' : 'Day Mode'}</span>
-              </button>
-
-              {canAccessAdmin && (
-                <>
-                  <div style={{ height: 1, backgroundColor: 'var(--tg-border)', margin: '2px 6px' }} />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tg-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenAdmin();
-                    }}
-                  >
-                    <Shield size={18} style={{ color: 'var(--tg-accent)' }} />
-                    <span style={{ flex: 1 }}>Server Admin</span>
-                    {pendingJoinCount > 0 && (
                       <span
-                        style={{
-                          minWidth: 20,
-                          height: 20,
-                          padding: '0 6px',
-                          borderRadius: '999px',
-                          backgroundColor: '#EF5350',
-                          color: '#FFFFFF',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
+                        className="tweb-btn-menu-item-icon"
+                        style={{ color: 'var(--tg-accent)', opacity: 1 }}
                       >
-                        {pendingJoinCount}
+                        <Shield size={17} />
                       </span>
-                    )}
-                  </button>
-                </>
-              )}
+                      <span style={{ flex: 1 }}>Server Admin</span>
+                      {pendingJoinCount > 0 && (
+                        <span
+                          style={{
+                            minWidth: 20,
+                            height: 20,
+                            padding: '0 6px',
+                            borderRadius: '999px',
+                            backgroundColor: '#EF5350',
+                            color: '#FFFFFF',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {pendingJoinCount}
+                        </span>
+                      )}
+                    </button>
+                  </>
+                )}
 
-              <div style={{ height: 1, backgroundColor: 'var(--tg-border)', margin: '2px 6px' }} />
+                <hr className="tweb-btn-menu-hr" />
 
-              <button
-                type="button"
-                role="menuitem"
-                className="tg-menu-item tg-menu-item-danger"
-                onClick={() => {
-                  setMenuOpen(false);
-                  logoutAccount();
-                }}
-              >
-                <LogOut size={18} />
-                <span>Log Out</span>
-              </button>
-            </div>
-          )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tweb-btn-menu-item danger"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    logoutAccount();
+                  }}
+                >
+                  <span className="tweb-btn-menu-item-icon">
+                    <LogOut size={17} />
+                  </span>
+                  <span>Log Out</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Telegram Rounded Search Pill */}
@@ -1867,55 +1888,69 @@ export function TelegramLeftColumn({
           zIndex: 25,
         }}
       >
-        {fabMenuOpen && (
-          <div
-            className="tg-menu-popover"
-            role="menu"
-            style={{
-              position: 'absolute',
-              right: 0,
-              bottom: 64,
-              minWidth: 210,
-            }}
-          >
-            <button
-              type="button"
-              role="menuitem"
-              className="tg-menu-item"
-              onClick={() => {
-                setFabMenuOpen(false);
-                setIsCreateRoomOpen(true);
+        <AnimatePresence>
+          {fabMenuOpen && (
+            <motion.div
+              className="tweb-btn-menu tweb-popover-menu"
+              role="menu"
+              data-testid="tg-fab-menu"
+              initial={{ opacity: 0, scale: 0.88, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.9, y: 6 }}
+              transition={{ duration: 0.14, ease: [0.32, 0.72, 0, 1] }}
+              style={{
+                position: 'absolute',
+                right: 0,
+                bottom: 64,
+                minWidth: 224,
+                transformOrigin: 'bottom right',
               }}
             >
-              <MessageSquarePlus size={18} style={{ color: 'var(--tg-text-muted)' }} />
-              <span>New Group / Channel</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="tg-menu-item"
-              onClick={() => {
-                setFabMenuOpen(false);
-                setIsCreateSpaceOpen(true);
-              }}
-            >
-              <FolderPlus size={18} style={{ color: 'var(--tg-text-muted)' }} />
-              <span>New Server Folder</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className="tg-menu-item"
-              onClick={() => {
-                setFabMenuOpen(false);
-                setLeftScreen('contacts');
-              }}
-            >
-              <Users size={18} style={{ color: 'var(--tg-text-muted)' }} />
-              <span>New Direct Message</span>
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                role="menuitem"
+                className="tweb-btn-menu-item"
+                onClick={() => {
+                  setFabMenuOpen(false);
+                  setIsCreateRoomOpen(true);
+                }}
+              >
+                <span className="tweb-btn-menu-item-icon">
+                  <MessageSquarePlus size={17} />
+                </span>
+                <span>New Group / Channel</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tweb-btn-menu-item"
+                onClick={() => {
+                  setFabMenuOpen(false);
+                  setIsCreateSpaceOpen(true);
+                }}
+              >
+                <span className="tweb-btn-menu-item-icon">
+                  <FolderPlus size={17} />
+                </span>
+                <span>New Server Folder</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tweb-btn-menu-item"
+                onClick={() => {
+                  setFabMenuOpen(false);
+                  setLeftScreen('contacts');
+                }}
+              >
+                <span className="tweb-btn-menu-item-icon">
+                  <Users size={17} />
+                </span>
+                <span>New Direct Message</span>
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <button
           type="button"

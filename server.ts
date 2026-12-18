@@ -11,6 +11,13 @@ export { sanitizeTextInput } from './src/server/createApp.js';
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
+  process.on('uncaughtException', (err) => {
+    console.error('[tizi-server] Caught exception:', err?.message || err);
+  });
+  process.on('unhandledRejection', (reason) => {
+    console.error('[tizi-server] Caught unhandled rejection:', reason);
+  });
+
   const db = new TiziDatabase();
   await db.ready();
   let realtime: ReturnType<typeof createRealtimeServer> | undefined;
