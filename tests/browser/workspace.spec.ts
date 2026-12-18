@@ -100,6 +100,22 @@ test('desktop and mobile: sign in, drafts, send recovery, themes, chat info and 
   await expect(composer).toHaveValue('A line break\n');
   await composer.fill('');
 
+  await page.getByRole('button', { name: 'Open emoji and stickers', exact: true }).click();
+  const emojiPicker = page.getByRole('dialog', { name: 'Emoji and stickers' });
+  await expect(emojiPicker).toBeVisible();
+  await expect(emojiPicker.getByRole('button', { name: 'Smileys & Emotion', exact: true })).toBeVisible();
+  const emojiSearch = emojiPicker.getByRole('textbox', { name: 'Search emoji', exact: true });
+  await emojiSearch.fill('coffee');
+  await emojiPicker.getByRole('button', { name: 'hot beverage', exact: true }).click();
+  await expect(composer).toHaveValue('☕️');
+  await emojiPicker.getByRole('button', { name: 'Clear search', exact: true }).click();
+  await expect(emojiPicker.getByRole('button', { name: 'grinning face', exact: true })).toBeVisible();
+  await expect(emojiPicker.getByRole('button', { name: 'Recent emoji', exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('desktop-emoji-picker.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await expect(emojiPicker).not.toBeVisible();
+  await composer.fill('');
+
   await page.getByRole('button', { name: 'Open menu', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Settings & Themes' }).click();
   for (const theme of ['light', 'silver', 'oled', 'dark']) {
@@ -124,5 +140,12 @@ test('desktop and mobile: sign in, drafts, send recovery, themes, chat info and 
   await page.mouse.move(0, 0);
   await page.screenshot({ path: testInfo.outputPath('mobile-chat.png'), fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.getByRole('button', { name: 'Open emoji and stickers', exact: true }).click();
+  await expect(emojiPicker.getByRole('button', { name: 'grinning face', exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('mobile-emoji-picker.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(emojiPicker).not.toBeVisible();
   expect(errors).toEqual([]);
 });

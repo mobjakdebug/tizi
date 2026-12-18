@@ -24,7 +24,6 @@ import {
   Pencil,
   Phone,
   Pin,
-  Plus,
   Search,
   SendHorizontal,
   Smile,
@@ -60,13 +59,7 @@ import {
 } from './telegramTheme';
 import { isNearTimelineBottom, shouldSendOnEnter } from './telegramUx';
 import { useDialogFocus } from './useDialogFocus';
-
-const QUICK_EMOJIS = [
-  '😀', '😂', '🥹', '😍', '🥰', '😎', '🤔', '🫡', '🥳', '😭',
-  '🤯', '🔥', '🚀', '🎉', '❤️', '💜', '💙', '💚', '🧡', '👍',
-  '👎', '🙌', '👏', '🤝', '🙏', '👀', '✨', '💯', '⚡', '☕',
-  '🍕', '🎮', '💻', '🔒', '🛡️', '🌟', '🎯', '🏆', '💎', '🌈',
-];
+import { TelegramEmojiPicker, type ExpressionTab } from './TelegramEmojiPicker';
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '🎉', '😂', '👀'];
 
@@ -159,7 +152,7 @@ export function TelegramChatColumn({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [expressionOpen, setExpressionOpen] = useState(false);
-  const [expressionTab, setExpressionTab] = useState<'emojis' | 'stickers' | 'gifs'>('emojis');
+  const [expressionTab, setExpressionTab] = useState<ExpressionTab>('emojis');
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [showPollModal, setShowPollModal] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
@@ -433,6 +426,19 @@ export function TelegramChatColumn({
     requestAnimationFrame(() => {
       ta.focus();
       ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+    });
+  };
+
+  const insertAtSelection = (text: string) => {
+    const ta = textareaRef.current;
+    const start = ta?.selectionStart ?? composerText.length;
+    const end = ta?.selectionEnd ?? composerText.length;
+    const next = `${composerText.slice(0, start)}${text}${composerText.slice(end)}`;
+    setComposerText(next);
+    requestAnimationFrame(() => {
+      ta?.focus();
+      const caret = start + text.length;
+      ta?.setSelectionRange(caret, caret);
     });
   };
 
@@ -2083,272 +2089,27 @@ export function TelegramChatColumn({
             </div>
           )}
 
-          {/* Emoji / Stickers / GIFs Popover */}
           {expressionOpen && (
-            <div
-              ref={exprRef}
-              className="tg-menu-popover"
-              style={{
-                position: 'absolute',
-                left: 0,
-                bottom: 'calc(100% + 10px)',
-                width: 'min(360px, calc(100vw - 24px))',
-                padding: '10px',
-                gap: '10px',
-              }}
-            >
-              <div style={{ display: 'flex', gap: '4px', borderBottom: '1px solid var(--tg-border)', paddingBottom: '8px' }}>
-                {(
-                  [
-                    { id: 'emojis', label: 'Emoji' },
-                    { id: 'stickers', label: `Stickers (${stickers.length})` },
-                    { id: 'gifs', label: `GIFs (${gifs.length})` },
-                  ] as const
-                ).map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => setExpressionTab(t.id)}
-                    style={{
-                      flex: 1,
-                      height: 32,
-                      borderRadius: '8px',
-                      border: 'none',
-                      backgroundColor:
-                        expressionTab === t.id ? 'var(--tg-accent-soft)' : 'transparent',
-                      color:
-                        expressionTab === t.id ? 'var(--tg-accent)' : 'var(--tg-text-muted)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-
-              {expressionTab === 'emojis' && (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(8, 1fr)',
-                    gap: '4px',
-                    maxHeight: 210,
-                    overflowY: 'auto',
-                  }}
-                >
-                  {QUICK_EMOJIS.map((em) => (
-                    <button
-                      key={em}
-                      type="button"
-                      onClick={() => {
-                        setComposerText((prev) => `${prev}${em}`);
-                        textareaRef.current?.focus();
-                      }}
-                      style={{
-                        height: 36,
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: 'transparent',
-                        fontSize: '21px',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {em}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {expressionTab === 'stickers' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(4, 1fr)',
-                      gap: '8px',
-                      maxHeight: 190,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    {stickers.length === 0 ? (
-                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 8px', fontSize: '13px', color: 'var(--tg-text-muted)' }}>
-                        No custom stickers yet. Upload one below.
-                      </div>
-                    ) : (
-                      stickers.map((st) => (
-                        <div key={st.stickerId} style={{ position: 'relative' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              sendMessage('', undefined, st, undefined);
-                              setExpressionOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              aspectRatio: '1',
-                              borderRadius: '10px',
-                              border: '1px solid var(--tg-border)',
-                              backgroundColor: 'var(--tg-bg-hover)',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              padding: '6px',
-                            }}
-                          >
-                            {st.url || st.svgOrUrl?.startsWith('data:') || st.svgOrUrl?.startsWith('http') || st.svgOrUrl?.startsWith('/') ? (
-                              <img
-                                src={st.url || st.svgOrUrl}
-                                alt={st.name}
-                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                              />
-                            ) : (
-                              <span style={{ fontSize: '30px' }}>{st.svgOrUrl}</span>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete sticker ${st.name}`}
-                            onClick={() => deleteCustomSticker(st.stickerId)}
-                            style={{
-                              position: 'absolute',
-                              top: -4,
-                              right: -4,
-                              width: 18,
-                              height: 18,
-                              borderRadius: '50%',
-                              border: 'none',
-                              backgroundColor: '#EF5350',
-                              color: '#FFFFFF',
-                              fontSize: '10px',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => stickerUploadRef.current?.click()}
-                    style={{
-                      height: 34,
-                      borderRadius: '9px',
-                      border: '1px solid var(--tg-border)',
-                      backgroundColor: 'var(--tg-bg-hover)',
-                      color: 'var(--tg-text-primary)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <Plus size={15} />
-                    <span>Upload Sticker</span>
-                  </button>
-                </div>
-              )}
-
-              {expressionTab === 'gifs' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(2, 1fr)',
-                      gap: '8px',
-                      maxHeight: 190,
-                      overflowY: 'auto',
-                    }}
-                  >
-                    {gifs.length === 0 ? (
-                      <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '18px 8px', fontSize: '13px', color: 'var(--tg-text-muted)' }}>
-                        No GIFs uploaded yet.
-                      </div>
-                    ) : (
-                      gifs.map((g) => (
-                        <div key={g.gifId} style={{ position: 'relative' }}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              sendMessage('', undefined, undefined, g);
-                              setExpressionOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              height: 88,
-                              borderRadius: '10px',
-                              border: '1px solid var(--tg-border)',
-                              overflow: 'hidden',
-                              padding: 0,
-                              cursor: 'pointer',
-                              backgroundColor: 'var(--tg-bg-hover)',
-                            }}
-                          >
-                            <img
-                              src={g.previewUrl || g.url}
-                              alt={g.title}
-                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Delete GIF ${g.title}`}
-                            onClick={() => deleteCustomGif(g.gifId)}
-                            style={{
-                              position: 'absolute',
-                              top: 4,
-                              right: 4,
-                              width: 20,
-                              height: 20,
-                              borderRadius: '50%',
-                              border: 'none',
-                              backgroundColor: 'rgba(0,0,0,0.65)',
-                              color: '#FFFFFF',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => gifUploadRef.current?.click()}
-                    style={{
-                      height: 34,
-                      borderRadius: '9px',
-                      border: '1px solid var(--tg-border)',
-                      backgroundColor: 'var(--tg-bg-hover)',
-                      color: 'var(--tg-text-primary)',
-                      fontSize: '12.5px',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px',
-                    }}
-                  >
-                    <Plus size={15} />
-                    <span>Upload GIF</span>
-                  </button>
-                </div>
-              )}
+            <div ref={exprRef} className="tg-expression-popover">
+              <TelegramEmojiPicker
+                mode={expressionTab}
+                onModeChange={setExpressionTab}
+                onSelectEmoji={insertAtSelection}
+                stickers={stickers}
+                gifs={gifs}
+                onSelectSticker={(sticker) => {
+                  void sendMessage('', undefined, sticker, undefined);
+                  setExpressionOpen(false);
+                }}
+                onSelectGif={(gif) => {
+                  void sendMessage('', undefined, undefined, gif);
+                  setExpressionOpen(false);
+                }}
+                onDeleteSticker={deleteCustomSticker}
+                onDeleteGif={deleteCustomGif}
+                onUploadSticker={() => stickerUploadRef.current?.click()}
+                onUploadGif={() => gifUploadRef.current?.click()}
+              />
             </div>
           )}
 
@@ -2384,24 +2145,9 @@ export function TelegramChatColumn({
             </div>
           )}
 
-          {/* Composer Row: Pill Input + Circular Send/Mic FAB */}
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: isMobile ? '6px' : '8px' }}>
-            {/* Main Composer Pill */}
-            <div
-              className="tg-composer-surface"
-              style={{
-                flex: 1,
-                minWidth: 0,
-                backgroundColor: 'var(--tg-bg-primary)',
-                borderRadius: 'var(--composer-pill-radius)',
-                border: '1px solid var(--tg-border)',
-                boxShadow: 'var(--tg-shadow-float)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'visible',
-              }}
-            >
-              {/* Reply or Edit Banner inside top of Composer Pill */}
+          {/* Composer pill */}
+          <div className="tg-composer-pill">
+            {/* Reply or Edit Banner inside top of Composer Pill */}
               {(replyingToEvent || editingEvent) && (
                 <div
                   style={{
@@ -2589,6 +2335,14 @@ export function TelegramChatColumn({
                   >
                     Cancel
                   </button>
+                  <button
+                    type="button"
+                    className="tg-composer-send"
+                    aria-label="Send voice message"
+                    onClick={finishVoiceRecording}
+                  >
+                    <SendHorizontal size={20} />
+                  </button>
                 </div>
               ) : (
                 <div
@@ -2604,10 +2358,11 @@ export function TelegramChatColumn({
                   <button
                     type="button"
                     className="tg-icon-btn"
-                    title="Emoji, Stickers & GIFs"
-                    aria-label="Open emoji, stickers, and GIFs"
+                    title="Emoji and stickers"
+                    aria-label="Open emoji and stickers"
                     onClick={() => {
                       setAttachMenuOpen(false);
+                      if (!expressionOpen) setExpressionTab('emojis');
                       setExpressionOpen((v) => !v);
                     }}
                     style={{
@@ -2794,56 +2549,26 @@ export function TelegramChatColumn({
                       </div>
                     )}
                   </div>
+
+                  <button
+                    type="button"
+                    className={`tg-composer-send${composerText.trim().length === 0 ? ' is-secondary' : ''}`}
+                    aria-label={composerText.trim().length > 0 ? 'Send message' : 'Record voice message'}
+                    disabled={composerText.trim().length > 0 ? sending : !canSendMessages}
+                    onClick={composerText.trim().length > 0 ? handleSendText : startVoiceRecording}
+                  >
+                    {composerText.trim().length > 0 ? (
+                      sending ? (
+                        <Clock size={20} />
+                      ) : (
+                        <SendHorizontal size={20} />
+                      )
+                    ) : (
+                      <Mic size={20} />
+                    )}
+                  </button>
                 </div>
               )}
-            </div>
-
-            {/* Separate Circular Send / Voice Note FAB (Signature Telegram Web A!) */}
-            {isRecordingVoice ? (
-              <button
-                type="button"
-                className="tg-fab"
-                style={isMobile ? { width: 44, height: 44 } : undefined}
-                aria-label="Send voice message"
-                onClick={finishVoiceRecording}
-              >
-                <SendHorizontal size={isMobile ? 19 : 22} />
-              </button>
-            ) : composerText.trim().length > 0 ? (
-              <button
-                type="button"
-                className="tg-fab"
-                style={isMobile ? { width: 44, height: 44 } : undefined}
-                aria-label="Send message"
-                disabled={sending}
-                onClick={handleSendText}
-              >
-                {sending ? <Clock size={22} /> : <SendHorizontal size={isMobile ? 19 : 22} />}
-              </button>
-            ) : (
-              <button
-                type="button"
-                aria-label="Record voice message"
-                disabled={!canSendMessages}
-                onClick={startVoiceRecording}
-                style={{
-                  width: isMobile ? 44 : 54,
-                  height: isMobile ? 44 : 54,
-                  borderRadius: '50%',
-                  border: '1px solid var(--tg-border)',
-                  backgroundColor: 'var(--tg-bg-primary)',
-                  color: 'var(--tg-text-muted)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                  boxShadow: 'var(--tg-shadow-float)',
-                }}
-              >
-                <Mic size={isMobile ? 20 : 22} />
-              </button>
-            )}
           </div>
         </div>
       </div>

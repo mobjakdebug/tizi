@@ -1,4 +1,5 @@
 @import './telegram-a-primitives.css';
+@import './telegram-emoji.css';
 
 /* Telegram A proportions with tizi's existing React and API architecture. */
 
@@ -1140,11 +1141,45 @@ button.tg-info-row:hover {
 .tg-folder-tab[data-active='true'] .tg-folder-count {
   background: var(--tg-accent-soft);
 }
-.tg-composer-surface {
+.tg-composer-pill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--tg-border);
   border-radius: var(--composer-pill-radius);
+  background-color: var(--tg-bg-primary);
+  box-shadow: var(--tg-shadow-float);
 }
-.tg-composer-surface:focus-within {
-  box-shadow: 0 0 0 1px var(--tg-accent), var(--tg-shadow-bubble) !important;
+.tg-composer-pill:focus-within {
+  border-color: var(--tg-accent);
+}
+.tg-composer-send {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--composer-main-button-width, 2.5rem);
+  height: var(--composer-main-button-height, 2.5rem);
+  padding: 0;
+  border: none;
+  border-radius: var(--composer-control-radius, 1.25rem);
+  background-color: var(--tg-accent);
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.tg-composer-send.is-secondary {
+  background-color: transparent;
+  color: var(--tg-text-muted);
+}
+.tg-composer-send.is-secondary:hover {
+  background-color: var(--tg-bg-hover);
+  color: var(--tg-text-primary);
+}
+.tg-composer-send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .tg-send-error {
   display: flex;
