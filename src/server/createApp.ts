@@ -146,6 +146,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
         : [],
       discoverableSpaces: currentUser ? db.getDiscoverableSpacesForUser(currentUser) : [],
       discoverableRooms: currentUser ? db.getDiscoverableRoomsForUser(currentUser) : [],
+      revision: db.getRevision(),
     };
   }
 
@@ -169,9 +170,14 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   // In serverless environments (Vercel), sync latest remote snapshot before handling the request
   // and flush any queued Postgres/MySQL snapshot writes before finishing the HTTP response.
   if (options.flushBeforeResponse) {
-    app.use('/api', async (_req, res, next) => {
+    app.use('/api', async (req, res, next) => {
+      const isMutation =
+        req.method !== 'GET' &&
+        req.method !== 'HEAD' &&
+        !req.path.endsWith('/typing') &&
+        !req.path.endsWith('/heartbeat');
       try {
-        await db.syncBeforeServerlessRequest();
+        await db.syncBeforeServerlessRequest({ force: isMutation });
       } catch {
         // Continue with in-memory state if remote check transiently fails
       }
@@ -213,6 +219,23 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
   // --- Bootstrap & Call Endpoints ---
   app.get('/api/bootstrap', (req, res) => {
     const token = extractToken(req);
+    const currentUser = db.getUserByToken(token);
+    const clientRev = typeof req.query.rev === 'string' ? Number(req.query.rev) : NaN;
+    const serverRev = db.getRevision();
+    if (
+      currentUser &&
+      Number.isFinite(clientRev) &&
+      clientRev > 0 &&
+      clientRev === serverRev
+    ) {
+      res.json({
+        unchanged: true,
+        revision: serverRev,
+        typingByRoom: db.getTypingByRoomForUser(currentUser),
+        callsByRoom: db.getCallsByRoom(),
+      });
+      return;
+    }
     res.json(buildBootstrap(token));
   });
 
@@ -1049,6 +1072,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     if (!room) return;
 
     const {
+      clientId,
       msgtype = 'm.text',
       encryptedPayload,
       plaintextFallback,
@@ -1059,6 +1083,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       stickerData,
       gifData,
     } = req.body as {
+      clientId?: string;
       msgtype?: TimelineEvent['msgtype'];
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
@@ -1069,6 +1094,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       stickerData?: StickerItem;
       gifData?: GifItem;
     };
+    const cleanClientId =
+      typeof clientId === 'string' && clientId.trim() ? clientId.trim().slice(0, 80) : undefined;
 
     if (!encryptedPayload || !encryptedPayload.ciphertext || !encryptedPayload.iv) {
       res.status(400).json({ error: 'Encrypted payload (ciphertext + iv) is required' });
@@ -1160,6 +1187,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     const newEvent: TimelineEvent = {
       eventId: `$ev_${crypto.randomBytes(8).toString('hex')}`,
+      ...(cleanClientId ? { clientId: cleanClientId } : {}),
       roomId,
       senderId: actor.userId,
       timestamp: Date.now(),
@@ -1460,6 +1488,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
     if (!actor) return;
     const {
       roomId,
+      clientId,
       msgtype = 'm.text',
       encryptedPayload,
       plaintextFallback,
@@ -1471,6 +1500,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       gifData,
     } = req.body as {
       roomId?: string;
+      clientId?: string;
       msgtype?: TimelineEvent['msgtype'];
       encryptedPayload?: EncryptedWirePayload;
       plaintextFallback?: string;
@@ -1481,6 +1511,8 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
       stickerData?: StickerItem;
       gifData?: GifItem;
     };
+    const cleanClientId =
+      typeof clientId === 'string' && clientId.trim() ? clientId.trim().slice(0, 80) : undefined;
 
     if (!roomId) {
       res.status(400).json({ error: 'roomId is required' });
@@ -1566,6 +1598,7 @@ export function createTiziApp(options: CreateTiziAppOptions = {}): CreateTiziApp
 
     const newEvent: TimelineEvent = {
       eventId: `$ev_${crypto.randomBytes(8).toString('hex')}`,
+      ...(cleanClientId ? { clientId: cleanClientId } : {}),
       roomId,
       senderId: actor.userId,
       timestamp: Date.now(),

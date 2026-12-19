@@ -240,6 +240,9 @@ export interface GifItem {
 
 export interface TimelineEvent {
   eventId: string;
+  clientId?: string;
+  sendStatus?: 'sending' | 'sent' | 'failed';
+  sendError?: string;
   roomId: string;
   senderId: string;
   timestamp: number;
@@ -421,6 +424,7 @@ export interface BootstrapResponse {
   joinRequests?: JoinRequestItem[];
   discoverableSpaces?: DiscoverableSpaceSummary[];
   discoverableRooms?: DiscoverableRoomSummary[];
+  revision?: number;
 }
 
 export interface CustomContextMenuTarget {

@@ -806,5 +806,90 @@ test('API auth enforcement, unauthenticated bootstrap scrubbing, security header
   }
 });
 
+test('bootstrap revision short-circuit and clientId echo prevent redundant payloads and key remounts', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tizi-rev-clientid-test-'));
+  try {
+    const db = new TiziDatabase(tmpDir);
+    await db.ready();
+    const { app } = createTiziApp({ db, flushBeforeResponse: true });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'speedtester',
+          displayName: 'Speed Tester',
+          password: 'SpeedPassword!99',
+        }),
+      });
+      assert.equal(regRes.status, 201);
+      const regJson = await regRes.json();
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regJson.token}`,
+      };
+      const roomId = regJson.bootstrap.rooms.find((r: { isDirect?: boolean }) => !r.isDirect).roomId;
+      assert.ok(typeof regJson.bootstrap.revision === 'number' && regJson.bootstrap.revision > 0);
+
+      // Polling bootstrap with matching ?rev= returns lightweight unchanged payload
+      const revHit = await (
+        await fetch(`${baseUrl}/api/bootstrap?rev=${regJson.bootstrap.revision}`, { headers: authHeaders })
+      ).json();
+      assert.equal(revHit.unchanged, true);
+      assert.equal(revHit.revision, regJson.bootstrap.revision);
+      assert.equal(revHit.eventsByRoom, undefined);
+
+      // Sending an event echoes clientId and bumps revision
+      const clientId = 'temp_client_key_42';
+      const sendRes = await fetch(`${baseUrl}/api/events/send`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          roomId,
+          clientId,
+          msgtype: 'm.text',
+          encryptedPayload: {
+            algorithm: 'tizi.pq.hybrid.v2',
+            sessionId: 'sess_speed',
+            ratchetIndex: 1,
+            senderDeviceId: regJson.user.deviceId,
+            senderKeyFingerprint: regJson.user.fingerprint,
+            iv: 'iv-speed-1',
+            ciphertext: 'cipher-speed-1',
+            aad: 'aad',
+            mac: 'mac',
+          },
+        }),
+      });
+      assert.equal(sendRes.status, 201);
+      const sentEv = await sendRes.json();
+      assert.equal(sentEv.clientId, clientId);
+
+      // Old revision now returns full updated bootstrap with higher revision and echoed clientId
+      const stalePoll = await (
+        await fetch(`${baseUrl}/api/bootstrap?rev=${regJson.bootstrap.revision}`, { headers: authHeaders })
+      ).json();
+      assert.notEqual(stalePoll.unchanged, true);
+      assert.ok(stalePoll.revision > regJson.bootstrap.revision);
+      assert.equal(
+        stalePoll.eventsByRoom[roomId].some((e: { clientId?: string }) => e.clientId === clientId),
+        true
+      );
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 
 

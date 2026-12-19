@@ -5,6 +5,25 @@
 </div>
 
 <p align="center">
+  <img src="public/screenshots/tizi-for-our-heroes.png" alt="For our heroes, for our people" width="100%" />
+</p>
+
+<div align="center">
+  <h3><em>For our heroes. For our people.</em></h3>
+  <p>
+    For the women who walked uncovered into the wind.<br />
+    For the fathers, mothers, daughters, and sons who stood empty-handed against guns.<br />
+    For every voice they tried to bury in the dark—we will not forget your names, your courage, or the freedom you stood for.
+  </p>
+  <p>
+    When the lights are cut and silence is forced on a nation, people still deserve a way to find each other and speak freely.<br />
+    This project is built with that memory in its heart.
+  </p>
+</div>
+
+---
+
+<p align="center">
   <img src="public/screenshots/tizi-chat.png" alt="tizi chat workspace" width="100%" />
 </p>
 

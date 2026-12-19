@@ -274,11 +274,14 @@ export class TiziDatabase {
   private postgresVersion?: string;
   private lastSyncAt = Date.now();
   private remoteSyncedAt = 0;
+  private stateRevision = 1;
   private lastServerlessCheckAt = 0;
   private readonly isServerless: boolean;
   private readyPromise: Promise<void> = Promise.resolve();
   private externalSyncInFlight: Promise<void> | null = null;
   private externalSyncPending = false;
+  private pendingExternalQueries: Promise<unknown>[] = [];
+  private jsonWriteTimer: ReturnType<typeof setTimeout> | null = null;
   private serverlessSyncInFlight: Promise<void> | null = null;
   private failedLoginAttempts = new Map<
     string,
@@ -949,7 +952,15 @@ export class TiziDatabase {
     this.ensureDefaultWorkspaceStructure();
   }
 
-  public async syncBeforeServerlessRequest(): Promise<void> {
+  public getRevision(): number {
+    return this.stateRevision;
+  }
+
+  private bumpRevision() {
+    this.stateRevision += 1;
+  }
+
+  public async syncBeforeServerlessRequest(options?: { force?: boolean }): Promise<void> {
     await this.ready();
     if (!this.isServerless) return;
     if (this.serverlessSyncInFlight) {
@@ -960,7 +971,7 @@ export class TiziDatabase {
       envPg && !envPg.includes('local-embedded') && (!this.pgPool || !this.pgConnected)
     );
     const now = Date.now();
-    if (!needsPgReconnect && now - this.lastServerlessCheckAt < 250) {
+    if (!needsPgReconnect && !options?.force && now - this.lastServerlessCheckAt < 250) {
       return;
     }
 
@@ -970,8 +981,8 @@ export class TiziDatabase {
       }
       if (this.pgPool && this.pgConnected) {
         try {
-          const sinceTs = Math.max(0, this.remoteSyncedAt - 15000);
-          const [snapRes, evRes, countsRes] = await Promise.all([
+          const sinceTs = Math.max(0, this.remoteSyncedAt - 30000);
+          const [snapRes, evRes, countsRes, kvRes] = await Promise.all([
             this.pgPool.query(
               `SELECT updated_at, CASE WHEN updated_at > $1 THEN payload_json ELSE NULL END AS payload_json
                FROM tizi_snapshots WHERE id = 'primary' LIMIT 1`,
@@ -999,6 +1010,11 @@ export class TiziDatabase {
                   event_count?: number;
                 }>,
               })),
+            this.pgPool
+              .query(
+                `SELECT k, v FROM kv_config WHERE k IN ('read_watermarks_json', 'wrapped_room_keys_json', 'security_policy_json')`
+              )
+              .catch(() => ({ rows: [] as Array<{ k?: string; v?: string }> })),
           ]);
           const row = snapRes.rows?.[0] as
             | { updated_at?: string | number; payload_json?: string | null }
@@ -1012,6 +1028,7 @@ export class TiziDatabase {
                 Number(counts.room_count || 0) > this.state.rooms.length ||
                 Number(counts.event_count || 0) > this.state.events.length));
 
+          let appliedRemoteDelta = false;
           if (needsRelationalFullHydrate) {
             const relState = await this.readPostgresRelationalState(this.pgPool);
             if (relState.hasData) {
@@ -1019,12 +1036,15 @@ export class TiziDatabase {
                 replaceEvents: false,
                 mergeState: true,
               });
+              appliedRemoteDelta = true;
             }
           } else if (row?.payload_json) {
             const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
             this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()), {
-              mergeState: false,
+              mergeState: true,
+              replaceEvents: false,
             });
+            appliedRemoteDelta = true;
           } else if (row?.updated_at) {
             this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
           }
@@ -1040,7 +1060,58 @@ export class TiziDatabase {
             if (extraEvents.length > 0) {
               const roomSet = new Set(this.state.rooms.map((rm) => rm.roomId));
               this.state.events = this.mergeEventsLossless(this.state.events, extraEvents, roomSet);
+              appliedRemoteDelta = true;
             }
+          }
+
+          if (kvRes.rows && kvRes.rows.length > 0) {
+            const kvMap = new Map<string, string>();
+            for (const r of kvRes.rows) {
+              if (r.k && typeof r.v === 'string') kvMap.set(r.k, r.v);
+            }
+            const wmRaw = kvMap.get('read_watermarks_json');
+            if (wmRaw) {
+              try {
+                const parsedWm = JSON.parse(wmRaw) as Record<string, Record<string, number>>;
+                const nextWm: Record<string, Record<string, number>> = {
+                  ...(this.state.readWatermarks || {}),
+                };
+                for (const [rId, map] of Object.entries(parsedWm)) {
+                  if (!map || typeof map !== 'object') continue;
+                  nextWm[rId] = { ...(nextWm[rId] || {}) };
+                  for (const [uid, ts] of Object.entries(map)) {
+                    const num = Number(ts || 0);
+                    if (num > (nextWm[rId][uid] || 0)) {
+                      nextWm[rId][uid] = num;
+                      appliedRemoteDelta = true;
+                    }
+                  }
+                }
+                this.state.readWatermarks = nextWm;
+              } catch {}
+            }
+            const wkRaw = kvMap.get('wrapped_room_keys_json');
+            if (wkRaw) {
+              try {
+                const parsedWk = JSON.parse(wkRaw) as WrappedRoomKeyEnvelope[];
+                if (Array.isArray(parsedWk) && parsedWk.length > 0) {
+                  const prevLen = (this.state.wrappedRoomKeys || []).length;
+                  this.state.wrappedRoomKeys = this.mergeRecordsByKey(
+                    this.state.wrappedRoomKeys || [],
+                    parsedWk,
+                    (wk) =>
+                      `${wk.roomId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
+                  );
+                  if (this.state.wrappedRoomKeys.length !== prevLen) {
+                    appliedRemoteDelta = true;
+                  }
+                }
+              } catch {}
+            }
+          }
+
+          if (appliedRemoteDelta) {
+            this.bumpRevision();
           }
           this.lastServerlessCheckAt = Date.now();
         } catch {
@@ -1058,7 +1129,11 @@ export class TiziDatabase {
             : undefined;
           if (row?.payload_json) {
             const parsed = JSON.parse(row.payload_json) as Partial<TiziDatabaseSnapshot>;
-            this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()));
+            this.applyRemoteSnapshot(parsed, Number(row.updated_at || Date.now()), {
+              mergeState: true,
+              replaceEvents: false,
+            });
+            this.bumpRevision();
           } else if (row?.updated_at) {
             this.remoteSyncedAt = Math.max(this.remoteSyncedAt, Number(row.updated_at));
           }
@@ -1514,7 +1589,12 @@ export class TiziDatabase {
   }
 
   private writeJsonSnapshotSync() {
+    if (this.jsonWriteTimer) {
+      clearTimeout(this.jsonWriteTimer);
+      this.jsonWriteTimer = null;
+    }
     try {
+      if (!fs.existsSync(path.dirname(this.jsonPath))) return;
       const tmpPath = `${this.jsonPath}.tmp`;
       fs.writeFileSync(
         tmpPath,
@@ -1532,6 +1612,30 @@ export class TiziDatabase {
     }
   }
 
+  private scheduleJsonSnapshotWrite() {
+    if (!this.sqliteDb) {
+      this.writeJsonSnapshotSync();
+      return;
+    }
+    if (this.jsonWriteTimer) return;
+    this.jsonWriteTimer = setTimeout(() => {
+      this.jsonWriteTimer = null;
+      this.writeJsonSnapshotSync();
+    }, 150);
+    if (typeof (this.jsonWriteTimer as { unref?: () => void }).unref === 'function') {
+      (this.jsonWriteTimer as { unref: () => void }).unref();
+    }
+  }
+
+  private trackExternalQuery(promise: Promise<unknown>) {
+    const tracked = promise
+      .catch(() => {})
+      .finally(() => {
+        this.pendingExternalQueries = this.pendingExternalQueries.filter((p) => p !== tracked);
+      });
+    this.pendingExternalQueries.push(tracked);
+  }
+
   private syncSessionMutation(params: {
     sessionOp?: 'upsert' | 'delete' | 'replace-all';
     session?: StoredSessionRecord;
@@ -1539,7 +1643,8 @@ export class TiziDatabase {
     user?: StoredUserRecord;
   }) {
     this.lastSyncAt = Date.now();
-    this.writeJsonSnapshotSync();
+    this.bumpRevision();
+    this.scheduleJsonSnapshotWrite();
     for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
       if (!dbInst) continue;
       try {
@@ -1595,11 +1700,68 @@ export class TiziDatabase {
         } catch {}
       }
     }
+    if (this.pgPool && this.pgConnected) {
+      if (params.user) {
+        const u = params.user;
+        this.trackExternalQuery(
+          this.pgPool.query(
+            `INSERT INTO users (user_id, username, display_name, power_level, verified, device_id, fingerprint, banned, created_at, payload_json)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (user_id) DO UPDATE SET
+               username = EXCLUDED.username,
+               display_name = EXCLUDED.display_name,
+               power_level = EXCLUDED.power_level,
+               verified = EXCLUDED.verified,
+               device_id = EXCLUDED.device_id,
+               fingerprint = EXCLUDED.fingerprint,
+               banned = EXCLUDED.banned,
+               payload_json = EXCLUDED.payload_json`,
+            [
+              u.userId,
+              u.username,
+              u.displayName,
+              u.powerLevel,
+              u.verified ? 1 : 0,
+              u.deviceId || '',
+              u.fingerprint || '',
+              u.banned ? 1 : 0,
+              u.createdAt,
+              JSON.stringify(u),
+            ]
+          )
+        );
+      }
+      if (params.sessionOp === 'upsert' && params.session) {
+        const s = params.session;
+        this.trackExternalQuery(
+          this.pgPool.query(
+            `INSERT INTO sessions (token, user_id, created_at, expires_at)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, expires_at = EXCLUDED.expires_at`,
+            [s.token, s.userId, s.createdAt, s.expiresAt ?? null]
+          )
+        );
+      } else if (params.sessionOp === 'delete' && params.token) {
+        const hashed = params.token.startsWith('sha512:')
+          ? params.token
+          : hashSessionToken(params.token);
+        this.trackExternalQuery(
+          this.pgPool.query('DELETE FROM sessions WHERE token = $1 OR token = $2', [
+            params.token,
+            hashed,
+          ])
+        );
+      } else if (params.sessionOp === 'replace-all') {
+        this.enqueueExternalSqlSync();
+      }
+      return;
+    }
     this.enqueueExternalSqlSync();
   }
 
   public syncAllSync() {
     this.lastSyncAt = Date.now();
+    this.bumpRevision();
     // 1. Always write compact atomic JSON snapshot
     this.writeJsonSnapshotSync();
 
@@ -1776,8 +1938,14 @@ export class TiziDatabase {
   }
 
   public async flushExternalSqlAsync(): Promise<void> {
-    if (this.externalSyncInFlight) {
-      await this.externalSyncInFlight.catch(() => {});
+    while (this.externalSyncInFlight || this.pendingExternalQueries.length > 0) {
+      if (this.externalSyncInFlight) {
+        await this.externalSyncInFlight.catch(() => {});
+      }
+      if (this.pendingExternalQueries.length > 0) {
+        const batch = [...this.pendingExternalQueries];
+        await Promise.allSettled(batch);
+      }
     }
   }
 
@@ -4134,10 +4302,63 @@ export class TiziDatabase {
     const changed = nextWatermark > prevWatermark || updatedEvents.length > 0;
     if (changed) {
       this.state.readWatermarks[params.roomId][params.userId] = nextWatermark;
-      for (const ev of updatedEvents) {
-        this.upsertEventRowIncremental(ev);
+      this.lastSyncAt = Date.now();
+      this.bumpRevision();
+      const wmJson = JSON.stringify(this.state.readWatermarks);
+
+      for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
+        if (!dbInst) continue;
+        try {
+          if (updatedEvents.length > 0) {
+            const stmt = dbInst.prepare(
+              'INSERT OR REPLACE INTO events (event_id, room_id, sender_id, msgtype, timestamp, payload_json) VALUES (?, ?, ?, ?, ?, ?)'
+            );
+            for (const ev of updatedEvents) {
+              stmt.run(
+                ev.eventId,
+                ev.roomId,
+                ev.senderId,
+                ev.msgtype,
+                ev.timestamp,
+                JSON.stringify(ev)
+              );
+            }
+          }
+          dbInst
+            .prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)')
+            .run('read_watermarks_json', wmJson);
+        } catch {}
       }
-      this.syncAllSync();
+
+      if (this.pgPool && this.pgConnected) {
+        if (updatedEvents.length > 0) {
+          this.trackExternalQuery(
+            this.pgPool.query(
+              `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
+               SELECT * FROM UNNEST($1::text[], $2::text[], $3::text[], $4::bigint[], $5::text[], $6::text[])
+               ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
+              [
+                updatedEvents.map((ev) => ev.eventId),
+                updatedEvents.map((ev) => ev.roomId),
+                updatedEvents.map((ev) => ev.senderId),
+                updatedEvents.map((ev) => ev.timestamp),
+                updatedEvents.map((ev) => ev.msgtype),
+                updatedEvents.map((ev) => JSON.stringify(ev)),
+              ]
+            )
+          );
+        }
+        this.trackExternalQuery(
+          this.pgPool.query(
+            `INSERT INTO kv_config (k, v) VALUES ('read_watermarks_json', $1)
+             ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`,
+            [wmJson]
+          )
+        );
+      } else if (this.mysqlPool && this.mysqlConnected) {
+        this.enqueueExternalSqlSync();
+      }
+      this.scheduleJsonSnapshotWrite();
     }
     return { changed, lastReadAt: nextWatermark, updatedEvents };
   }
@@ -4813,8 +5034,16 @@ export class TiziDatabase {
     return true;
   }
 
-  private upsertEventRowIncremental(event: TimelineEvent) {
+  private upsertEventRowIncremental(
+    event: TimelineEvent,
+    options?: { updateWatermarks?: boolean }
+  ) {
     this.lastSyncAt = Date.now();
+    this.bumpRevision();
+    const wmJson = options?.updateWatermarks
+      ? JSON.stringify(this.state.readWatermarks || {})
+      : null;
+
     // 1. Incremental single-row upsert in SQLite WAL + Embedded Postgres/MySQL engines
     for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
       if (!dbInst) continue;
@@ -4831,14 +5060,19 @@ export class TiziDatabase {
             event.timestamp,
             JSON.stringify(event)
           );
+        if (wmJson !== null) {
+          dbInst
+            .prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)')
+            .run('read_watermarks_json', wmJson);
+        }
       } catch {
         // Fallback if schema wasn't initialized on embedded instance
       }
     }
-    // 2. Incremental single-row upsert to remote PostgreSQL/Neon pool (even in serverless!) + snapshot mirror
+    // 2. Targeted non-blocking incremental SQL upserts for remote PostgreSQL/Neon
     if (this.pgPool && this.pgConnected) {
-      this.pgPool
-        .query(
+      this.trackExternalQuery(
+        this.pgPool.query(
           `INSERT INTO events (event_id, room_id, sender_id, timestamp, msgtype, payload_json)
            VALUES ($1, $2, $3, $4, $5, $6)
            ON CONFLICT (event_id) DO UPDATE SET payload_json = EXCLUDED.payload_json`,
@@ -4851,11 +5085,21 @@ export class TiziDatabase {
             JSON.stringify(event),
           ]
         )
-        .catch(() => {});
+      );
+      if (wmJson !== null) {
+        this.trackExternalQuery(
+          this.pgPool.query(
+            `INSERT INTO kv_config (k, v) VALUES ('read_watermarks_json', $1)
+             ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`,
+            [wmJson]
+          )
+        );
+      }
+    } else if (this.mysqlPool && this.mysqlConnected) {
+      this.enqueueExternalSqlSync();
     }
-    this.enqueueExternalSqlSync();
-    // 3. Persist compact JSON mirror snapshot
-    this.writeJsonSnapshotSync();
+    // 3. Persist JSON mirror snapshot (debounced when SQLite WAL is active)
+    this.scheduleJsonSnapshotWrite();
   }
 
   public addEvent(event: TimelineEvent): TimelineEvent {
@@ -4890,14 +5134,7 @@ export class TiziDatabase {
     } else {
       this.state.events.push(event);
     }
-    this.upsertEventRowIncremental(event);
-    if (this.sqliteDb) {
-      try {
-        this.sqliteDb
-          .prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)')
-          .run('read_watermarks_json', JSON.stringify(this.state.readWatermarks));
-      } catch {}
-    }
+    this.upsertEventRowIncremental(event, { updateWatermarks: true });
     return event;
   }
 
@@ -4908,6 +5145,7 @@ export class TiziDatabase {
     );
     if (this.state.events.length === beforeLen) return false;
     this.lastSyncAt = Date.now();
+    this.bumpRevision();
     for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
       if (!dbInst) continue;
       try {
@@ -4917,12 +5155,16 @@ export class TiziDatabase {
       } catch {}
     }
     if (this.pgPool && this.pgConnected) {
-      this.pgPool
-        .query('DELETE FROM events WHERE event_id = $1 AND room_id = $2', [eventId, roomId])
-        .catch(() => {});
+      this.trackExternalQuery(
+        this.pgPool.query('DELETE FROM events WHERE event_id = $1 AND room_id = $2', [
+          eventId,
+          roomId,
+        ])
+      );
+    } else if (this.mysqlPool && this.mysqlConnected) {
+      this.enqueueExternalSqlSync();
     }
-    this.enqueueExternalSqlSync();
-    this.writeJsonSnapshotSync();
+    this.scheduleJsonSnapshotWrite();
     return true;
   }
 
@@ -5039,7 +5281,29 @@ export class TiziDatabase {
     } else {
       this.state.wrappedRoomKeys.push(envelope);
     }
-    this.syncAllSync();
+    this.lastSyncAt = Date.now();
+    this.bumpRevision();
+    const wkJson = JSON.stringify(this.state.wrappedRoomKeys);
+    for (const dbInst of [this.sqliteDb, this.pgEmbeddedDb, this.mysqlEmbeddedDb]) {
+      if (!dbInst) continue;
+      try {
+        dbInst
+          .prepare('INSERT OR REPLACE INTO kv_config (k, v) VALUES (?, ?)')
+          .run('wrapped_room_keys_json', wkJson);
+      } catch {}
+    }
+    if (this.pgPool && this.pgConnected) {
+      this.trackExternalQuery(
+        this.pgPool.query(
+          `INSERT INTO kv_config (k, v) VALUES ('wrapped_room_keys_json', $1)
+           ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v`,
+          [wkJson]
+        )
+      );
+    } else if (this.mysqlPool && this.mysqlConnected) {
+      this.enqueueExternalSqlSync();
+    }
+    this.scheduleJsonSnapshotWrite();
     return envelope;
   }
 
