@@ -1,7 +1,7 @@
 <div align="center">
   <img src="public/assets/aistudio/Gemini_Generated_Image_e4ldkpe4ldkpe4ld_4cc7d410.jpg" alt="tizi" width="76" style="border-radius: 50%;" />
   <h1>tizi</h1>
-  <p>Self-hosted chat, channels, direct messages, and voice rooms.</p>
+  <p>Self-hosted Chat</p>
 </div>
 
 <p align="center">
