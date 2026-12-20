@@ -916,7 +916,7 @@ export class TiziDatabase {
             this.state.wrappedRoomKeys || [],
             parsed.wrappedRoomKeys,
             (wk) =>
-              `${wk.roomId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
+              `${wk.roomId}:${wk.senderUserId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
           )
         : parsed.wrappedRoomKeys;
     }
@@ -1100,7 +1100,7 @@ export class TiziDatabase {
                     this.state.wrappedRoomKeys || [],
                     parsedWk,
                     (wk) =>
-                      `${wk.roomId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
+                      `${wk.roomId}:${wk.senderUserId}:${wk.recipientUserId}:${wk.recipientDeviceId}:${wk.sessionId}:${wk.ratchetIndex}`
                   );
                   if (this.state.wrappedRoomKeys.length !== prevLen) {
                     appliedRemoteDelta = true;
@@ -5273,6 +5273,7 @@ export class TiziDatabase {
         k.roomId === envelope.roomId &&
         k.sessionId === envelope.sessionId &&
         k.ratchetIndex === envelope.ratchetIndex &&
+        k.senderUserId === envelope.senderUserId &&
         k.recipientUserId === envelope.recipientUserId &&
         k.recipientDeviceId === envelope.recipientDeviceId
     );

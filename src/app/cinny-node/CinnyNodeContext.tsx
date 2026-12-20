@@ -38,7 +38,6 @@ import { computeEffectivePermissions, DEFAULT_SERVER_ROLES } from '../../shared/
 import {
   DecryptedEventResult,
   PQ_SUITE_LABEL,
-  decryptRoomEvent,
   encryptRoomEvent,
   generateDeviceEcdhKeyBundle,
   generateRandomRoomSecret,
@@ -46,6 +45,13 @@ import {
   unwrapRoomKeyFromSender,
   wrapRoomKeyForRecipient,
 } from '../../crypto/e2ee';
+import {
+  decryptRoomEventWithCandidates,
+  getCandidateRoomSecrets,
+  makeRoomKeyPrimary,
+  makeWrappedEnvelopeDedupTag,
+  recordRoomSecretInMap,
+} from '../../crypto/roomKeyring';
 import {
   clearActiveSessionTokenVault,
   loadDevicePqVaultBundle,
@@ -720,6 +726,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   const eventsByRoomRef = useRef<Record<string, TimelineEvent[]>>({});
   const roomSecretsRef = useRef<Record<string, string>>({});
   const wrappedPeersRef = useRef<Set<string>>(new Set());
+  const unwrappedEnvelopeTagsRef = useRef<Set<string>>(new Set());
   const wrappedKeysSyncInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
   const serverRevisionRef = useRef<number>(0);
   const lastSentReadRef = useRef<Record<string, number>>({});
@@ -939,31 +946,43 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const decryptAndCacheEvents = useCallback(async (events: TimelineEvent[]) => {
     if (events.length === 0) return;
-    const pending: Array<{ ev: TimelineEvent; sig: string; roomSecret?: string; dsaPub?: string }> = [];
+    const pending: Array<{
+      ev: TimelineEvent;
+      sig: string;
+      candidateSecrets: string[];
+      dsaPub?: string;
+    }> = [];
     for (const ev of events) {
-      const primaryKey = `${ev.roomId}:${ev.encryptedPayload?.sessionId || ''}:${
-        ev.encryptedPayload?.ratchetIndex ?? 1
-      }`;
-      const fallbackKey = `${ev.roomId}:${ev.encryptedPayload?.sessionId || ''}`;
-      const roomSecret = roomSecretsRef.current[primaryKey] || roomSecretsRef.current[fallbackKey];
+      const sessionId = ev.encryptedPayload?.sessionId || '';
+      const ratchetIndex = ev.encryptedPayload?.ratchetIndex ?? 1;
+      const candidateSecrets = getCandidateRoomSecrets(
+        roomSecretsRef.current,
+        ev.roomId,
+        sessionId,
+        ratchetIndex,
+        ev.senderId
+      );
       const senderUser = usersRef.current.find((u) => u.userId === ev.senderId);
       const sig = `${ev.editedAt || 0}:${ev.redacted ? 1 : 0}:${
         ev.encryptedPayload?.ciphertext?.slice(0, 16) || ''
-      }:${roomSecret ? 'pq' : 'locked'}`;
-      if (decryptedSigRef.current[ev.eventId] === sig && decryptedCacheRef.current[ev.eventId]) {
+      }:${candidateSecrets.length}:${candidateSecrets[0]?.slice(0, 6) || 'locked'}`;
+      if (
+        decryptedSigRef.current[ev.eventId] === sig &&
+        decryptedCacheRef.current[ev.eventId]
+      ) {
         continue;
       }
       pending.push({
         ev,
         sig,
-        roomSecret,
+        candidateSecrets,
         dsaPub: senderUser?.pqDsaPublicKeyB64,
       });
     }
     if (pending.length === 0) return;
 
     const entries = await Promise.all(
-      pending.map(async ({ ev, sig, roomSecret, dsaPub }) => {
+      pending.map(async ({ ev, sig, candidateSecrets, dsaPub }) => {
         if (ev.redacted) {
           return {
             eventId: ev.eventId,
@@ -976,11 +995,11 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             } as DecryptedEventResult,
           };
         }
-        const dec = await decryptRoomEvent({
+        const dec = await decryptRoomEventWithCandidates({
           payload: ev.encryptedPayload,
           roomId: ev.roomId,
           senderId: ev.senderId,
-          roomSecret,
+          candidateSecrets,
           expectedSenderDsaPublicKeyB64: dsaPub,
         });
         return {
@@ -1019,9 +1038,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       const unlockedRooms = new Set<string>();
 
       for (const env of envelopes) {
-        const primaryKey = `${env.roomId}:${env.sessionId}:${env.ratchetIndex}`;
-        const fallbackKey = `${env.roomId}:${env.sessionId}`;
-        if (roomSecretsRef.current[primaryKey]) continue;
+        const dedupTag = makeWrappedEnvelopeDedupTag(env);
+        if (unwrappedEnvelopeTagsRef.current.has(dedupTag)) continue;
 
         const senderUser = usersRef.current.find((u) => u.userId === env.senderUserId);
         const res = await unwrapRoomKeyFromSender({
@@ -1032,10 +1050,18 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             senderUser?.pqDsaPublicKeyB64 || env.senderDsaPublicKeyB64,
         });
         if (res.ok && res.roomKeySecret) {
-          roomSecretsRef.current[primaryKey] = res.roomKeySecret;
-          roomSecretsRef.current[fallbackKey] = res.roomKeySecret;
-          unlockedRooms.add(env.roomId);
-          changed = true;
+          unwrappedEnvelopeTagsRef.current.add(dedupTag);
+          const stored = recordRoomSecretInMap(roomSecretsRef.current, {
+            roomId: env.roomId,
+            sessionId: env.sessionId,
+            ratchetIndex: env.ratchetIndex,
+            senderUserId: env.senderUserId,
+            secret: res.roomKeySecret,
+          });
+          if (stored) {
+            unlockedRooms.add(env.roomId);
+            changed = true;
+          }
         }
       }
 
@@ -1044,6 +1070,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         const toRedecrypt: TimelineEvent[] = [];
         for (const rId of unlockedRooms) {
           for (const ev of eventsByRoomRef.current[rId] || []) {
+            if (!decryptedCacheRef.current[ev.eventId]?.verified) {
+              delete decryptedSigRef.current[ev.eventId];
+            }
             toRedecrypt.push(ev);
           }
         }
@@ -1170,11 +1199,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     async (room: RoomItem): Promise<string | undefined> => {
       const user = currentUserRef.current;
       if (!user) return undefined;
-      const primaryKey = `${room.roomId}:${room.sessionId}:${room.ratchetGeneration}`;
-      const fallbackKey = `${room.roomId}:${room.sessionId}`;
+      const primaryKey = makeRoomKeyPrimary(room.roomId, room.sessionId, room.ratchetGeneration);
 
       const existing = roomSecretsRef.current[primaryKey];
       if (existing) {
+        recordRoomSecretInMap(roomSecretsRef.current, {
+          roomId: room.roomId,
+          sessionId: room.sessionId,
+          ratchetIndex: room.ratchetGeneration,
+          senderUserId: user.userId,
+          secret: existing,
+        });
         wrapAndPublishRoomSecret(room, existing).catch(() => {});
         return existing;
       }
@@ -1187,8 +1222,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       }
 
       const freshSecret = generateRandomRoomSecret();
-      roomSecretsRef.current[primaryKey] = freshSecret;
-      roomSecretsRef.current[fallbackKey] = freshSecret;
+      recordRoomSecretInMap(roomSecretsRef.current, {
+        roomId: room.roomId,
+        sessionId: room.sessionId,
+        ratchetIndex: room.ratchetGeneration,
+        senderUserId: user.userId,
+        secret: freshSecret,
+        setAsPrimary: true,
+      });
       saveRoomSecretsVault(user.userId, roomSecretsRef.current).catch(() => {});
       // Publish wrapped keys in parallel with outgoing message send so sending isn't delayed by N member wraps
       wrapAndPublishRoomSecret(room, freshSecret).catch(() => {});
@@ -1599,13 +1640,16 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           }
           if (data.type === 'event_created' && data.event) {
             const ev: TimelineEvent = data.event;
-            const primaryKey = `${ev.roomId}:${ev.encryptedPayload?.sessionId || ''}:${
-              ev.encryptedPayload?.ratchetIndex ?? 1
-            }`;
-            if (
-              ev.encryptedPayload?.algorithm === 'tizi.pq.hybrid.v2' &&
-              !roomSecretsRef.current[primaryKey]
-            ) {
+            const sessionId = ev.encryptedPayload?.sessionId || '';
+            const ratchetIndex = ev.encryptedPayload?.ratchetIndex ?? 1;
+            const hasSenderKey = getCandidateRoomSecrets(
+              roomSecretsRef.current,
+              ev.roomId,
+              sessionId,
+              ratchetIndex,
+              ev.senderId
+            ).length > 0;
+            if (ev.encryptedPayload?.algorithm === 'tizi.pq.hybrid.v2' && !hasSenderKey) {
               await syncWrappedRoomKeysRef.current(ev.roomId);
             }
             if (ev.clientId && decryptedCacheRef.current[ev.clientId]) {
@@ -1617,6 +1661,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
               }));
             } else {
               await decryptAndCacheEventsRef.current([ev]);
+              if (
+                ev.encryptedPayload?.algorithm === 'tizi.pq.hybrid.v2' &&
+                !ev.redacted &&
+                !decryptedCacheRef.current[ev.eventId]?.verified
+              ) {
+                await syncWrappedRoomKeysRef.current(ev.roomId);
+                delete decryptedSigRef.current[ev.eventId];
+                await decryptAndCacheEventsRef.current([ev]);
+              }
             }
             recordConfirmedEvent(ev);
             setEventsByRoom((prev) => {
@@ -1629,6 +1682,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           } else if (data.type === 'event_updated' && data.event) {
             const ev: TimelineEvent = data.event;
             await decryptAndCacheEventsRef.current([ev]);
+            if (
+              ev.encryptedPayload?.algorithm === 'tizi.pq.hybrid.v2' &&
+              !ev.redacted &&
+              !decryptedCacheRef.current[ev.eventId]?.verified
+            ) {
+              await syncWrappedRoomKeysRef.current(ev.roomId);
+              delete decryptedSigRef.current[ev.eventId];
+              await decryptAndCacheEventsRef.current([ev]);
+            }
             recordConfirmedEvent(ev);
             setEventsByRoom((prev) => {
               const nextRoomEvents = coalesceServerEventIntoRoom(prev[ev.roomId] || [], ev);
@@ -2059,6 +2121,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     authTokenRef.current = null;
     roomSecretsRef.current = {};
     wrappedPeersRef.current.clear();
+    unwrappedEnvelopeTagsRef.current.clear();
     deviceKeyBundleRef.current = null;
     setDeviceKeyBundle(null);
     setAuthToken(null);
@@ -2096,10 +2159,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           setRooms((prev) => prev.map((r) => (r.roomId === data.room!.roomId ? data.room! : r)));
           if (currentUserRef.current) {
             const newSecret = generateRandomRoomSecret();
-            roomSecretsRef.current[
-              `${data.room.roomId}:${data.room.sessionId}:${data.room.ratchetGeneration}`
-            ] = newSecret;
-            roomSecretsRef.current[`${data.room.roomId}:${data.room.sessionId}`] = newSecret;
+            recordRoomSecretInMap(roomSecretsRef.current, {
+              roomId: data.room.roomId,
+              sessionId: data.room.sessionId,
+              ratchetIndex: data.room.ratchetGeneration,
+              senderUserId: currentUserRef.current.userId,
+              secret: newSecret,
+              setAsPrimary: true,
+            });
             await saveRoomSecretsVault(currentUserRef.current.userId, roomSecretsRef.current).catch(
               () => {}
             );
@@ -4230,6 +4297,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     await saveDevicePqVaultBundle(currentUser.userId, bundle).catch(() => {});
     deviceKeyBundleRef.current = bundle;
     wrappedPeersRef.current.clear();
+    unwrappedEnvelopeTagsRef.current.clear();
     setDeviceKeyBundle(bundle);
     const { ok, data } = await safeApiCall<{ user?: UserProfile; users?: UserProfile[] }>(
       '/api/users/device-key',
