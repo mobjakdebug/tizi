@@ -311,7 +311,9 @@ interface CinnyNodeContextValue {
     categoryLevels?: Record<string, number>;
     customCategories?: string[];
   }) => Promise<void>;
-  updateSecurityPolicy: (patch: Partial<ServerSecurityPolicy>) => Promise<ServerSecurityPolicy | null>;
+  updateSecurityPolicy: (
+    patch: Partial<ServerSecurityPolicy>
+  ) => Promise<ServerSecurityPolicy | null>;
   submitJoinRequest: (params: {
     targetType: 'server' | 'space' | 'room';
     targetId: string;
@@ -386,9 +388,7 @@ interface CinnyNodeContextValue {
   ) => Promise<{ columns: string[]; rows: Record<string, unknown>[]; error?: string }>;
   deviceKeyBundle: DeviceEcdhKeyBundle | null;
   rotateDeviceEcdhKeys: () => Promise<void>;
-  sendWebRtcSignal: (
-    packet: Omit<WebRtcSignalPacket, 'signalId' | 'timestamp'>
-  ) => Promise<void>;
+  sendWebRtcSignal: (packet: Omit<WebRtcSignalPacket, 'signalId' | 'timestamp'>) => Promise<void>;
   subscribeWebRtcSignals: (listener: (packet: WebRtcSignalPacket) => void) => () => void;
   roomHasMoreHistory: Record<string, boolean>;
   loadOlderRoomMessages: (
@@ -798,7 +798,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           borderStrong: 'rgba(15, 23, 42, 0.16)',
           shadowFloat: '0 16px 40px rgba(15, 23, 42, 0.12)',
           stageBg: '#F1F5F9',
-          heroOverlay: 'linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(248, 250, 252, 0.95) 100%)',
+          heroOverlay:
+            'linear-gradient(180deg, rgba(255, 255, 255, 0.35) 0%, rgba(248, 250, 252, 0.95) 100%)',
         }
       : isButter
       ? {
@@ -819,7 +820,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           borderStrong: 'rgba(41, 34, 24, 0.17)',
           shadowFloat: '0 16px 40px rgba(41, 34, 24, 0.12)',
           stageBg: '#EDE8DC',
-          heroOverlay: 'linear-gradient(180deg, rgba(252, 251, 247, 0.35) 0%, rgba(245, 241, 230, 0.95) 100%)',
+          heroOverlay:
+            'linear-gradient(180deg, rgba(252, 251, 247, 0.35) 0%, rgba(245, 241, 230, 0.95) 100%)',
         }
       : isSilver
       ? {
@@ -840,7 +842,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           borderStrong: 'rgba(255, 255, 255, 0.15)',
           shadowFloat: '0 20px 44px rgba(0, 0, 0, 0.45)',
           stageBg: '#14171F',
-          heroOverlay: 'linear-gradient(180deg, rgba(20, 23, 31, 0.45) 0%, rgba(25, 29, 38, 0.95) 100%)',
+          heroOverlay:
+            'linear-gradient(180deg, rgba(20, 23, 31, 0.45) 0%, rgba(25, 29, 38, 0.95) 100%)',
         }
       : isOled
       ? {
@@ -881,7 +884,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           borderStrong: 'rgba(255, 255, 255, 0.14)',
           shadowFloat: '0 20px 44px rgba(0, 0, 0, 0.55)',
           stageBg: '#111217',
-          heroOverlay: 'linear-gradient(180deg, rgba(17, 18, 23, 0.45) 0%, rgba(24, 25, 32, 0.96) 100%)',
+          heroOverlay:
+            'linear-gradient(180deg, rgba(17, 18, 23, 0.45) 0%, rgba(24, 25, 32, 0.96) 100%)',
         };
 
     root.style.setProperty('--tizi-bg-app', palette.bgApp);
@@ -966,10 +970,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       const sig = `${ev.editedAt || 0}:${ev.redacted ? 1 : 0}:${
         ev.encryptedPayload?.ciphertext?.slice(0, 16) || ''
       }:${candidateSecrets.length}:${candidateSecrets[0]?.slice(0, 6) || 'locked'}`;
-      if (
-        decryptedSigRef.current[ev.eventId] === sig &&
-        decryptedCacheRef.current[ev.eventId]
-      ) {
+      if (decryptedSigRef.current[ev.eventId] === sig && decryptedCacheRef.current[ev.eventId]) {
         continue;
       }
       pending.push({
@@ -1028,11 +1029,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const unwrapAndStoreEnvelopes = useCallback(
-    async (
-      envelopes: WrappedRoomKeyEnvelope[],
-      bundle: DeviceEcdhKeyBundle,
-      userId: string
-    ) => {
+    async (envelopes: WrappedRoomKeyEnvelope[], bundle: DeviceEcdhKeyBundle, userId: string) => {
       if (!envelopes || envelopes.length === 0) return;
       let changed = false;
       const unlockedRooms = new Set<string>();
@@ -1046,8 +1043,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           envelope: env,
           recipientPrivateKeyJwk: bundle.privateKeyJwk,
           recipientPqKemSecretKeyB64: bundle.pqKemSecretKeyB64,
-          expectedSenderDsaPublicKeyB64:
-            senderUser?.pqDsaPublicKeyB64 || env.senderDsaPublicKeyB64,
+          expectedSenderDsaPublicKeyB64: senderUser?.pqDsaPublicKeyB64 || env.senderDsaPublicKeyB64,
         });
         if (res.ok && res.roomKeySecret) {
           unwrappedEnvelopeTagsRef.current.add(dedupTag);
@@ -1110,7 +1106,8 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           if (Array.isArray(data.envelopes) && data.envelopes.length > 0) {
             await unwrapAndStoreEnvelopes(data.envelopes, bundle, userId);
           }
-        } catch {} finally {
+        } catch {
+        } finally {
           wrappedKeysSyncInFlightRef.current.delete(inflightKey);
         }
       })();
@@ -1120,80 +1117,77 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     [unwrapAndStoreEnvelopes]
   );
 
-  const wrapAndPublishRoomSecret = useCallback(
-    async (room: RoomItem, roomKeySecret: string) => {
-      const user = currentUserRef.current;
-      const bundle = deviceKeyBundleRef.current;
-      const tok = authTokenRef.current;
-      if (!user || !bundle || !tok) return;
+  const wrapAndPublishRoomSecret = useCallback(async (room: RoomItem, roomKeySecret: string) => {
+    const user = currentUserRef.current;
+    const bundle = deviceKeyBundleRef.current;
+    const tok = authTokenRef.current;
+    if (!user || !bundle || !tok) return;
 
-      const candidateIds = new Set<string>([user.userId, ...(room.memberIds || [])]);
-      const targets: Array<{
-        userId: string;
-        deviceId: string;
-        publicKeyJwk?: JsonWebKey;
-        pqKemPublicKeyB64?: string;
-      }> = [];
+    const candidateIds = new Set<string>([user.userId, ...(room.memberIds || [])]);
+    const targets: Array<{
+      userId: string;
+      deviceId: string;
+      publicKeyJwk?: JsonWebKey;
+      pqKemPublicKeyB64?: string;
+    }> = [];
 
-      for (const uid of candidateIds) {
-        if (uid === user.userId) {
-          targets.push({
-            userId: user.userId,
-            deviceId: bundle.deviceId,
-            publicKeyJwk: bundle.publicKeyJwk,
-            pqKemPublicKeyB64: bundle.pqKemPublicKeyB64,
-          });
-          continue;
-        }
-        const peer = usersRef.current.find((u) => u.userId === uid);
-        if (peer && (peer.pqKemPublicKeyB64 || peer.ecdhPublicKeyJwk)) {
-          targets.push({
-            userId: peer.userId,
-            deviceId: peer.deviceId || 'WEB_DEVICE',
-            publicKeyJwk: peer.ecdhPublicKeyJwk,
-            pqKemPublicKeyB64: peer.pqKemPublicKeyB64,
-          });
-        }
+    for (const uid of candidateIds) {
+      if (uid === user.userId) {
+        targets.push({
+          userId: user.userId,
+          deviceId: bundle.deviceId,
+          publicKeyJwk: bundle.publicKeyJwk,
+          pqKemPublicKeyB64: bundle.pqKemPublicKeyB64,
+        });
+        continue;
       }
+      const peer = usersRef.current.find((u) => u.userId === uid);
+      if (peer && (peer.pqKemPublicKeyB64 || peer.ecdhPublicKeyJwk)) {
+        targets.push({
+          userId: peer.userId,
+          deviceId: peer.deviceId || 'WEB_DEVICE',
+          publicKeyJwk: peer.ecdhPublicKeyJwk,
+          pqKemPublicKeyB64: peer.pqKemPublicKeyB64,
+        });
+      }
+    }
 
-      await Promise.all(
-        targets.map(async (target) => {
-          const cacheTag = `${room.roomId}:${room.sessionId}:${room.ratchetGeneration}:${target.userId}:${target.deviceId}`;
-          if (wrappedPeersRef.current.has(cacheTag)) return;
-          try {
-            const envelope = await wrapRoomKeyForRecipient({
-              roomId: room.roomId,
-              sessionId: room.sessionId,
-              ratchetIndex: room.ratchetGeneration,
-              roomKeySecret,
-              senderUserId: user.userId,
-              senderDeviceId: bundle.deviceId,
-              senderPrivateKeyJwk: bundle.privateKeyJwk,
-              senderPublicKeyJwk: bundle.publicKeyJwk,
-              senderDsaSecretKeyB64: bundle.pqDsaSecretKeyB64,
-              senderDsaPublicKeyB64: bundle.pqDsaPublicKeyB64,
-              recipientUserId: target.userId,
-              recipientDeviceId: target.deviceId,
-              recipientPublicKeyJwk: target.publicKeyJwk,
-              recipientPqKemPublicKeyB64: target.pqKemPublicKeyB64,
-            });
-            const res = await fetch('/api/e2ee/wrap-key', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${tok}`,
-              },
-              body: JSON.stringify(envelope),
-            });
-            if (res.ok) {
-              wrappedPeersRef.current.add(cacheTag);
-            }
-          } catch {}
-        })
-      );
-    },
-    []
-  );
+    await Promise.all(
+      targets.map(async (target) => {
+        const cacheTag = `${room.roomId}:${room.sessionId}:${room.ratchetGeneration}:${target.userId}:${target.deviceId}`;
+        if (wrappedPeersRef.current.has(cacheTag)) return;
+        try {
+          const envelope = await wrapRoomKeyForRecipient({
+            roomId: room.roomId,
+            sessionId: room.sessionId,
+            ratchetIndex: room.ratchetGeneration,
+            roomKeySecret,
+            senderUserId: user.userId,
+            senderDeviceId: bundle.deviceId,
+            senderPrivateKeyJwk: bundle.privateKeyJwk,
+            senderPublicKeyJwk: bundle.publicKeyJwk,
+            senderDsaSecretKeyB64: bundle.pqDsaSecretKeyB64,
+            senderDsaPublicKeyB64: bundle.pqDsaPublicKeyB64,
+            recipientUserId: target.userId,
+            recipientDeviceId: target.deviceId,
+            recipientPublicKeyJwk: target.publicKeyJwk,
+            recipientPqKemPublicKeyB64: target.pqKemPublicKeyB64,
+          });
+          const res = await fetch('/api/e2ee/wrap-key', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${tok}`,
+            },
+            body: JSON.stringify(envelope),
+          });
+          if (res.ok) {
+            wrappedPeersRef.current.add(cacheTag);
+          }
+        } catch {}
+      })
+    );
+  }, []);
 
   const ensureRoomSecretForRoom = useCallback(
     async (room: RoomItem): Promise<string | undefined> => {
@@ -1276,6 +1270,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
       const now = Date.now();
       const validRoomIds = new Set(data.rooms.map((r) => r.roomId));
+      let mergedEventsByRoom: Record<string, TimelineEvent[]> = {};
       setEventsByRoom((prev) => {
         const merged = mergeBootstrapEventsByRoom({
           prevByRoom: prev,
@@ -1284,9 +1279,23 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
           recentConfirmed: recentConfirmedEventsRef.current.values(),
           now,
         });
+        mergedEventsByRoom = merged;
         eventsByRoomRef.current = merged;
         return merged;
       });
+      // React may defer the state updater above. Keep the ref ready before key
+      // sync so newly unwrapped room keys can immediately re-decrypt bootstrap
+      // events instead of leaving them stuck at "Waiting for room key".
+      if (Object.keys(mergedEventsByRoom).length === 0) {
+        mergedEventsByRoom = mergeBootstrapEventsByRoom({
+          prevByRoom: eventsByRoomRef.current,
+          serverByRoom: data.eventsByRoom,
+          validRoomIds,
+          recentConfirmed: recentConfirmedEventsRef.current.values(),
+          now,
+        });
+        eventsByRoomRef.current = mergedEventsByRoom;
+      }
 
       if (data.dbStatus?.isServerless) {
         isServerlessRuntimeRef.current = true;
@@ -1334,9 +1343,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (data.authenticated && data.currentUser && deviceKeyBundleRef.current) {
-        syncWrappedRoomKeys(undefined, deviceKeyBundleRef.current, data.currentUser.userId).catch(
-          () => {}
-        );
+        await syncWrappedRoomKeys(undefined, deviceKeyBundleRef.current, data.currentUser.userId);
+        // Key sync happens after the first decrypt pass. Retry now that the
+        // room-key unwrap has populated roomSecretsRef and eventsByRoomRef.
+        await decryptAndCacheEvents(Object.values(mergedEventsByRoom).flat());
       }
     },
     [decryptAndCacheEvents, syncWrappedRoomKeys]
@@ -1361,9 +1371,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             : '/api/bootstrap';
         const res = await fetch(url, { headers });
         if (res.ok) {
-          const data = await parseJsonResponse<
-            BootstrapResponse & { unchanged?: boolean }
-          >(res);
+          const data = await parseJsonResponse<BootstrapResponse & { unchanged?: boolean }>(res);
           if (reqGen !== bootstrapGenerationRef.current || authTransitionInFlightRef.current) {
             return;
           }
@@ -1380,16 +1388,15 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             }
             if (data.callsByRoom) {
               setCallsByRoom((prev) =>
-                JSON.stringify(prev) === JSON.stringify(data.callsByRoom)
-                  ? prev
-                  : data.callsByRoom!
+                JSON.stringify(prev) === JSON.stringify(data.callsByRoom) ? prev : data.callsByRoom!
               );
             }
             return;
           }
           await applyBootstrap(data);
         }
-      } catch {} finally {
+      } catch {
+      } finally {
         bootstrapInFlightRef.current = null;
       }
     })();
@@ -1491,14 +1498,17 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         if (authToken) headers.Authorization = `Bearer ${authToken}`;
         const res = await fetch('/api/bootstrap', { headers });
         const data = await parseJsonResponse<BootstrapResponse>(res);
-        if (!mounted || reqGen !== bootstrapGenerationRef.current || authTransitionInFlightRef.current) {
+        if (
+          !mounted ||
+          reqGen !== bootstrapGenerationRef.current ||
+          authTransitionInFlightRef.current
+        ) {
           return;
         }
 
         if (!data.authenticated && authToken) {
           const storedSaved = savedAccountsRef.current;
-          const matchedAcc =
-            storedSaved.find((a) => a.token === authToken) || storedSaved[0];
+          const matchedAcc = storedSaved.find((a) => a.token === authToken) || storedSaved[0];
           if (matchedAcc) {
             const resumeRes = await fetch('/api/auth/resume', {
               method: 'POST',
@@ -1642,13 +1652,14 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             const ev: TimelineEvent = data.event;
             const sessionId = ev.encryptedPayload?.sessionId || '';
             const ratchetIndex = ev.encryptedPayload?.ratchetIndex ?? 1;
-            const hasSenderKey = getCandidateRoomSecrets(
-              roomSecretsRef.current,
-              ev.roomId,
-              sessionId,
-              ratchetIndex,
-              ev.senderId
-            ).length > 0;
+            const hasSenderKey =
+              getCandidateRoomSecrets(
+                roomSecretsRef.current,
+                ev.roomId,
+                sessionId,
+                ratchetIndex,
+                ev.senderId
+              ).length > 0;
             if (ev.encryptedPayload?.algorithm === 'tizi.pq.hybrid.v2' && !hasSenderKey) {
               await syncWrappedRoomKeysRef.current(ev.roomId);
             }
@@ -1746,7 +1757,10 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
                   setAuthenticated(false);
                   return null;
                 }
-                if (prev.approvalStatus !== usr.approvalStatus && !authTransitionInFlightRef.current) {
+                if (
+                  prev.approvalStatus !== usr.approvalStatus &&
+                  !authTransitionInFlightRef.current
+                ) {
                   setTimeout(() => {
                     refreshScopedBootstrapRef.current();
                   }, 10);
@@ -1906,7 +1920,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   }, [authToken]);
 
   const safeApiCall = useCallback(
-    async <T = Record<string, unknown>>(
+    async <T = Record<string, unknown>,>(
       url: string,
       options?: RequestInit
     ): Promise<{ ok: boolean; status: number; data: T }> => {
@@ -2197,9 +2211,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const updateRoomSettings = useCallback(
     async (roomId: string, patch: Partial<RoomItem>) => {
-      setRooms((prev) =>
-        prev.map((r) => (r.roomId === roomId ? { ...r, ...patch } : r))
-      );
+      setRooms((prev) => prev.map((r) => (r.roomId === roomId ? { ...r, ...patch } : r)));
       const { ok, data } = await safeApiCall<RoomItem>('/api/rooms/update', {
         method: 'POST',
         headers: authHeaders(),
@@ -2341,11 +2353,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             lastSentReadRef.current[room.roomId] || 0,
             confirmedEvent.timestamp
           );
-          const createdSig = `${confirmedEvent.editedAt || 0}:${
-            confirmedEvent.redacted ? 1 : 0
-          }:${confirmedEvent.encryptedPayload?.ciphertext?.slice(0, 16) || ''}:${
-            roomSecret ? 'pq' : 'locked'
-          }`;
+          const createdSig = `${confirmedEvent.editedAt || 0}:${confirmedEvent.redacted ? 1 : 0}:${
+            confirmedEvent.encryptedPayload?.ciphertext?.slice(0, 16) || ''
+          }:${roomSecret ? 'pq' : 'locked'}`;
           const createdDecVal: DecryptedEventResult = {
             plaintext: textToSend,
             verified: true,
@@ -2402,8 +2412,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     async (clientId: string) => {
       const payload = failedSendPayloadsRef.current.get(clientId);
       const user = currentUserRef.current;
-      const room =
-        payload && roomsRef.current.find((r) => r.roomId === payload.roomId);
+      const room = payload && roomsRef.current.find((r) => r.roomId === payload.roomId);
       if (!payload || !user || !room) return;
 
       setEventsByRoom((prev) => ({
@@ -3125,7 +3134,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const playCallChime = useCallback((kind: 'join' | 'leave' | 'toggle') => {
     try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
       const ctx = new AudioCtx();
       const now = ctx.currentTime;
@@ -3398,9 +3409,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
 
   const updateSpaceSettings = useCallback(
     async (spaceId: string, patch: Partial<SpaceItem>) => {
-      setSpaces((prev) =>
-        prev.map((s) => (s.spaceId === spaceId ? { ...s, ...patch } : s))
-      );
+      setSpaces((prev) => prev.map((s) => (s.spaceId === spaceId ? { ...s, ...patch } : s)));
       const { ok, data: updated } = await safeApiCall<SpaceItem>('/api/spaces/update', {
         method: 'POST',
         headers: authHeaders(),
@@ -3452,9 +3461,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         return next;
       });
 
-      setSelectedSpaceId((prev) =>
-        prev === spaceId ? nextSpaces[0]?.spaceId ?? null : prev
-      );
+      setSelectedSpaceId((prev) => (prev === spaceId ? nextSpaces[0]?.spaceId ?? null : prev));
       if (removedRoomIds.has(selectedRoomId)) {
         setSelectedRoomId(nextRooms[0]?.roomId || '');
       }
@@ -3712,9 +3719,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     async (patch: Partial<UserProfile> & { userId?: string }) => {
       const targetId = patch.userId || currentUser?.userId;
       if (targetId) {
-        setUsers((prev) =>
-          prev.map((u) => (u.userId === targetId ? { ...u, ...patch } : u))
-        );
+        setUsers((prev) => prev.map((u) => (u.userId === targetId ? { ...u, ...patch } : u)));
         setViewingProfileUser((prev) =>
           prev && prev.userId === targetId ? { ...prev, ...patch } : prev
         );
@@ -3734,9 +3739,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
             ? prev.map((u) => (u.userId === updated.userId ? updated : u))
             : [...prev, updated];
         });
-        setViewingProfileUser((prev) =>
-          prev && prev.userId === updated.userId ? updated : prev
-        );
+        setViewingProfileUser((prev) => (prev && prev.userId === updated.userId ? updated : prev));
         setCurrentUser((prev) => (prev && prev.userId === updated.userId ? updated : prev));
         const nextSaved = savedAccountsRef.current.map((acc) =>
           acc.userId === updated.userId
@@ -3853,9 +3856,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     async (role: ServerRole) => {
       setRoles((prev) => {
         const exists = prev.some((r) => r.roleId === role.roleId);
-        return exists
-          ? prev.map((r) => (r.roleId === role.roleId ? role : r))
-          : [...prev, role];
+        return exists ? prev.map((r) => (r.roleId === role.roleId ? role : r)) : [...prev, role];
       });
       const { ok, data } = await safeApiCall<{ roles?: ServerRole[] }>('/api/roles', {
         method: 'POST',
@@ -3978,7 +3979,9 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const testPostgresConnection = useCallback(
-    async (postgresUrl?: string): Promise<{
+    async (
+      postgresUrl?: string
+    ): Promise<{
       ok: boolean;
       latencyMs?: number;
       version?: string;
@@ -4334,38 +4337,27 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
     [authHeaders, safeApiCall]
   );
 
-  const subscribeWebRtcSignals = useCallback(
-    (listener: (packet: WebRtcSignalPacket) => void) => {
-      webrtcListenersRef.current.add(listener);
-      return () => {
-        webrtcListenersRef.current.delete(listener);
-      };
-    },
-    []
-  );
+  const subscribeWebRtcSignals = useCallback((listener: (packet: WebRtcSignalPacket) => void) => {
+    webrtcListenersRef.current.add(listener);
+    return () => {
+      webrtcListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const loadOlderRoomMessages = useCallback(
-    async (
-      roomId: string,
-      limit = 25
-    ): Promise<{ loadedCount: number; hasMore: boolean }> => {
+    async (roomId: string, limit = 25): Promise<{ loadedCount: number; hasMore: boolean }> => {
       const existing = eventsByRoom[roomId] || [];
       const oldestTs =
-        existing.length > 0
-          ? Math.min(...existing.map((e) => e.timestamp))
-          : undefined;
-      const { ok, data } = await safeApiCall<PaginatedEventsResponse>(
-        '/api/rooms/events/page',
-        {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({
-            roomId,
-            beforeTimestamp: oldestTs,
-            limit,
-          }),
-        }
-      );
+        existing.length > 0 ? Math.min(...existing.map((e) => e.timestamp)) : undefined;
+      const { ok, data } = await safeApiCall<PaginatedEventsResponse>('/api/rooms/events/page', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          roomId,
+          beforeTimestamp: oldestTs,
+          limit,
+        }),
+      });
       if (!ok || !data || !Array.isArray(data.events)) {
         return { loadedCount: 0, hasMore: false };
       }
@@ -4377,9 +4369,7 @@ export function CinnyNodeProvider({ children }: { children: React.ReactNode }) {
         const existingIds = new Set(currentList.map((e) => e.eventId));
         const freshOlder = data.events.filter((e) => !existingIds.has(e.eventId));
         addedCount = freshOlder.length;
-        const merged = [...freshOlder, ...currentList].sort(
-          (a, b) => a.timestamp - b.timestamp
-        );
+        const merged = [...freshOlder, ...currentList].sort((a, b) => a.timestamp - b.timestamp);
         return { ...prev, [roomId]: merged };
       });
       return { loadedCount: addedCount, hasMore: Boolean(data.hasMore) };
